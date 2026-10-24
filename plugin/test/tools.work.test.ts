@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { releaseContracts } from "../server/context";
 import type { Identity } from "../server/identity";
-import { headOf } from "../server/git";
+import { headOf, resolveBaseBranch } from "../server/git";
 import { deriveFeature } from "../server/store/derive";
 import { buildTools } from "../server/tools";
 import { featureBase, finalizeReview, processReportFor, retireAgent } from "../server/tools/work";
@@ -185,6 +185,29 @@ describe("slp_spawn", () => {
     expect(featureBase(r.ctx, "demo", "cache")).toBe("origin/main");
     r.ctx.stores.feature("demo", "cache").append({ feature: "cache", kind: "assign", by_role: "supervisor", by_agent: r.sup.agentId, data: { role: "lead", agentId: "l", baseBranch: "origin/kept" } });
     expect(featureBase(r.ctx, "demo", "cache")).toBe("origin/kept");
+  });
+  it("keeps the first Lead's base branch for a Lead started in its place after the remote's default branch changed (final review M10a)", async () => {
+    const r = await withLeadAndPlan();
+    sh(r.repo, "git", ["push", "-q", "origin", "main:dev"]); sh(r.origin, "git", ["symbolic-ref", "HEAD", "refs/heads/dev"]);
+    sh(r.repo, "git", ["fetch", "-q", "origin"]); sh(r.repo, "git", ["remote", "set-head", "origin", "dev"]);
+    expect(resolveBaseBranch(r.repo, "origin")).toBe("origin/dev"); // the remote's default did change
+    r.ctx.identities.retire(r.lead.tokenHash);
+    expect((await r.call(r.sup, "slp_spawn", { role: "lead", prompt: "continue" })).isError).toBeFalsy();
+    expect(r.events().filter((e) => e.kind === "assign" && e.data.role === "lead").map((e) => e.data.baseBranch)).toEqual(["origin/main", "origin/main"]);
+    expect(featureBase(r.ctx, "demo", "cache")).toBe("origin/main");
+    const again = r.ctx.identities.byAgent(r.paseo.created.at(-1)!.id)!;
+    expect((await r.call(again, "slp_merge_main", {})).text).toMatch(/^Merged origin\/main /);
+  });
+  it("resolves a base for slp_merge_main and slp_ship_package when the Lead's assign has none, as before rev 5.11 (final review M10b)", async () => {
+    const r = await withLeadAndPlan();
+    delete (r.events().find((e) => e.kind === "assign" && e.data.role === "lead")!.data as Record<string, unknown>).baseBranch;
+    expect(deriveFeature("cache", r.events()).baseBranch).toBeNull();
+    expect((await r.call(r.lead, "slp_merge_main", {})).text).toMatch(/^Merged origin\/main /);
+    r.ctx.stores.feature("demo", "cache").append({ feature: "cache", kind: "ruling", by_role: "lead", by_agent: r.lead.agentId, idPrefix: "R", data: { decision: "skip", reason: "r", cost_if_wrong: "c", drop: ["T1", "T2"] } });
+    r.ctx.config.ship.openPr = true;
+    const pkg = await r.call(r.sup, "slp_ship_package", { feature: "cache", summary: "s" });
+    expect(pkg.isError).toBeFalsy();
+    expect(pkg.text).toContain("slp_ship pushes feat/cache to origin and opens a PR against main.");
   });
   it("enforces models.allowed and the project writer cap", async () => {
     const r = await withLeadAndPlan();

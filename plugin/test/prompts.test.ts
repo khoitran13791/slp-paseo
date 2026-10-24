@@ -23,6 +23,19 @@ describe("role prompts", () => {
   it("has the Supervisor show the verify command and its baseline before asking for spec approval (rev 5.11)", () => {
     expect(promptFor(ident("supervisor", { feature: null }), {})).toContain('the verify command from its "## Verify" section and its baseline result');
   });
+  it("has the Lead record a verify command that fails when zero tests run (rev 5.12 K2)", () => {
+    const p = promptFor(ident("lead"), {});
+    expect(p).toContain("Some runners pass when they find zero tests");
+    expect(p).toContain("keeping the runner's exit code");
+    expect(p).toContain("one command in parentheses");
+    expect(p).toContain(`(out="$(npm test -- --test-reporter=tap 2>&1)"; rc=$?; printf '%s\\n' "$out"; test $rc -eq 0 && printf '%s\\n' "$out" | grep -Eq '^# pass [1-9][0-9]*$' && printf '%s\\n' "$out" | grep -Eq '^# fail 0$')`);
+    expect(p).toContain("what makes the recorded command fail when no test runs");
+  });
+  it("has the Supervisor name the zero-test guard in the walkthrough and send back a spec without one (rev 5.12 K2)", () => {
+    const p = promptFor(ident("supervisor", { feature: null }), {});
+    expect(p).toContain("what makes that command fail when no test runs");
+    expect(p).toContain("send the spec back to the Lead before asking for approval");
+  });
   it("starts the Lead as a consultant to the Supervisor's brainstorm", () => {
     expect(leadKickoff("cache", "# B", "q?")).toContain("called in by the Supervisor while it brainstorms");
   });

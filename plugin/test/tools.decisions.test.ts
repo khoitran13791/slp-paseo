@@ -40,6 +40,7 @@ describe("brief and human decisions", () => {
     await w.call(w.lead, "slp_spec", specArgs("# Spec\n## Decisions added by the Lead\nNone."));
     expect(w.ctx.router.pending().some((p) => p.to.role === "supervisor" && p.text.includes("walk the human through it in their language"))).toBe(true);
     expect(w.ctx.router.pending().some((p) => p.to.role === "supervisor" && p.text.includes("the verify command and its baseline"))).toBe(true);
+    expect(w.ctx.router.pending().some((p) => p.to.role === "supervisor" && p.text.includes("what makes it fail when no test runs"))).toBe(true); // rev 5.12 K2
   });
   it("stores a brief as the brainstorm record, with no approval step", async () => {
     const w = await world();

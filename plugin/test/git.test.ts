@@ -269,6 +269,13 @@ describe("resolveBaseBranch (rev 5.11)", () => {
     sh(r, "git", ["branch", "-q", "-u", "origin/dev"]);
     expect(resolveBaseBranch(r, "origin")).toBe("origin/dev");
   });
+  it("skips an origin/HEAD that points at another remote's branch (final review M3)", () => {
+    const { r } = withRemote(); const up = join(tmpDir(), "upstream.git");
+    sh(r, "git", ["init", "-q", "--bare", up]); sh(r, "git", ["remote", "add", "upstream", up]);
+    sh(r, "git", ["push", "-q", "origin", "main"]); sh(r, "git", ["push", "-q", "upstream", "main:dev"]); sh(r, "git", ["fetch", "-q", "upstream"]);
+    sh(r, "git", ["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/upstream/dev"]);
+    expect(resolveBaseBranch(r, "origin")).toBe("origin/main");
+  });
   it("falls back to <remote>/main, then <remote>/master", () => {
     const a = withRemote(); sh(a.r, "git", ["push", "-q", "origin", "main"]);
     expect(resolveBaseBranch(a.r, "origin")).toBe("origin/main");

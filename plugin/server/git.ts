@@ -203,7 +203,8 @@ export function resolveBaseBranch(repo: string, remote: string): string {
   if (fetched.code !== 0) throw new Error(`fetch from ${remote} failed: ${fetched.stderr.trim().split("\n").slice(-2).join(" ") || `exit ${fetched.code}`}; check the network and access to ${remote}, then retry`);
   const exists = (ref: string) => git(repo, ["rev-parse", "--verify", "--quiet", `refs/remotes/${ref}`], true).code === 0;
   const head = git(repo, ["symbolic-ref", "--quiet", "--short", `refs/remotes/${remote}/HEAD`], true).stdout.trim();
-  if (head && exists(head)) return head; // a HEAD left pointing at a deleted branch is skipped
+  // A HEAD left pointing at a deleted branch is skipped, and so is one pointing at another remote's branch (final review M3).
+  if (head.startsWith(`${remote}/`) && exists(head)) return head;
   const upstream = git(repo, ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"], true).stdout.trim();
   if (upstream.startsWith(`${remote}/`) && exists(upstream)) return upstream;
   for (const b of ["main", "master"]) if (exists(`${remote}/${b}`)) return `${remote}/${b}`;

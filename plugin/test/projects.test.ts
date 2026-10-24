@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { headOf } from "../server/git";
@@ -95,6 +95,16 @@ describe("ProjectRegistry.register (rev 5.11)", () => {
       expect(readFileSync(`${file}.bad`, "utf8")).toBe(bad);
       expect(Object.keys(JSON.parse(readFileSync(file, "utf8")))).toEqual(["fresh"]);
     }
+  });
+  it("writes projects.json atomically, through a new file renamed over the old one, readable only by the user (final review M1)", () => {
+    const file = join(tmpDir(), "projects.json"); const reg = registry(file);
+    reg.register(withOrigin("a"), "origin");
+    const before = statSync(file).ino;
+    reg.register(withOrigin("b"), "origin");
+    expect(statSync(file).ino).not.toBe(before); // an in-place write keeps the inode, and a crash mid-write leaves a torn file
+    expect(statSync(file).mode & 0o777).toBe(0o600);
+    expect(existsSync(`${file}.tmp`)).toBe(false);
+    expect(Object.keys(JSON.parse(readFileSync(file, "utf8"))).sort()).toEqual(["a", "b"]);
   });
   it("does not bring back an entry the human deleted while the plugin runs (final review I4)", () => {
     const file = join(tmpDir(), "projects.json"); const reg = registry(file);

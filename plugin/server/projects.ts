@@ -1,8 +1,9 @@
 import { createHash } from "node:crypto";
-import { copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, sep } from "node:path";
 import { git, trustRepo, unsafeGitDrivers } from "./git";
+import { writeJson } from "./jsonFile";
 
 /** A repo SLP has taken on (spec §7.4 rev 5.11); `repo` is the realpath of its main checkout. */
 export interface ProjectEntry { repo: string }
@@ -79,9 +80,9 @@ export class ProjectRegistry {
     let name = projectSlug(repo);
     if (this.entries[name]) name = `${name}-${createHash("sha256").update(repo).digest("hex").slice(0, 4)}`;
     this.entries[name] = { repo };
-    mkdirSync(dirname(this.file), { recursive: true });
     if (this.corrupt) { copyFileSync(this.file, `${this.file}.bad`); this.corrupt = false; }
-    writeFileSync(this.file, `${JSON.stringify(this.entries, null, 2)}\n`, { mode: 0o600 });
+    // A torn in-place write would read as corrupt, and every project would be unknown (final review M1).
+    writeJson(this.file, this.entries);
     return { name, repo };
   }
 }

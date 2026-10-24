@@ -1,7 +1,7 @@
 # SLP trên Paseo — Design spec
 
 - Ngày: 2026-10-21 (rev 2: 2026-10-22, gộp kết quả spike; rev 3: 2026-10-22, sửa theo review độc lập; rev 4: 2026-10-22, mỗi feature một Supervisor + nhịp kiểm)
-- Trạng thái: draft rev 5.11, chờ anh duyệt
+- Trạng thái: draft rev 5.12, chờ anh duyệt
 - Paseo đã kiểm: 0.12.0 đang chạy (source v0.10.3 + v0.12.0, CLI, và probe live — xem [`docs/research/spikes-2026-10-21.md`](../../research/spikes-2026-10-21.md))
 - Superpowers đang cài: 6.4.1
 - Nền: báo cáo "Tinh túy Superpowers và SLP" (2026-10-09), spec SLP cũ `~/.agents/skills/slp/docs/spec.md` (không có Supervisor), mining transcript + git 2026-09-21 → 10-20, ghi chú [`docs/research/paseo-capabilities-verified.md`](../../research/paseo-capabilities-verified.md).
@@ -70,6 +70,8 @@
   - Base branch thuộc về feature: plugin `fetch` rồi tự tìm nhánh mặc định của remote lúc tạo Lead, và ghi vào event `assign` của Lead. Không có cách khai nhánh khác (anh chốt) (§7.4).
   - Lệnh kiểm trước ship thuộc về feature: Lead đọc repo để tìm lệnh chạy **toàn bộ** test, ghi vào spec (mục `## Verify` và trường `verify` của `slp_spec`), anh duyệt cùng spec; ship chạy lệnh của spec đã duyệt mới nhất (§5.3, §6.2, §6.7).
   - `~/.slp/config.json` không còn bắt buộc và bỏ mục `projects`; trần writer thành `limits.maxWriters` (§8).
+- Rev 5.12 (2026-10-25, sau smoke rev 5.11, bằng chứng ở [`docs/research/smoke-2026-10-25-rev511.md`](../../research/smoke-2026-10-25-rev511.md), K2):
+  - Lệnh kiểm của feature phải fail khi không có test nào chạy: runner pass với 0 test (`node --test`, `go test ./...`, `cargo test`) thì Lead ghi lệnh có bọc thêm phần kiểm số test pass > 0, giữ exit code của runner; mục `## Verify` nói cái gì làm lệnh fail khi 0 test; Supervisor nêu nó lúc trình spec. Plugin không đếm test (§5.3, §6.2, §9).
 
 **Core mechanism:** mỗi ý tưởng anh mở một Supervisor → Supervisor brainstorm với anh (câu khó thì gọi Lead vào tham vấn; hai agent và anh tranh luận) → Lead viết spec từ bản ghi brainstorm (anh duyệt) và plan (Supervisor duyệt) → Lead giao từng task cho Peer-impl trong worktree riêng, trong sandbox → mọi tin nhắn, báo cáo, challenge đi qua tool MCP của plugin `slp`; plugin kiểm quyền, ghi log append-only ngoài repo, commit thay Peer, chạy verify trong sandbox, tự resume khi dính limit, mỗi 15 phút gửi Supervisor một gói kiểm → Supervisor gom ship, anh duyệt đúng commit hash → push + PR → anh merge.
 
@@ -283,7 +285,7 @@ Mỗi dòng JSONL:
 - Task: `pending` → `assigned` → `reported` → `accepted`; hoặc `parked` (tiền đề đang bị challenge mức spec), `stale` (đã accepted nhưng `Depends on` — trực tiếp hoặc qua T# — một ID đã bị supersede), `reopened`, `dropped`. `slp_accept` chỉ nhận task đang `reported`; task `parked` không accept được.
 - Task chạm `contract:<tên>` chỉ spawn được khi feature của nó đang giữ contract đó (§6.4). `**Waits on:** <slug>` là chỗ plan khai feature đang giữ lúc duyệt.
 - Task chỉ `accepted` khi có `commit` do plugin tạo từ `report` mới nhất, `evidence` exit code 0 trên đúng commit đó — lệnh là lệnh verify của task trong plan đã duyệt, chạy trong sandbox — và review trên đúng commit đó không còn phát hiện chặn.
-- Feature chỉ nghiệm thu khi: không task `stale`/`parked`, không challenge mở, `evidence` xanh của lệnh `verify` trong spec đã duyệt mới nhất (full suite; rev 5.11, trước đó là lệnh của project) trên HEAD của `feat/<slug>`.
+- Feature chỉ nghiệm thu khi: không task `stale`/`parked`, không challenge mở, `evidence` xanh của lệnh `verify` trong spec đã duyệt mới nhất (full suite; rev 5.11, trước đó là lệnh của project) trên HEAD của `feat/<slug>`. Rev 5.12: lệnh đó phải fail khi không có test nào chạy (§6.2).
 
 ### 5.4 Digest
 
@@ -395,6 +397,12 @@ Rev 5.9. Brainstorm là bước kỹ nhất, làm cùng anh. Từ spec trở đi
   - Bộ test đã đỏ từ trước: Lead ghi các test fail vào `## Verify`; Supervisor nêu rõ lúc trình spec, và anh chọn: sửa luôn trong feature (thêm task), hoặc duyệt một lệnh hẹp hơn có ghi lý do. Nếu không, cổng ship chặn mãi.
   - Bản trình spec của Supervisor (rev 5.10) thêm lệnh kiểm và kết quả lần chạy ban đầu, ngay trước đường dẫn file. Anh duyệt lệnh cùng lúc duyệt spec.
   - Spec bản mới đổi `verify` thì phải duyệt lại như mọi version mới. Lệnh `verify` của từng task trong plan không đổi.
+- Rev 5.12 (K2, [smoke rev 5.11](../../research/smoke-2026-10-25-rev511.md)): lệnh kiểm không được pass khi không có test nào chạy; nếu không, một feature xoá hết test vẫn ship xanh. Smoke: repo chưa có test, `npm test` (= `node --test`) exit 0 với `# tests 0`; spec ghi `verify: ["npm test"]`, luật "N > 0" chỉ nằm trong lời văn của `## Verify` và trong verify của T1.
+  - Có runner pass với 0 test (`node --test`, `go test ./...` khi không có file test, `cargo test`), có runner tự fail (pytest exit 5, vitest). Baseline ra 0 test, hoặc runner exit 0 khi không thấy test, thì Lead ghi vào `verify` một lệnh fail cả khi không test nào pass, giữ exit code của runner.
+  - Lệnh đó viết thành một lệnh trong `( … )`, vì ship nối các lệnh `verify` bằng `" && "`. Ví dụ, wrapper của T1 trong smoke: `(out="$(npm test -- --test-reporter=tap 2>&1)"; rc=$?; printf '%s\n' "$out"; test $rc -eq 0 && printf '%s\n' "$out" | grep -Eq '^# pass [1-9][0-9]*$' && printf '%s\n' "$out" | grep -Eq '^# fail 0$')`.
+  - Mục `## Verify` có một dòng nói cái gì làm lệnh fail khi không có test nào chạy: chính runner, hay wrapper.
+  - Bản trình spec của Supervisor nêu dòng đó cùng lệnh kiểm và baseline. Mục không nói, hoặc lệnh vẫn pass với 0 test, thì Supervisor gửi spec lại cho Lead trước khi xin duyệt.
+  - Plugin không đếm test và không parse output của runner: luật nằm ở prompt Lead, ở bước đối chiếu của Supervisor và ở cổng duyệt spec của anh. Rủi ro còn lại: Lead và Supervisor cùng nhận định sai một runner, và anh duyệt lệnh đó.
 
 ### 6.3 Plan (Lead viết, Supervisor duyệt)
 
@@ -726,6 +734,7 @@ Tắt một cờ → cơ chế đó không chạy, hệ thống quay về hành 
 | Tạo Supervisor ngoài git repo, trong worktree/submodule, trong repo có git driver chạy lệnh, hoặc repo không có remote `ship.remote` | Rev 5.11: Paseo không tạo agent; lỗi nêu lý do và cách sửa (§7.4) |
 | Không tìm được base branch lúc tạo Lead | Rev 5.11: `slp_spawn` báo lỗi kèm các nhánh đã thử; feature chưa có worktree nên không có gì phải dọn |
 | `slp_spec` thiếu `verify` hoặc mục `## Verify` | Rev 5.11: từ chối, nêu điều còn thiếu (§6.2) |
+| Lệnh kiểm pass khi không có test nào chạy | Rev 5.12: Lead ghi lệnh fail khi 0 test (wrapper giữ exit code của runner); `## Verify` không nói cái gì làm lệnh fail khi 0 test thì Supervisor gửi spec lại cho Lead (§6.2) |
 | Bộ test đã đỏ trước feature | Rev 5.11: Lead ghi vào `## Verify`, Supervisor hỏi anh lúc trình spec: sửa trong feature hay duyệt lệnh hẹp hơn (§6.2) |
 | Reviewer sửa file | Review vô hiệu; Lead spawn reviewer mới |
 | Kiểm bằng chứng fail (verify hoặc hook của repo trong sandbox) | Task không accepted; output gửi về Peer để sửa (tính là một fix round); report kế tiếp tạo commit mới nối lên trên |
@@ -838,6 +847,8 @@ Kết quả đầy đủ: [`docs/research/spikes-2026-10-21.md`](../../research/
 Git dir tin cậy (`.git` giả không làm chạy fsmonitor; thư mục lạ → từ chối); file hook/`paseo.json`/`.claude`/`.codex`/`.mcp.json` không vào commit; vai Claude khởi động với `setting-sources` rỗng và `strict-mcp-config`, vai Codex với `CODEX_HOME` riêng chỉ chia sẻ `auth.json`; `onTurnEnded` chồng nhau chỉ commit một lần; runner hỏng → báo Supervisor, không nhắn Peer; phục hồi commit sau crash; câu duyệt gõ trong cùng turn được tính, câu cũ không duyệt version mới; agent không phải SLP không bị ảnh hưởng khi setup SLP hỏng; Lead/Peer không bao giờ chạy trong checkout chính. Ma trận quyền §5.2 (mỗi ô được/không được); cạnh router §7.3; suy ra trạng thái §5.3 (supersede → stale, kể cả qua T#; confirms; park/unpark); kiểm quote §7.6; watchdog limit (số lần resume giữ qua các lần resume, hết lượt → báo Supervisor); đối soát sau restart; trần writer; reviewer sửa file → review vô hiệu; commit thay Peer (không thay đổi → từ chối; file nhạy cảm bị loại; hook husky trong worktree **không chạy** khi plugin commit/merge); verify chạy qua `sandbox.runner` (runner hỏng → fail closed, không chạy ngoài sandbox); `Write`/`Edit` ngoài worktree → bị từ chối; model ngoài `models.allowed` → `slp_spawn` bị từ chối.
 
 Rev 5.11: nhận repo (thư mục con của repo; không phải git; `.git` là file; repo có driver; không có remote; trùng tên thì thêm hash; nhận lại repo cũ ra đúng tên cũ; khởi động lại tin lại repo trong `projects.json`, bỏ qua repo đã mất); thứ tự tìm base branch và `fetch` trước khi tạo worktree Lead; `slp_spec` bắt buộc `verify` và mục `## Verify` chứa nguyên văn từng lệnh; `slp_ship_package` chạy `verify` của spec đã duyệt mới nhất, không phải của spec chưa duyệt; config thiếu file vẫn chạy.
+
+Rev 5.12: prompt Lead có luật lệnh kiểm fail khi 0 test, kèm wrapper ví dụ; prompt Supervisor và câu `slp_spec` báo Supervisor nêu cái gì làm lệnh fail khi 0 test.
 
 Rev 4: Supervisor chỉ một feature (brief v1 tạo feature; brief cho slug khác bị từ chối; không ghi được feature khác; đọc được digest feature khác); tối đa một Lead sống mỗi feature; contract (duyệt trước giữ; chạm contract đang bị giữ mà không `Waits on` → từ chối duyệt; task `Waits on` không spawn được tới khi nhả; ship nhả và báo); steer / interrupt chỉ ở hai cạnh Supervisor → Lead của mình, Lead → Peer của mình; nhịp kiểm (bỏ qua khi không có hoạt động; gói mới thay gói chưa giao; gói đúng cấu trúc và giới hạn dòng; `slp_activity` chỉ trong feature mình; dừng khi ship); `slp_state` không tính là báo cáo, turn `canceled` không bị nhắc; dòng cuối JSONL cắt dở bị bỏ, dòng giữa hỏng → fail closed; `slp_accept` task `parked` bị từ chối; lỗi ghi hàng đợi không làm sập plugin; agent đã mất được retire và nhả slot writer khi đối soát; "disk quota exceeded" không bị coi là limit.
 

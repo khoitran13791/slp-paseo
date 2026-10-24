@@ -76,7 +76,9 @@ export class ProjectRegistry {
     const repo = found.root;
     // A Supervisor in a plain folder under a home kept in git would otherwise take on the whole home, ~/.ssh included (final review I2).
     if (within(realHome(), repo)) throw new ProjectError(`SLP: ${repo} is your home folder or a folder above it, so SLP will not take it on. Open a project's own repo (with its own .git, below your home) in Paseo and start the Supervisor there.`);
-    trustRepo(repo); // throws when .git has no HEAD
+    // trustRepo would refuse it too, but without a way out (spec §7.4, §9; final review M9).
+    if (!existsSync(join(repo, ".git", "HEAD"))) throw new ProjectError(`SLP: ${join(repo, ".git")} has no HEAD, so the repo looks broken or incomplete (an interrupted clone or git init?). Run "git status" in ${repo} to see what git says; repair .git or clone the repo again, then start the Supervisor there.`);
+    trustRepo(repo);
     const drivers = unsafeGitDrivers(repo);
     if (drivers.length) throw new ProjectError(`SLP: ${repo}'s git config runs commands a Peer could change (${drivers.join("; ")}). Remove them, or keep this repo out of SLP.`);
     if (git(repo, ["remote", "get-url", remote], true).code !== 0) throw new ProjectError(`SLP: ${repo} has no remote "${remote}". Push the repo to a remote first: features start from it and ship pushes to it.`);

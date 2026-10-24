@@ -55,6 +55,10 @@ describe("ProjectRegistry.register (rev 5.11)", () => {
     expect(reg.register(withOrigin("codex-home"), "origin").name).toMatch(/^codex-home-[0-9a-f]{4}$/);
     expect(reg.register(withOrigin("Codex Runner"), "origin").name).toMatch(/^codex-runner-[0-9a-f]{4}$/);
   });
+  it("refuses a .git folder without HEAD as broken, saying what to try (final review M9)", () => {
+    const r = withOrigin(); rmSync(join(r, ".git", "HEAD"));
+    expect(() => registry().register(r, "origin")).toThrow(/\.git has no HEAD, so the repo looks broken or incomplete.*git status.*clone the repo again/);
+  });
   it("refuses a folder outside any git repo, a worktree, a repo with command-running git drivers, and a repo without the remote, saying how to fix each", () => {
     const reg = registry();
     expect(() => reg.register(tmpDir(), "origin")).toThrow(/not inside a git repo/);

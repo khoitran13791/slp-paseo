@@ -384,6 +384,8 @@ export function workTools(ctx: Ctx): ToolDef[] {
         // Anything that arrived after the package (a challenge, red evidence, a new plan) still blocks (review Codex 2026-10-22, round 6).
         const blockers = acceptanceBlockers(deriveFeature(feature, events), events, head);
         if (blockers.length) throw new ToolError(`ship refused, not ready any more:\n${blockers.map((b) => `- ${b}`).join("\n")}`);
+        // Before the push: for a feature from before rev 5.11 this fetches and can fail, and then nothing may be pushed yet (final review M4).
+        const prBase = ctx.config.ship.openPr ? stripRemote(featureBase(ctx, who.project, feature), ctx.config.ship.remote) : null;
         appendAs(ctx, who, feature, { kind: "human_decision", data: { decides: "approve_ship", target: head, quote: a.quote, messageSeq: ok.seq, messageId: ok.messageId } });
         const branch = lead.branch ?? `feat/${feature}`;
         pushNoHooks(repoOf(ctx, who.project), ctx.config.ship.remote, branch);
@@ -395,7 +397,7 @@ export function workTools(ctx: Ctx): ToolDef[] {
           const existing = spawnSync("gh", ["pr", "view", branch, "--json", "url,state", "--jq", 'select(.state == "OPEN") | .url'], { cwd: repoOf(ctx, who.project), encoding: "utf8", timeout: 120_000 });
           if (existing.status === 0 && existing.stdout.trim()) pr = existing.stdout.trim();
           else {
-            const r = spawnSync("gh", ["pr", "create", "--head", branch, "--base", stripRemote(featureBase(ctx, who.project, feature), ctx.config.ship.remote), "--title", title, "--body", String(pkg.data.text)], { cwd: repoOf(ctx, who.project), encoding: "utf8", timeout: 120_000 });
+            const r = spawnSync("gh", ["pr", "create", "--head", branch, "--base", prBase!, "--title", title, "--body", String(pkg.data.text)], { cwd: repoOf(ctx, who.project), encoding: "utf8", timeout: 120_000 });
             // A missing or hung gh has no exit status and no stderr: say why instead of throwing a TypeError.
             if (r.status !== 0) throw new ToolError(`pushed ${branch}, but gh pr create failed: ${(r.stderr ?? "").trim() || r.error?.message || `exit ${r.status}`}`);
             pr = r.stdout.trim();

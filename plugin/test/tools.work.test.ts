@@ -445,6 +445,25 @@ describe("ship", () => {
     expect(res.text).not.toMatch(/TypeError|Cannot read/);
     expect(sh(bare, "git", ["rev-parse", "feat/cache"])).toBe(headOf(r.lead.worktree!));
   });
+  it("finds the PR base before it pushes, so a feature from before rev 5.11 with no base left pushes nothing (final review M4)", async () => {
+    const r = await withLeadAndPlan();
+    r.ctx.stores.feature("demo", "cache").append({ feature: "cache", kind: "ruling", by_role: "lead", by_agent: r.lead.agentId, idPrefix: "R", data: { decision: "skip", reason: "r", cost_if_wrong: "c", drop: ["T1", "T2"] } });
+    delete (r.events().find((e) => e.kind === "assign" && e.data.role === "lead")!.data as Record<string, unknown>).baseBranch; // no base recorded before rev 5.11
+    r.ctx.config.ship.openPr = true;
+    expect((await r.call(r.sup, "slp_ship_package", { feature: "cache", summary: "s" })).isError).toBeFalsy();
+    await r.human("ship đi");
+    const empty = join(r.home, "empty.git"); sh(r.home, "git", ["init", "-q", "--bare", empty]);
+    sh(r.repo, "git", ["remote", "set-url", "origin", empty]); sh(r.repo, "git", ["update-ref", "-d", "refs/remotes/origin/main"]);
+    // A PATH with git and sh but no gh: the old order reached gh after the push.
+    const bin = join(r.home, "bin"); mkdirSync(bin);
+    for (const tool of ["git", "sh"]) symlinkSync(sh(r.home, "sh", ["-c", `command -v ${tool}`]), join(bin, tool));
+    const savedPath = process.env.PATH;
+    let res;
+    try { process.env.PATH = bin; res = await r.call(r.sup, "slp_ship", { feature: "cache", quote: "ship đi" }); } finally { process.env.PATH = savedPath; }
+    expect(res).toMatchObject({ isError: true, text: expect.stringMatching(/no base branch on origin/) });
+    expect(sh(empty, "git", ["branch", "--list", "feat/cache"])).toBe("");
+    expect(r.events().some((e) => e.kind === "human_decision" && e.data.decides === "approve_ship")).toBe(false);
+  });
   it("counts a message typed while the package was verifying as older than the package, so it cannot approve it", async () => {
     const r = await withLeadAndPlan();
     r.ctx.stores.feature("demo", "cache").append({ feature: "cache", kind: "ruling", by_role: "lead", by_agent: r.lead.agentId, idPrefix: "R", data: { decision: "skip", reason: "r", cost_if_wrong: "c", drop: ["T1", "T2"] } });

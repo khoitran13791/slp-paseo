@@ -27,6 +27,12 @@ const isEntries = (v: unknown): v is Record<string, ProjectEntry> =>
 const within = (dir: string, root: string): boolean => dir === root || dir.startsWith(root.endsWith(sep) ? root : root + sep);
 const realHome = (): string => { try { return realpathSync(homedir()); } catch { return homedir(); } };
 
+/**
+ * SLP's own folders in ~/.slp (runtime.ts), next to each project's ~/.slp/<name>/: a project must not be named like one (final review M8).
+ * The files there all have a dot in their name, which a slug never has.
+ */
+const RESERVED = new Set(["codex-home", "codex-runner"]);
+
 export const projectSlug = (dir: string): string => basename(dir).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "repo";
 
 /** `~/.slp/projects.json`: the repos SLP registered when a Supervisor started in them. Only the plugin writes it. */
@@ -80,8 +86,8 @@ export class ProjectRegistry {
     const slug = projectSlug(repo);
     const hash = createHash("sha256").update(repo).digest("hex");
     let name = slug;
-    // A taken name gets 4 hash characters, then more while that is taken too, so no other repo's entry is overwritten (final review M2).
-    for (let n = 4; this.entries[name]; n++) {
+    // A taken or reserved name gets 4 hash characters, then more while that is taken too, so no other repo's entry is overwritten (final review M2, M8).
+    for (let n = 4; this.entries[name] || RESERVED.has(name); n++) {
       if (n > hash.length) throw new ProjectError(`SLP: every name for ${repo} is taken in ${this.file}. Remove the entries of repos you no longer use there, then start the Supervisor again.`);
       name = `${slug}-${hash.slice(0, n)}`;
     }

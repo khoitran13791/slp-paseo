@@ -50,6 +50,11 @@ describe("ProjectRegistry.register (rev 5.11)", () => {
     expect(reg.register(b, "origin").name).toBe(`api-${hash.slice(0, 5)}`);
     expect(JSON.parse(readFileSync(file, "utf8"))).toEqual({ api: { repo: a }, [`api-${hash.slice(0, 4)}`]: { repo: c }, [`api-${hash.slice(0, 5)}`]: { repo: b } });
   });
+  it("gives a hashed name to a repo named like one of SLP's own folders in ~/.slp (final review M8)", () => {
+    const reg = registry();
+    expect(reg.register(withOrigin("codex-home"), "origin").name).toMatch(/^codex-home-[0-9a-f]{4}$/);
+    expect(reg.register(withOrigin("Codex Runner"), "origin").name).toMatch(/^codex-runner-[0-9a-f]{4}$/);
+  });
   it("refuses a folder outside any git repo, a worktree, a repo with command-running git drivers, and a repo without the remote, saying how to fix each", () => {
     const reg = registry();
     expect(() => reg.register(tmpDir(), "origin")).toThrow(/not inside a git repo/);

@@ -102,6 +102,7 @@ export function createRuntime(): Runtime {
       if (roleOfProvider(req.provider)) await refreshSetup();
       return sessionOpen(req, { identities, setup: () => ctx.setup(), codexHome });
     },
-    async close() { clearInterval(timer); await (await mcp).close(); },
+    // An MCP server that never listened (port taken; logged at start) has nothing to close, and the plugin must still unload.
+    async close() { clearInterval(timer); await (await mcp.catch(() => null))?.close(); },
   };
 }

@@ -1,4 +1,5 @@
 import { writeFileSync } from "node:fs";
+import { createServer, type AddressInfo } from "node:net";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { headOf } from "../server/git";
@@ -16,6 +17,15 @@ describe("runtime", () => {
     expect(rt.ctx.projects.get("demo")).toEqual({ repo });
     expect(() => headOf(repo)).not.toThrow();
     await rt.close();
+  });
+  it("closes cleanly when its MCP port was taken, so the plugin can still unload", async () => {
+    const taken = createServer(); await new Promise<void>((ok) => taken.listen(0, "127.0.0.1", ok));
+    try {
+      const home = tmpDir(); process.env.SLP_HOME = home;
+      writeFileSync(join(home, "config.json"), JSON.stringify({ sandbox: { runner: FAKE_RUNNER }, mcp: { port: (taken.address() as AddressInfo).port }, runtime: { claudePluginDir: home } }));
+      const rt = createRuntime();
+      await expect(rt.close()).resolves.toBeUndefined();
+    } finally { await new Promise((ok) => taken.close(ok)); }
   });
   it("never blocks or breaks non-SLP agents when the SLP role setup is unusable", async () => {
     const home = tmpDir(); process.env.SLP_HOME = home;

@@ -87,7 +87,7 @@ The plugin reads `~/.slp/config.json` only when it starts. After you change that
 Everything above is done once per machine. There is no per-project step: open the repo in Paseo and start a Supervisor there (section 2).
 
 - The repo must be a **main checkout** (the folder with the real `.git` directory; a git worktree or a submodule is refused), with no git config that runs commands (fsmonitor, filter or diff drivers), and with the `ship.remote` remote (`origin` by default). If one of these is missing, the Supervisor does not start and the error says how to fix it.
-- The project is named after the repo's folder, as a lowercase slug (`My App` → `my-app`). A second repo with the same folder name gets a 4-character suffix (`api-3f2a`). A repo keeps its name once registered.
+- The project is named after the repo's folder, as a lowercase slug (`My App` → `my-app`). A second repo with the same folder name gets a suffix from a hash of its path (`api-3f2a`), longer if that name is taken too. So does a repo named like one of SLP's own folders in `~/.slp` (`codex-home`, `codex-runner`). A repo keeps its name once registered.
 - Each feature starts from the remote's default branch, fetched when its Lead starts (`origin/HEAD`, else the upstream of the checked-out branch, else `origin/main`, else `origin/master`). Commits you have not pushed are not included.
 - The Lead finds the command that runs the repo's whole test suite (the one CI runs, else `package.json`, a Makefile and so on), runs it once, and writes it with the result in the spec's `## Verify` section. You approve it with the spec, and the feature ships only when that command passes. In a repo with no tests yet, the feature's first tasks set up what it runs. If the runner passes when it finds no tests (for example `node --test`), the Lead records a command that also fails when no test runs, so a feature that deletes every test cannot ship.
 
@@ -131,7 +131,7 @@ All keys are optional; defaults are in [`plugin/server/config.ts`](plugin/server
    - the review history;
    - an "On approval" line saying exactly what will happen: push `feat/<slug>`, plus a PR or not.
 
-   Reply with the phrase it asks for (for example `ok ship`), alone in the message.
+   Reply with the phrase it asks for (for example `ok ship`), alone in the message. If you approve a new spec that changes the verify command after the package was shown, that package cannot ship: the Supervisor builds a new one, which runs the new command.
 9. **Merge it yourself.** Review the PR, or the pushed branch, and merge it as you normally would.
 
 ### How approvals are checked

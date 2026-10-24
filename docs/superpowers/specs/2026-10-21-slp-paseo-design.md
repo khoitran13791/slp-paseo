@@ -72,6 +72,9 @@
   - `~/.slp/config.json` không còn bắt buộc và bỏ mục `projects`; trần writer thành `limits.maxWriters` (§8).
 - Rev 5.12 (2026-10-25, sau smoke rev 5.11, bằng chứng ở [`docs/research/smoke-2026-10-25-rev511.md`](../../research/smoke-2026-10-25-rev511.md), K2):
   - Lệnh kiểm của feature phải fail khi không có test nào chạy: runner pass với 0 test (`node --test`, `go test ./...`, `cargo test`) thì Lead ghi lệnh có bọc thêm phần kiểm số test pass > 0, giữ exit code của runner; mục `## Verify` nói cái gì làm lệnh fail khi 0 test; Supervisor nêu nó lúc trình spec. Plugin không đếm test (§5.3, §6.2, §9).
+  - Lỗi nhỏ từ final review rev 5.11 (M1–M10); hai chỗ đổi hành vi spec tả:
+    - Tên project: tên có hash 4 ký tự cũng đã có chủ thì lấy thêm từng ký tự hash tới khi trống, không ghi đè mục của repo khác. Tên trùng thư mục riêng của SLP trong `~/.slp` (`codex-home`, `codex-runner`) cũng coi là đã có chủ (§7.4).
+    - Gói ship trình trước khi anh duyệt một spec mới đổi `verify` thì không ship được: `slp_ship` từ chối vì evidence trên HEAD không chạy `verify` của spec đã duyệt mới nhất (§5.3 vốn đòi vậy, giờ plugin kiểm); Supervisor dựng gói ship mới (§6.7).
 
 **Core mechanism:** mỗi ý tưởng anh mở một Supervisor → Supervisor brainstorm với anh (câu khó thì gọi Lead vào tham vấn; hai agent và anh tranh luận) → Lead viết spec từ bản ghi brainstorm (anh duyệt) và plan (Supervisor duyệt) → Lead giao từng task cho Peer-impl trong worktree riêng, trong sandbox → mọi tin nhắn, báo cáo, challenge đi qua tool MCP của plugin `slp`; plugin kiểm quyền, ghi log append-only ngoài repo, commit thay Peer, chạy verify trong sandbox, tự resume khi dính limit, mỗi 15 phút gửi Supervisor một gói kiểm → Supervisor gom ship, anh duyệt đúng commit hash → push + PR → anh merge.
 
@@ -473,6 +476,7 @@ Agent chờ permission của anh cũng hiện trong gói kiểm, và Supervisor 
 - Anh duyệt bằng một câu trả lời rõ (ví dụ "ship"); không cần gõ hash. Supervisor ghi `human_decision` kèm quote và commit hash của `ship_package` vừa trình; plugin kiểm (§7.6).
 - `slp_ship` push `feat/<slug>` và mở PR (gh). Merge luôn do anh.
 - Rev 5.11: `slp_ship_package` chạy `verify` của spec đã duyệt mới nhất trên HEAD của `feat/<slug>` trong sandbox; Diff và PR tính theo `baseBranch` của feature (§7.4).
+- Rev 5.12 (final review M5): `slp_ship` kiểm lại rằng `evidence` trên HEAD đã chạy đúng `verify` của spec đã duyệt mới nhất (§5.3). Anh duyệt một spec mới đổi `verify` sau khi gói ship đã trình → `slp_ship` từ chối; Supervisor dựng gói ship mới (chạy lệnh mới) và xin duyệt lại.
 - Rev 5.10 (F7): `ship.openPr: false` thì `slp_ship` chỉ push. Gói ship và câu xin duyệt nói đúng điều sẽ xảy ra ("push `feat/<slug>` lên `<remote>`"), không hứa mở PR.
 
 ## 7. Plugin `slp`
@@ -547,7 +551,7 @@ Mọi cạnh khác chiều (Lead → Supervisor, Peer → Lead): chỉ queue
   2. `.git` phải là thư mục có `HEAD`, tức checkout chính. Không thấy `.git` → từ chối "not inside a git repo". `.git` là file (worktree, submodule) → từ chối "open the repo's main checkout".
   3. Repo có git driver chạy lệnh (rev 5.3 ở đầu spec: filter, merge driver, `textconv`, trừ `git-lfs`) → từ chối, nêu driver, như trước.
   4. Remote `ship.remote` phải có (`git remote get-url`, chạy với cờ chặn hook và fsmonitor như mọi lệnh git của plugin). Không có → từ chối "push the repo to a remote first", vì feature tách từ remote và ship push lên đó.
-  5. Tên project: tên thư mục gốc dạng slug (chữ thường, ký tự khác `a-z0-9` thành `-`). Trùng tên một repo khác đã nhận → thêm `-` và 4 ký tự đầu sha256 của realpath (`my-app-3f2a`). Repo đã nhận thì dùng lại tên cũ.
+  5. Tên project: tên thư mục gốc dạng slug (chữ thường, ký tự khác `a-z0-9` thành `-`). Trùng tên một repo khác đã nhận → thêm `-` và 4 ký tự đầu sha256 của realpath (`my-app-3f2a`). Repo đã nhận thì dùng lại tên cũ. Rev 5.12: tên có hash cũng trùng thì lấy thêm từng ký tự hash tới khi trống; tên trùng thư mục riêng của SLP trong `~/.slp` (`codex-home`, `codex-runner`) cũng coi là trùng.
   6. Plugin ghi `{ "<name>": { "repo": "<realpath>" } }` vào `~/.slp/projects.json`. Lúc khởi động, plugin tin lại mọi repo trong file (trustRepo + kiểm driver); repo đã mất thì ghi log và bỏ qua. Mục `projects` cũ trong `config.json` bị bỏ qua, kèm một dòng log.
   - Mỗi lần từ chối, Supervisor không được tạo, và lỗi nói cách sửa.
   - Anh chọn profile Supervisor trong một repo là anh bật SLP cho repo đó. Điều kiện "repo không có nội dung từ bên ngoài" (§13) từ giờ anh tự giữ.
@@ -848,7 +852,7 @@ Git dir tin cậy (`.git` giả không làm chạy fsmonitor; thư mục lạ �
 
 Rev 5.11: nhận repo (thư mục con của repo; không phải git; `.git` là file; repo có driver; không có remote; trùng tên thì thêm hash; nhận lại repo cũ ra đúng tên cũ; khởi động lại tin lại repo trong `projects.json`, bỏ qua repo đã mất); thứ tự tìm base branch và `fetch` trước khi tạo worktree Lead; `slp_spec` bắt buộc `verify` và mục `## Verify` chứa nguyên văn từng lệnh; `slp_ship_package` chạy `verify` của spec đã duyệt mới nhất, không phải của spec chưa duyệt; config thiếu file vẫn chạy.
 
-Rev 5.12: prompt Lead có luật lệnh kiểm fail khi 0 test, kèm wrapper ví dụ; prompt Supervisor và câu `slp_spec` báo Supervisor nêu cái gì làm lệnh fail khi 0 test.
+Rev 5.12: prompt Lead có luật lệnh kiểm fail khi 0 test, kèm wrapper ví dụ; prompt Supervisor và câu `slp_spec` báo Supervisor nêu cái gì làm lệnh fail khi 0 test. Lỗi nhỏ final review rev 5.11: `projects.json` ghi nguyên tử (file tạm rồi rename, 0600); tên có hash trùng thì hash dài thêm, tên dành riêng của SLP được thêm hash; `.git` không có `HEAD` thì lỗi nêu cách sửa; `<remote>/HEAD` trỏ nhánh của remote khác bị bỏ qua; PR base tính trước khi push; ship từ chối evidence không chạy `verify` của spec duyệt mới nhất; mục `## Verify` bỏ qua khối code và kết thúc ở heading cấp 1 hoặc 2; log nêu `limits.maxWriters` khi project cũ có `maxWriters`; Lead thay thế giữ `baseBranch` của Lead đầu, feature trước rev 5.11 tự tìm base cho `slp_merge_main` và `slp_ship_package`.
 
 Rev 4: Supervisor chỉ một feature (brief v1 tạo feature; brief cho slug khác bị từ chối; không ghi được feature khác; đọc được digest feature khác); tối đa một Lead sống mỗi feature; contract (duyệt trước giữ; chạm contract đang bị giữ mà không `Waits on` → từ chối duyệt; task `Waits on` không spawn được tới khi nhả; ship nhả và báo); steer / interrupt chỉ ở hai cạnh Supervisor → Lead của mình, Lead → Peer của mình; nhịp kiểm (bỏ qua khi không có hoạt động; gói mới thay gói chưa giao; gói đúng cấu trúc và giới hạn dòng; `slp_activity` chỉ trong feature mình; dừng khi ship); `slp_state` không tính là báo cáo, turn `canceled` không bị nhắc; dòng cuối JSONL cắt dở bị bỏ, dòng giữa hỏng → fail closed; `slp_accept` task `parked` bị từ chối; lỗi ghi hàng đợi không làm sập plugin; agent đã mất được retire và nhả slot writer khi đối soát; "disk quota exceeded" không bị coi là limit.
 

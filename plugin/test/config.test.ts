@@ -38,5 +38,13 @@ describe("loadSlpConfig (rev 5.11)", () => {
     expect(c.watch.intervalMinutes).toBe(2);
     expect("projects" in c).toBe(false);
     expect(logs).toEqual([expect.stringMatching(/projects in .*config\.json is no longer used/)]);
+    expect(logs[0]).not.toMatch(/maxWriters/);
+  });
+  it("names limits.maxWriters in that line when an old project set maxWriters (final review M7)", () => {
+    const file = join(tmpDir(), "config.json");
+    writeFileSync(file, JSON.stringify({ projects: { demo: { repo: "/r", verify: ["x"], maxWriters: 4 }, api: { repo: "/a", verify: ["y"] } } }));
+    const logs: string[] = [];
+    expect(loadSlpConfig(file, (m) => logs.push(m)).limits.maxWriters).toBe(2);
+    expect(logs).toEqual([expect.stringMatching(/projects in .*config\.json is no longer used.*maxWriters of demo is ignored too: .*limits\.maxWriters/)]);
   });
 });

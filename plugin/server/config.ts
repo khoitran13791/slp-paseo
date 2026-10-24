@@ -61,6 +61,12 @@ export function parseSlpConfig(raw: unknown): SlpConfig {
 export function loadSlpConfig(file = join(slpHome(), "config.json"), log: (message: string) => void = (m) => console.error(`[slp] ${m}`)): SlpConfig {
   if (!existsSync(file)) return parseSlpConfig({});
   const raw = JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>;
-  if (raw && typeof raw === "object" && "projects" in raw) log(`projects in ${file} is no longer used (rev 5.11): SLP registers a repo when a Supervisor starts in it; base branch and verify belong to each feature.`);
+  if (raw && typeof raw === "object" && "projects" in raw) {
+    // An old per-project writer cap would otherwise turn into the default without a word (final review M7).
+    const old = raw.projects && typeof raw.projects === "object" ? Object.entries(raw.projects as Record<string, unknown>) : [];
+    const capped = old.filter(([, p]) => p !== null && typeof p === "object" && "maxWriters" in p).map(([name]) => name);
+    const cap = capped.length ? ` The maxWriters of ${capped.join(", ")} is ignored too: the writer cap is limits.maxWriters now (default 2, one value for every project); set it in ${file} to keep another cap.` : "";
+    log(`projects in ${file} is no longer used (rev 5.11): SLP registers a repo when a Supervisor starts in it; base branch and verify belong to each feature.${cap}`);
+  }
   return parseSlpConfig(raw);
 }

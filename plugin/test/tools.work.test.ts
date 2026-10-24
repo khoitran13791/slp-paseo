@@ -496,6 +496,23 @@ describe("ship", () => {
     store.append({ feature: "cache", kind: "human_decision", by_role: "supervisor", by_agent: r.sup.agentId, data: { decides: "approve_spec", target: "old", quote: "x" } });
     expect((await r.call(r.sup, "slp_ship_package", { feature: "cache", summary: "s" })).text).toMatch(/spec v3 names no verify command/);
   });
+  it("refuses to ship a package whose full suite is not the verify of a spec approved after it (final review M5)", async () => {
+    const r = await withLeadAndPlan();
+    r.ctx.stores.feature("demo", "cache").append({ feature: "cache", kind: "ruling", by_role: "lead", by_agent: r.lead.agentId, idPrefix: "R", data: { decision: "skip", reason: "r", cost_if_wrong: "c", drop: ["T1", "T2"] } });
+    r.ctx.config.ship.openPr = false;
+    expect((await r.call(r.sup, "slp_ship_package", { feature: "cache", summary: "s" })).isError).toBeFalsy(); // spec v1's verify: "true"
+    await r.call(r.lead, "slp_spec", { markdown: "# Spec v2\n## Decisions added by the Lead\nNone.\n## Verify\n`test -d .`", verify: ["test -d ."] });
+    await r.human("duyệt v2");
+    expect((await r.call(r.sup, "slp_human_decision", { feature: "cache", decides: "approve_spec", quote: "duyệt v2" })).isError).toBeFalsy();
+    await r.human("ship đi");
+    const refused = await r.call(r.sup, "slp_ship", { feature: "cache", quote: "ship đi" });
+    expect(refused).toMatchObject({ isError: true, text: expect.stringMatching(/not ready any more[\s\S]*ran `true`, not the latest approved spec's verify `test -d \.`/) });
+    expect(sh(r.origin, "git", ["branch", "--list", "feat/cache"])).toBe("");
+    expect((await r.call(r.sup, "slp_ship_package", { feature: "cache", summary: "s" })).isError).toBeFalsy(); // runs v2's verify
+    await r.human("ship");
+    expect((await r.call(r.sup, "slp_ship", { feature: "cache", quote: "ship" })).isError).toBeFalsy();
+    expect(sh(r.origin, "git", ["rev-parse", "feat/cache"])).toBe(headOf(r.lead.worktree!));
+  });
   it("strips the remote name from the PR base, whatever the remote is called (rev 5.11)", async () => {
     const r = await withLeadAndPlan(TASKS, undefined, { ship: { remote: "upstream", openPr: true } });
     r.ctx.stores.feature("demo", "cache").append({ feature: "cache", kind: "ruling", by_role: "lead", by_agent: r.lead.agentId, idPrefix: "R", data: { decision: "skip", reason: "r", cost_if_wrong: "c", drop: ["T1", "T2"] } });

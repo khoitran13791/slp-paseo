@@ -36,6 +36,8 @@ export const taskDef = (t: PlanTask) => ({ verify: t.verify, touchSet: [...t.tou
 export const evidencePassed = (d: Record<string, unknown>, def?: ReturnType<typeof taskDef>): boolean =>
   d.exitCode === 0 && d.timedOut !== true && !(Array.isArray(d.dirty) && d.dirty.length > 0) && (def === undefined || d.def === undefined || JSON.stringify(d.def) === JSON.stringify(def));
 const str = (v: unknown): string | null => (v == null ? null : String(v));
+/** The one command the full suite runs as: slp_ship_package runs it, and the ship gate checks the evidence ran it. */
+export const fullSuiteCommand = (verify: readonly string[]): string => verify.join(" && ");
 
 export function deriveFeature(slug: string, events: readonly SlpEvent[]): FeatureState {
   const st: FeatureState = { slug, brief: null, spec: null, plan: null, premises: new Map(), tasks: new Map(), challenges: new Map(), halted: false, waitingOnHuman: [], lastWatch: null, approvedVerify: null, baseBranch: null };
@@ -183,5 +185,7 @@ export function acceptanceBlockers(st: FeatureState, events: readonly SlpEvent[]
   for (const c of st.challenges.values()) if (c.open) out.push(`${c.id} is open`);
   const ev = [...events].reverse().find((e) => e.kind === "evidence" && e.data.scope === "feature" && e.data.commit === head);
   if (!ev || !evidencePassed(ev.data)) out.push(`no green full-suite evidence on ${head.slice(0, 7)}`);
+  // It must be the latest approved spec's verify (spec §5.3): a spec approved after the ship package can change it (final review M5).
+  else if (st.approvedVerify?.length && ev.data.command !== fullSuiteCommand(st.approvedVerify)) out.push(`the full suite on ${head.slice(0, 7)} ran \`${String(ev.data.command)}\`, not the latest approved spec's verify \`${fullSuiteCommand(st.approvedVerify)}\`; build a new ship package`);
   return out;
 }

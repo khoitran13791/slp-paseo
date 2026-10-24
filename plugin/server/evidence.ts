@@ -1,7 +1,7 @@
 import type { SlpConfig } from "./config";
 import { changedFiles, commitAll, commitTrailer, filesOutside, git, headOf, hookFile, hooksDir, isProtectedPath, isSensitivePath, nestedRepos, NoChangesError, trackedChanges, unsafeGitDrivers } from "./git";
 import type { RunFn, SandboxResult } from "./sandbox";
-import { evidencePassed, taskDef, type TaskState } from "./store/derive";
+import { evidencePassed, fullSuiteCommand, taskDef, type TaskState } from "./store/derive";
 import type { EventStore, SlpEvent } from "./store/events";
 
 export interface PipelineDeps { store: EventStore; config: SlpConfig; run: RunFn; now(): Date }
@@ -165,7 +165,7 @@ export async function processChallengeEvidence(deps: PipelineDeps, task: TaskSta
 
 export async function verifyFeature(deps: PipelineDeps, feature: string, leadWorktree: string, commands: readonly string[]): Promise<{ commit: string; ok: boolean; stderrTail: string; runnerError?: string }> {
   const commit = headOf(leadWorktree);
-  const r = await runEvidence(deps, feature, leadWorktree, commands.join(" && "), { scope: "feature", commit });
+  const r = await runEvidence(deps, feature, leadWorktree, fullSuiteCommand(commands), { scope: "feature", commit });
   if ("runnerError" in r) return { commit, ok: false, stderrTail: "", runnerError: r.runnerError };
   return { commit, ok: r.exitCode === 0 && !r.timedOut && r.dirty.length === 0, stderrTail: r.dirty.length ? `verify changed tracked files: ${r.dirty.join(", ")}\n${r.stderrTail}` : r.stderrTail };
 }

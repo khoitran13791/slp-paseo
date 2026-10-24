@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -40,6 +41,14 @@ describe("ProjectRegistry.register (rev 5.11)", () => {
     expect(reg.register(link, "origin").name).toBe("api");
     expect(reg.register(b, "origin").name).toMatch(/^api-[0-9a-f]{4}$/);
     expect(reg.register(b, "origin").name).toBe(reg.register(b, "origin").name);
+  });
+  it("takes more of the hash when the hashed name is taken too, never overwriting another repo's entry (final review M2)", () => {
+    const file = join(tmpDir(), "projects.json"); const reg = registry(file);
+    const a = withOrigin("api"); const b = withOrigin("api"); const c = withOrigin("other");
+    const hash = createHash("sha256").update(b).digest("hex");
+    writeFileSync(file, JSON.stringify({ api: { repo: a }, [`api-${hash.slice(0, 4)}`]: { repo: c } }));
+    expect(reg.register(b, "origin").name).toBe(`api-${hash.slice(0, 5)}`);
+    expect(JSON.parse(readFileSync(file, "utf8"))).toEqual({ api: { repo: a }, [`api-${hash.slice(0, 4)}`]: { repo: c }, [`api-${hash.slice(0, 5)}`]: { repo: b } });
   });
   it("refuses a folder outside any git repo, a worktree, a repo with command-running git drivers, and a repo without the remote, saying how to fix each", () => {
     const reg = registry();

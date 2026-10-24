@@ -77,8 +77,14 @@ export class ProjectRegistry {
     this.load();
     const known = Object.entries(this.entries).find(([, p]) => p.repo === repo);
     if (known) return { name: known[0], repo };
-    let name = projectSlug(repo);
-    if (this.entries[name]) name = `${name}-${createHash("sha256").update(repo).digest("hex").slice(0, 4)}`;
+    const slug = projectSlug(repo);
+    const hash = createHash("sha256").update(repo).digest("hex");
+    let name = slug;
+    // A taken name gets 4 hash characters, then more while that is taken too, so no other repo's entry is overwritten (final review M2).
+    for (let n = 4; this.entries[name]; n++) {
+      if (n > hash.length) throw new ProjectError(`SLP: every name for ${repo} is taken in ${this.file}. Remove the entries of repos you no longer use there, then start the Supervisor again.`);
+      name = `${slug}-${hash.slice(0, n)}`;
+    }
     this.entries[name] = { repo };
     if (this.corrupt) { copyFileSync(this.file, `${this.file}.bad`); this.corrupt = false; }
     // A torn in-place write would read as corrupt, and every project would be unknown (final review M1).

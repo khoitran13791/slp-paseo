@@ -23,11 +23,20 @@ const normTitle = (s: string): string => s.toLowerCase().replace(/\s+/g, " ").tr
  * (a leading "$ " is fine) or a whole `code` span, so the command the human approves is the one ship runs (final review I1).
  */
 function verifySectionProblem(markdown: string, verify: readonly string[]): string | null {
-  const head = /^##\s+Verify\b.*$/m.exec(markdown);
-  if (!head) return 'the spec needs a "## Verify" section: the command(s) that run the whole test suite, and the result of running them once before the spec (rev 5.11)';
-  const rest = markdown.slice(head.index + head[0].length);
-  const next = /^##\s/m.exec(rest); // "### sub" headings stay inside the section
-  const section = next ? rest.slice(0, next.index) : rest;
+  // A heading line inside a fenced block is text; the section ends at the next "# " or "## " heading, "### sub" stays inside (final review M6).
+  const all = markdown.split("\n");
+  let fence: string | null = null;
+  let start = -1;
+  let end = all.length;
+  for (let i = 0; i < all.length; i++) {
+    const f = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(all[i]!);
+    if (fence) { if (f && f[1]![0] === fence[0] && f[1]!.length >= fence.length && !f[2]!.trim()) fence = null; continue; }
+    if (f) { fence = f[1]!; continue; }
+    if (start < 0) { if (/^##\s+Verify\b/.test(all[i]!)) start = i + 1; }
+    else if (/^#{1,2}\s/.test(all[i]!)) { end = i; break; }
+  }
+  if (start < 0) return 'the spec needs a "## Verify" section: the command(s) that run the whole test suite, and the result of running them once before the spec (rev 5.11)';
+  const section = all.slice(start, end).join("\n");
   const lines = section.split("\n").map((l) => l.trim().replace(/^\$\s+/, ""));
   const spans = [...section.matchAll(/`([^`\n]+)`/g)].map((m) => m[1]!.trim());
   const absent = verify.filter((c) => !lines.includes(c) && !spans.includes(c));

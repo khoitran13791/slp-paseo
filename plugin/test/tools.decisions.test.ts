@@ -115,6 +115,16 @@ describe("brief and human decisions", () => {
     expect((await w.call(w.lead, "slp_spec", { markdown: `${md}\n$ make check`, verify: ["npm run lint && npm test", "make check"] })).isError).toBeFalsy();
     expect(w.ctx.router.pending().some((p) => p.to.role === "supervisor" && p.text.includes("`npm run lint && npm test`; `make check`"))).toBe(true);
   });
+  it("reads a \"## \" line inside a fenced block of ## Verify as text, not as the next section (final review M6)", async () => {
+    const w = world();
+    const md = "# Spec\n## Decisions added by the Lead\nNone.\n## Verify\nOutput of the baseline run:\n```\n## Summary\n3 pass\n```\nnpm test";
+    expect((await w.call(w.lead, "slp_spec", { markdown: md, verify: ["npm test"] })).isError).toBeFalsy();
+  });
+  it("ends ## Verify at the next heading of level 1 too, so a command only in a later \"# \" section is refused (final review M6)", async () => {
+    const w = world();
+    const md = "# Spec\n## Decisions added by the Lead\nNone.\n## Verify\nbaseline: 3 pass\n# Appendix\nnpm test";
+    expect((await w.call(w.lead, "slp_spec", { markdown: md, verify: ["npm test"] })).text).toMatch(/not in the "## Verify" section: npm test/);
+  });
 });
 
 describe("brief premises are a snapshot (rev 5.10 F1)", () => {

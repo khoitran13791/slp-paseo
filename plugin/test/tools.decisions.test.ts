@@ -113,6 +113,7 @@ describe("brief and human decisions", () => {
     expect((await w.call(w.lead, "slp_spec", { markdown: md, verify: ["npm test"], setup })).text).toMatch(/the setup command is not in the "## Verify" section/);
     expect((await w.call(w.lead, "slp_spec", { markdown: `${md}\nsetup: \`${setup}\``, verify: ["npm test"], setup })).isError).toBeFalsy();
     expect(w.events().filter((e) => e.kind === "spec").at(-1)!.data).toMatchObject({ verify: ["npm test"], setup });
+    expect(w.ctx.router.pending().some((d) => d.to.role === "supervisor" && d.text.includes(`The setup command, which the plugin runs offline in every new Peer and reviewer worktree and before the ship verify: \`${setup}\``))).toBe(true);
     expect((await w.call(w.lead, "slp_spec", { markdown: md, verify: ["npm test"] })).isError).toBeFalsy();
     expect(w.events().filter((e) => e.kind === "spec").at(-1)!.data.setup).toBeUndefined();
   });

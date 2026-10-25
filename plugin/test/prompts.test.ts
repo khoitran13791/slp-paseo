@@ -20,6 +20,19 @@ describe("role prompts", () => {
     expect(p).toContain("no tests yet");
     expect(p).toContain("a narrower command");
   });
+  it("has the Lead find and prove an offline setup command for a repo with dependencies (rev 5.13)", () => {
+    const p = promptFor(ident("lead"), {});
+    expect(p).toContain("SLP worktrees start without dependencies");
+    expect(p).toContain("installs them offline from this machine's package cache");
+    expect(p).toContain("--store-dir");
+    expect(p).toContain("git archive HEAD");
+  });
+  it("tells Peers and reviewers that the plugin installs dependencies, so they never install or link them (rev 5.13)", () => {
+    for (const p of [promptFor(ident("peer-impl"), { task }), promptFor(ident("peer-review"), {})]) expect(p).toContain("Do not install packages or link node_modules yourself");
+  });
+  it("has the Supervisor show the setup command in the walkthrough (rev 5.13)", () => {
+    expect(promptFor(ident("supervisor", { feature: null }), {})).toContain("the setup command from the same section, if any");
+  });
   it("has the Supervisor show the verify command and its baseline before asking for spec approval (rev 5.11)", () => {
     expect(promptFor(ident("supervisor", { feature: null }), {})).toContain('the verify command from its "## Verify" section and its baseline result');
   });

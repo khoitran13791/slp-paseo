@@ -31,7 +31,10 @@ describe("role prompts", () => {
     for (const p of [promptFor(ident("peer-impl"), { task }), promptFor(ident("peer-review"), {})]) expect(p).toContain("Do not install packages or link node_modules yourself");
   });
   it("has the Supervisor show the setup command in the walkthrough (rev 5.13)", () => {
-    expect(promptFor(ident("supervisor", { feature: null }), {})).toContain("the setup command from the same section, if any");
+    const p = promptFor(ident("supervisor", { feature: null }), {});
+    expect(p).toContain("the setup command from the same section, if any");
+    // "that command" in the zero-test clause must still be the verify command, never the setup command (final review M1).
+    expect(p).toContain("a narrower command is used), and what makes that command fail when no test runs");
   });
   it("has the Supervisor show the verify command and its baseline before asking for spec approval (rev 5.11)", () => {
     expect(promptFor(ident("supervisor", { feature: null }), {})).toContain('the verify command from its "## Verify" section and its baseline result');

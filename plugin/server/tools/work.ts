@@ -349,7 +349,8 @@ export function workTools(ctx: Ctx): ToolDef[] {
             ? `spec v${approved.spec.version} names no verify command; ask the Lead for a new spec version with a "## Verify" section and verify`
             : `not ready to ship:\n- ${approved.spec ? `spec v${approved.spec.version} is not approved` : "no spec"}`);
         }
-        const v = await verifyFeature(pipelineDeps(ctx, who.project, feature), feature, lead.worktree, approved.approvedVerify);
+        const v = await verifyFeature(pipelineDeps(ctx, who.project, feature), feature, lead.worktree, approved.approvedVerify, approved.approvedSetup);
+        if (v.setupError) throw new ToolError(`cannot verify: ${v.setupError}`);
         if (v.runnerError) throw new ToolError(`cannot verify: ${v.runnerError}. Fix sandbox.runner in ~/.slp/config.json and retry.`);
         const events = ctx.stores.feature(who.project, feature).all();
         const st = deriveFeature(feature, events);

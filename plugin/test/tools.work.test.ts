@@ -450,6 +450,16 @@ describe("ship", () => {
     expect(sh(bare, "git", ["rev-parse", "feat/cache"])).toBe(headOf(r.lead.worktree!));
     expect(r.events().at(-1)!.kind).toBe("shipped");
   });
+  it("runs the approved spec's setup before the ship verify, and builds no package when it fails (rev 5.13)", async () => {
+    const r = await withLeadAndPlan();
+    r.ctx.stores.feature("demo", "cache").append({ feature: "cache", kind: "ruling", by_role: "lead", by_agent: r.lead.agentId, idPrefix: "R", data: { decision: "skip", reason: "r", cost_if_wrong: "c", drop: ["T1", "T2"] } });
+    await r.call(r.lead, "slp_spec", { markdown: "# Spec v2\n## Decisions added by the Lead\nNone.\n## Verify\n`true`\n`exit 7`", verify: ["true"], setup: "exit 7" });
+    await r.human("duyệt v2");
+    await r.call(r.sup, "slp_human_decision", { feature: "cache", decides: "approve_spec", quote: "duyệt v2" });
+    const out = await r.call(r.sup, "slp_ship_package", { feature: "cache", summary: "s" });
+    expect(out).toMatchObject({ isError: true, text: expect.stringMatching(/cannot verify: setup `exit 7` failed \(exit 7\)/) });
+    expect(r.events().some((e) => e.kind === "ship_package")).toBe(false);
+  });
   it("pushes and then reports a missing gh as a failed PR step, not a TypeError", async () => {
     const r = await withLeadAndPlan();
     r.ctx.stores.feature("demo", "cache").append({ feature: "cache", kind: "ruling", by_role: "lead", by_agent: r.lead.agentId, idPrefix: "R", data: { decision: "skip", reason: "r", cost_if_wrong: "c", drop: ["T1", "T2"] } });

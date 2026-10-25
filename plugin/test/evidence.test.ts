@@ -2,7 +2,7 @@ import { chmodSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { parseSlpConfig } from "../server/config";
-import { processChallengeEvidence, processReport, verifyFeature } from "../server/evidence";
+import { processChallengeEvidence, processReport, runSetup, verifyFeature } from "../server/evidence";
 import { commitAll, headOf, trustRepo } from "../server/git";
 import { runSandboxed } from "../server/sandbox";
 import type { TaskState } from "../server/store/derive";
@@ -201,5 +201,49 @@ describe("challenge evidence and feature verification", () => {
     writeFileSync(join(repo, "src.ts"), "x"); sh(repo, "git", ["add", "."]); sh(repo, "git", ["-c", "core.hooksPath=/dev/null", "commit", "-qm", "x"]);
     expect(await verifyFeature(deps, "f", repo, ["test -f src.ts", "true"])).toMatchObject({ commit: headOf(repo), ok: true });
     expect(store.all().at(-1)!.data).toMatchObject({ scope: "feature", commit: headOf(repo), command: "test -f src.ts && true", exitCode: 0 });
+  });
+  it("runs setup in the lead worktree before the full suite, and reports a failed setup apart from a failed suite (rev 5.13)", async () => {
+    const { repo, store, deps } = setup();
+    writeFileSync(join(repo, ".gitignore"), "deps/\n"); sh(repo, "git", ["add", "."]); sh(repo, "git", ["-c", "core.hooksPath=/dev/null", "commit", "-qm", "ignore"]);
+    expect(await verifyFeature(deps, "f", repo, ["test -f deps/ok"], "mkdir -p deps && touch deps/ok")).toMatchObject({ ok: true });
+    expect(store.all().filter((e) => e.kind === "ops" && e.data.type === "setup")).toHaveLength(1);
+    const bad = await verifyFeature(deps, "f", repo, ["true"], "exit 3");
+    expect(bad).toMatchObject({ ok: false, setupError: expect.stringMatching(/exit 3/) });
+    expect(store.all().at(-1)!.kind).toBe("ops"); // no feature evidence for a run whose setup failed
+  });
+});
+
+describe("runSetup (rev 5.13)", () => {
+  it("runs the command through the runner and records ops setup", async () => {
+    const { repo, store, run, deps } = setup();
+    writeFileSync(join(repo, ".gitignore"), "deps/\n"); sh(repo, "git", ["add", "."]); sh(repo, "git", ["-c", "core.hooksPath=/dev/null", "commit", "-qm", "ignore"]);
+    expect(await runSetup(deps, "f", repo, "mkdir -p deps && touch deps/x", { role: "peer-impl" })).toBeNull();
+    expect(run).toHaveBeenCalledWith(FAKE_RUNNER, repo, "mkdir -p deps && touch deps/x", 900);
+    expect(store.all().at(-1)!.data).toMatchObject({ type: "setup", ok: true, exitCode: 0, command: "mkdir -p deps && touch deps/x", role: "peer-impl" });
+  });
+  it("fails on a non-zero exit, with the output tail and a hint about the package cache", async () => {
+    const { repo, store, deps } = setup();
+    const out = await runSetup(deps, "f", repo, "echo ERR_PNPM_NO_OFFLINE_TARBALL >&2; exit 1", {});
+    expect(out).toMatch(/setup `echo .*` failed \(exit 1\)[\s\S]*ERR_PNPM_NO_OFFLINE_TARBALL[\s\S]*main checkout/);
+    expect(store.all().at(-1)!.data).toMatchObject({ type: "setup", ok: false, exitCode: 1 });
+  });
+  it("fails when it leaves untracked files .gitignore does not cover, such as a package store in the worktree", async () => {
+    const { repo, deps } = setup();
+    writeFileSync(join(repo, "before.txt"), "already here"); // not setup's doing: never blamed
+    const out = await runSetup(deps, "f", repo, "mkdir -p .pnpm-store/v3 && touch .pnpm-store/v3/a", {});
+    expect(out).toMatch(/left untracked files that \.gitignore does not cover: \.pnpm-store\/v3\/a/);
+    expect(out).not.toMatch(/before\.txt/);
+  });
+  it("fails and restores tracked files when it changes them", async () => {
+    const { repo, deps } = setup();
+    expect(await runSetup(deps, "f", repo, "echo changed > README.md", {})).toMatch(/changed tracked files: README\.md/);
+    expect(sh(repo, "git", ["status", "--porcelain"])).toBe("");
+  });
+  it("fails on a timeout and on a broken runner, without running the command outside the sandbox", async () => {
+    const t = setup({ limits: { verifyTimeoutSeconds: 1 } });
+    expect(await runSetup(t.deps, "f", t.repo, "sleep 5", {})).toMatch(/timed out after 1s/);
+    const b = setup({ sandbox: { runner: ["/nonexistent/runner"] } });
+    expect(await runSetup(b.deps, "f", b.repo, "touch ran", {})).toMatch(/sandbox runner failed/);
+    expect(existsSync(join(b.repo, "ran"))).toBe(false);
   });
 });

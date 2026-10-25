@@ -163,8 +163,40 @@ export async function processChallengeEvidence(deps: PipelineDeps, task: TaskSta
   return { commit, exitCode: r.exitCode };
 }
 
-export async function verifyFeature(deps: PipelineDeps, feature: string, leadWorktree: string, commands: readonly string[]): Promise<{ commit: string; ok: boolean; stderrTail: string; runnerError?: string }> {
+/**
+ * Spec §7 rev 5.13: installs the repo's dependencies through the runner (no network, offline from the machine's cache).
+ * It must leave the tree as it found it apart from ignored files: a package store it leaves in the worktree would be committed
+ * with the Peer's work, and a changed lockfile would be tested under the commit's name. Returns null when it passed.
+ */
+export async function runSetup(deps: PipelineDeps, feature: string, worktree: string, command: string, data: Record<string, unknown>): Promise<string | null> {
+  const drivers = unsafeGitDrivers(worktree);
+  if (drivers.length) return `the repo's git config runs commands on add/status (${drivers.join("; ")}); the plugin will not run git here until a human removes them`;
+  const probe = await deps.run(deps.config.sandbox.runner, worktree, "true", 60);
+  if (probe.exitCode !== 0) return `sandbox runner failed (exit ${probe.exitCode}): ${probe.stderrTail.trim().slice(-300)}`;
+  const before = new Set(changedFiles(worktree));
+  const timeout = deps.config.limits.verifyTimeoutSeconds;
+  const r = await deps.run(deps.config.sandbox.runner, worktree, command, timeout);
+  const tracked = trackedChanges(worktree);
+  if (tracked.length) git(worktree, ["checkout", "--", "."], true);
+  const added = changedFiles(worktree).filter((f) => !before.has(f) && !tracked.includes(f));
+  const problem = r.timedOut ? `timed out after ${timeout}s`
+    : r.exitCode !== 0 ? `exit ${r.exitCode}`
+    : tracked.length ? `changed tracked files: ${tracked.join(", ")}`
+    : added.length ? `left untracked files that .gitignore does not cover: ${added.slice(0, 5).join(", ")}${added.length > 5 ? ` and ${added.length - 5} more` : ""}`
+    : null;
+  deps.store.append({ feature, kind: "ops", by_role: "plugin", by_agent: null, data: { ...data, type: "setup", command, worktree, ok: problem === null, exitCode: r.exitCode, timedOut: r.timedOut, durationMs: r.durationMs, stdoutTail: r.stdoutTail, stderrTail: r.stderrTail, summary: problem ? `setup failed: ${problem}` : "setup ok" } }, deps.now());
+  if (!problem) return null;
+  const tailText = `${r.stdoutTail}\n${r.stderrTail}`.trim().slice(-800);
+  return `setup \`${command}\` failed (${problem})${tailText ? `:\n${tailText}` : ""}\nIf a package is missing from this machine's cache, install the dependencies once in the main checkout, then retry.`;
+}
+
+export async function verifyFeature(deps: PipelineDeps, feature: string, leadWorktree: string, commands: readonly string[], setup?: string | null): Promise<{ commit: string; ok: boolean; stderrTail: string; runnerError?: string; setupError?: string }> {
   const commit = headOf(leadWorktree);
+  // Merged tasks may have changed the lockfile, and nobody ever installed into the Lead worktree (spec §6.7 rev 5.13).
+  if (setup) {
+    const setupError = await runSetup(deps, feature, leadWorktree, setup, { scope: "feature", commit });
+    if (setupError) return { commit, ok: false, stderrTail: "", setupError };
+  }
   const r = await runEvidence(deps, feature, leadWorktree, fullSuiteCommand(commands), { scope: "feature", commit });
   if ("runnerError" in r) return { commit, ok: false, stderrTail: "", runnerError: r.runnerError };
   return { commit, ok: r.exitCode === 0 && !r.timedOut && r.dirty.length === 0, stderrTail: r.dirty.length ? `verify changed tracked files: ${r.dirty.join(", ")}\n${r.stderrTail}` : r.stderrTail };

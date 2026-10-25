@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from
 import { dirname, join } from "node:path";
 import { z } from "zod";
 import { appendAs, appendPlugin, claimContracts, humanMessagesFor, leadAddress, notify, refreshDigest, releaseContracts, repoOf, requireFeature, routeFrom, supervisorAddress, syncHumanMessages, type CreateOptions, type Ctx } from "../context";
-import { processReport, verifyFeature, type PipelineDeps, type ReportOutcome } from "../evidence";
+import { processReport, runSetup, verifyFeature, type PipelineDeps, type ReportOutcome } from "../evidence";
 import { addWorktree, changedFiles, deleteBranch, diffStat, git, headOf, hooksDir, isProtectedPath, isSensitivePath, mergeNoHooks, pushNoHooks, removeWorktree, resolveBaseBranch, startMerge, unsafeGitDrivers } from "../git";
 import type { Identity } from "../identity";
 import type { ToolDef } from "../mcp/server";
@@ -60,7 +60,7 @@ async function projectIdOf(ctx: Ctx, repo: string): Promise<string | null> {
   }
 }
 
-async function createAgent(ctx: Ctx, role: Role, o: { project: string; feature: string | null; task: string | null; placement: Placement; reviewCommit?: string | null; parent: string | null; title: string; prompt: string; model?: string; deferPrompt?: boolean }): Promise<{ agentId: string; ident: Identity }> {
+async function createAgent(ctx: Ctx, role: Role, o: { project: string; feature: string | null; task: string | null; placement: Placement; reviewCommit?: string | null; parent: string | null; title: string; prompt: string; model?: string; deferPrompt?: boolean; setup?: string | null }): Promise<{ agentId: string; ident: Identity }> {
   try { await ctx.refreshSetup(); } catch (error) { throw new ToolError(error instanceof Error ? error.message : String(error)); }
   const profile = ctx.setup().profile[role] ?? {};
   const model = o.model ?? profile.model;
@@ -85,6 +85,11 @@ async function createAgent(ctx: Ctx, role: Role, o: { project: string; feature: 
       const path = worktreePath(ctx, o.project, p.branch);
       addWorktree(repo, path, p.branch, p.base);
       made = { path, branch: p.branch }; // only now is there something this call owns and must roll back
+      // Dependencies first, inside the runner: the agent must find them installed, and a failure rolls this worktree back (spec §7 rev 5.13).
+      if (o.setup && o.feature) {
+        const problem = await runSetup(pipelineDeps(ctx, o.project, o.feature), o.feature, path, o.setup, { role, task: o.task });
+        if (problem) throw new ToolError(problem);
+      }
       const projectId = await projectIdOf(ctx, repo);
       if (!projectId) ctx.log(`no Paseo project for ${repo}; ${o.title} gets a project of its own`);
       const background = role === "peer-impl" || role === "peer-review";
@@ -226,7 +231,7 @@ export function workTools(ctx: Ctx): ToolDef[] {
           }
           const attempt = task.attempt + 1;
           const prompt = taskBrief(feature, task, st.premises, a.prompt);
-          const { agentId, ident } = await createAgent(ctx, "peer-impl", { project: who.project, feature, task: task.id, placement: { kind: "worktree", branch: `slp/${feature}/${task.id}-${attempt}`, base: who.branch ?? `feat/${feature}` }, parent: who.agentId, title: `[Peer ${task.id}] ${feature}`, prompt, model, deferPrompt: a.merge_base === true });
+          const { agentId, ident } = await createAgent(ctx, "peer-impl", { project: who.project, feature, task: task.id, placement: { kind: "worktree", branch: `slp/${feature}/${task.id}-${attempt}`, base: who.branch ?? `feat/${feature}` }, parent: who.agentId, title: `[Peer ${task.id}] ${feature}`, prompt, model, deferPrompt: a.merge_base === true, setup: st.approvedSetup });
           const base = headOf(ident.worktree!);
           appendAs(ctx, who, feature, { kind: "assign", data: { task: task.id, agentId, worktree: ident.worktree, branch: ident.branch, base, attempt, model: model ?? null, mergeBase: a.merge_base === true } });
           if (a.merge_base) {
@@ -250,7 +255,7 @@ export function workTools(ctx: Ctx): ToolDef[] {
         if (!task.lastCommit || !task.branch) throw new ToolError(`${task.id} has no commit to review`);
         if (ctx.config.flags.evidenceCheck && !task.evidenceOk) throw new ToolError(`${task.id} has no green evidence on ${task.lastCommit.slice(0, 7)}`);
         const branch = `slp/${feature}/review-${task.id}-${task.lastCommit.slice(0, 7)}-${randomUUID().slice(0, 8)}`;
-        const { agentId } = await createAgent(ctx, "peer-review", { project: who.project, feature, task: task.id, placement: { kind: "worktree", branch, base: task.lastCommit }, reviewCommit: task.lastCommit, parent: who.agentId, title: `[Review ${task.id}] ${feature}`, prompt: reviewBrief(feature, task, task.lastCommit, a.prompt) });
+        const { agentId } = await createAgent(ctx, "peer-review", { project: who.project, feature, task: task.id, placement: { kind: "worktree", branch, base: task.lastCommit }, reviewCommit: task.lastCommit, parent: who.agentId, title: `[Review ${task.id}] ${feature}`, prompt: reviewBrief(feature, task, task.lastCommit, a.prompt), setup: st.approvedSetup });
         return `Reviewer ${agentId} started on ${task.lastCommit.slice(0, 7)}.`;
       }),
     }),

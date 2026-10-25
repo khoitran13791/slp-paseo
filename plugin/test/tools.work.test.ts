@@ -39,7 +39,52 @@ async function withLeadAndPlan(tasks: Array<Record<string, unknown>> = TASKS, be
   return { ...r, lead };
 }
 
+/** Spec v2 with a setup command in its ## Verify section, approved by the human (rev 5.13). */
+async function approveSetup(r: Awaited<ReturnType<typeof withLeadAndPlan>>, setup: string): Promise<void> {
+  const md = `# Spec v2\n## Decisions added by the Lead\nNone.\n## Verify\n\`true\`\n\`${setup}\``;
+  expect((await r.call(r.lead, "slp_spec", { markdown: md, verify: ["true"], setup })).isError).toBeFalsy();
+  await r.human("duyệt v2");
+  expect((await r.call(r.sup, "slp_human_decision", { feature: "cache", decides: "approve_spec", quote: "duyệt v2" })).isError).toBeFalsy();
+}
+
 describe("slp_spawn", () => {
+  it("runs the approved setup in a new Peer worktree before the Peer exists (rev 5.13)", async () => {
+    const r = await withLeadAndPlan();
+    await approveSetup(r, "test -f README.md");
+    const agentsAtSetup: number[] = []; const real = r.ctx.run;
+    r.ctx.run = async (runner, wt, command, t) => { if (command === "test -f README.md") agentsAtSetup.push(r.paseo.created.length); return real(runner, wt, command, t); };
+    expect((await r.call(r.lead, "slp_spawn", { role: "peer-impl", task: "T1", prompt: "x" })).isError).toBeFalsy();
+    expect(agentsAtSetup).toEqual([1]); // only the Lead existed when setup ran
+    const peer = r.paseo.created.at(-1)!;
+    expect(r.events().find((e) => e.kind === "ops" && e.data.type === "setup")!.data).toMatchObject({ ok: true, role: "peer-impl", task: "T1", worktree: peer.cwd });
+  });
+  it("refuses the spawn and removes the new worktree and branch when setup fails (rev 5.13)", async () => {
+    const r = await withLeadAndPlan();
+    await approveSetup(r, "exit 9");
+    const before = r.paseo.created.length;
+    const out = await r.call(r.lead, "slp_spawn", { role: "peer-impl", task: "T1", prompt: "x" });
+    expect(out).toMatchObject({ isError: true, text: expect.stringMatching(/setup `exit 9` failed \(exit 9\)/) });
+    expect(r.paseo.created).toHaveLength(before);
+    expect(sh(r.repo, "git", ["branch", "--list", "slp/cache/T1-1"])).toBe("");
+    expect(existsSync(join(r.ctx.worktreeRoot, "demo", "slp-cache-T1-1"))).toBe(false);
+  });
+  it("does not run setup for a Peer that takes over a workspace, and runs it for a reviewer worktree (rev 5.13)", async () => {
+    const r = await withLeadAndPlan();
+    await approveSetup(r, "true");
+    await r.call(r.lead, "slp_spawn", { role: "peer-impl", task: "T1", prompt: "x" });
+    const first = r.ctx.identities.byAgent(r.paseo.created.at(-1)!.id)!;
+    r.ctx.identities.retire(first.tokenHash);
+    expect((await r.call(r.lead, "slp_spawn", { role: "peer-impl", task: "T1", prompt: "go on" })).text).toMatch(/took over T1/);
+    const setups = () => r.events().filter((e) => e.kind === "ops" && e.data.type === "setup");
+    expect(setups()).toHaveLength(1);
+    const peer = r.ctx.identities.byAgent(r.paseo.created.at(-1)!.id)!;
+    writeFileSync(join(peer.worktree!, "src.ts"), "export const x = 1;\n");
+    await r.call(peer, "slp_report", { status: "done", message: "add src", report: "Added src.ts." });
+    expect(await processReportFor(r.ctx, peer)).toMatchObject({ outcome: "committed", evidenceOk: true });
+    expect((await r.call(r.lead, "slp_spawn", { role: "peer-review", task: "T1", prompt: "review" })).isError).toBeFalsy();
+    expect(setups()).toHaveLength(2);
+    expect(setups().at(-1)!.data).toMatchObject({ ok: true, role: "peer-review", task: "T1" });
+  });
   it("puts every SLP workspace under the repo's project, and runs Peer and reviewer workspaces in the background (T21 B-9)", async () => {
     const r = await withLeadAndPlan();
     expect(r.paseo.createdWorkspaces[0]).toMatchObject({ source: { kind: "directory", projectId: "prj-demo" }, title: "[Lead] cache" });

@@ -96,6 +96,29 @@ describe("brief and human decisions", () => {
     expect([...st.challenges.values()].every((c) => !c.open)).toBe(true);
     expect(w.ctx.router.pending().some((d) => d.to.role === "lead" && d.text.includes("D1 superseded by D2"))).toBe(true);
   });
+  it("closes an accepted spec challenge whose target is not a premise, with the replacement as a new premise (grasp-clone smoke)", async () => {
+    const w = world();
+    await w.call(w.sup, "slp_brief", { feature: "cache", title: "C", markdown: "x", premises: [{ kind: "decision", title: "usage says pnpm ping" }] });
+    const target = 'D1 usage line "Usage: pnpm ping ..." and success criterion 1';
+    await w.call(w.lead, "slp_challenge", { target, claim: "pnpm ping runs npm ping", evidence: "pnpm ping --help prints npm's help, rc 0", impact: "help names the wrong command", smallest_correction: "say pnpm run ping" });
+    await w.human(w.sup, "A.");
+    const r = await w.call(w.sup, "slp_human_decision", { feature: "cache", decides: "supersede", target, quote: "A.", replacement: { kind: "decision", title: "usage says pnpm run ping", source: "human" } });
+    expect(r).toMatchObject({ text: "C1 accepted; new premise D2." });
+    const st = deriveFeature("cache", w.events());
+    expect(st.challenges.get("C1")).toMatchObject({ open: false, outcome: "accepted" });
+    expect(st.premises.get("D2")).toMatchObject({ title: "usage says pnpm run ping", source: "human" });
+    expect(w.ctx.router.pending().some((d) => d.to.role === "lead" && d.text.includes("C1 accepted") && d.text.includes("D2"))).toBe(true);
+  });
+  it("writes no human decision when the decision is refused", async () => {
+    const w = world();
+    await w.call(w.sup, "slp_brief", { feature: "cache", title: "C", markdown: "x", premises: [{ kind: "decision", title: "memory cache" }] });
+    await w.call(w.lead, "slp_challenge", { target: "D1", level: "spec", claim: "memory cache breaks retries", evidence: "test retry.spec fails: expected same body", impact: "T4", smallest_correction: "Redis TTL" });
+    await w.call(w.lead, "slp_challenge", { target: "the retry contract", claim: "x", evidence: "seen in test output", impact: "T4", smallest_correction: "y" });
+    await w.human(w.sup, "dùng Redis");
+    expect((await w.call(w.sup, "slp_human_decision", { feature: "cache", decides: "supersede", target: "D1", quote: "dùng Redis" })).text).toMatch(/needs a replacement premise/);
+    expect((await w.call(w.sup, "slp_human_decision", { feature: "cache", decides: "supersede", target: "the retry contract", quote: "dùng Redis", replacement: { kind: "decision", title: "r" } })).isError).toBeFalsy();
+    expect(w.events().filter((e) => e.kind === "human_decision")).toHaveLength(1);
+  });
   it("requires the full-suite verify command in the spec, inside its ## Verify section (rev 5.11)", async () => {
     const w = world();
     const md = "# Spec\n## Decisions added by the Lead\nNone.";

@@ -145,6 +145,14 @@ export function decisionTools(ctx: Ctx): ToolDef[] {
           if (!asked) throw new ToolError(`no challenge about ${target || "the goal"} was raised; the human decides premises only on a raised question`);
           after = asked.ts;
         }
+        // Refuse before anything is written: a refused decision must leave no human_decision behind (grasp-clone smoke).
+        // A spec-level challenge may name text rather than a premise ("the usage line of D6"); accepting it adds the replacement as a new premise.
+        const challenged = [...st.challenges.values()].filter((c) => c.open && c.level === "spec" && c.target === target);
+        if (a.decides === "supersede") {
+          if (!a.replacement) throw new ToolError("supersede needs a replacement premise");
+          const old = st.premises.get(target);
+          if (old ? old.status === "superseded" : !challenged.length) throw new ToolError(`${target} is not an active premise or the target of an open spec-level challenge`);
+        }
         const approval = a.decides === "approve_spec";
         const q = findHumanQuote(humanMessagesFor(ctx, who), { agentId: who.agentId!, quote: a.quote, after, affirm: approval, extraWords: [feature] });
         if (!q.ok) throw new ToolError(`quote rejected: ${q.reason}`);
@@ -155,14 +163,18 @@ export function decisionTools(ctx: Ctx): ToolDef[] {
         const resolve = (outcome: "accepted" | "rejected") => {
           for (const c of st.challenges.values()) if (c.open && (a.decides === "change_goal" || c.target === target)) appendAs(ctx, who, feature, { kind: "challenge_resolved", refs: [c.id], data: { outcome, reason: a.reason ?? a.quote } });
         };
+        if (a.decides === "supersede" && !st.premises.has(target)) {
+          const [newId] = addPremises(ctx, who, feature, [a.replacement!]);
+          resolve("accepted");
+          const ids = challenged.map((c) => c.id).join(", ");
+          if (who.role === "supervisor") notify(ctx, leadAddress(who.project, feature), `Human decision: ${ids} accepted; new premise ${newId} (${a.replacement!.title}). Update spec/plan.`);
+          return `${ids} accepted; new premise ${newId}.`;
+        }
         if (a.decides === "supersede") {
-          if (!a.replacement) throw new ToolError("supersede needs a replacement premise");
-          const old = st.premises.get(target);
-          if (!old || old.status === "superseded") throw new ToolError(`${target} is not an active premise`);
-          const [newId] = addPremises(ctx, who, feature, [a.replacement]);
+          const [newId] = addPremises(ctx, who, feature, [a.replacement!]);
           appendAs(ctx, who, feature, { kind: "supersede", supersedes: target, refs: [newId!], data: { quote: a.quote } });
           resolve("accepted");
-          if (who.role === "supervisor") notify(ctx, leadAddress(who.project, feature), `Human decision: ${target} superseded by ${newId} (${a.replacement.title}). Update spec/plan; stale tasks must be redone.`);
+          if (who.role === "supervisor") notify(ctx, leadAddress(who.project, feature), `Human decision: ${target} superseded by ${newId} (${a.replacement!.title}). Update spec/plan; stale tasks must be redone.`);
           return `${target} superseded by ${newId}.`;
         }
         if (a.decides === "keep") { resolve("rejected"); if (who.role === "supervisor") notify(ctx, leadAddress(who.project, feature), `Human decision: keep ${target}. Reason: ${a.reason ?? a.quote}. Unpark dependent tasks.`); return `Kept ${target}.`; }

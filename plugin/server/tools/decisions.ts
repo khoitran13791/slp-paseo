@@ -22,7 +22,7 @@ const normTitle = (s: string): string => s.toLowerCase().replace(/\s+/g, " ").tr
  * The spec's "## Verify" section must show every full-suite command slp_spec records (spec §6.2 rev 5.11), each as a line of its own
  * (a leading "$ " is fine) or a whole `code` span, so the command the human approves is the one ship runs (final review I1).
  */
-function verifySectionProblem(markdown: string, verify: readonly string[]): string | null {
+function verifySectionProblem(markdown: string, verify: readonly string[], what = "these verify commands are"): string | null {
   // A heading line inside a fenced block is text; the section ends at the next "# " or "## " heading, "### sub" stays inside (final review M6).
   const all = markdown.split("\n");
   let fence: string | null = null;
@@ -40,7 +40,7 @@ function verifySectionProblem(markdown: string, verify: readonly string[]): stri
   const lines = section.split("\n").map((l) => l.trim().replace(/^\$\s+/, ""));
   const spans = [...section.matchAll(/`([^`\n]+)`/g)].map((m) => m[1]!.trim());
   const absent = verify.filter((c) => !lines.includes(c) && !spans.includes(c));
-  return absent.length ? `these verify commands are not in the "## Verify" section: ${absent.join("; ")} (write each as a line of its own or a \`code\` span)` : null;
+  return absent.length ? `${what} not in the "## Verify" section: ${absent.join("; ")} (write each as a line of its own or a \`code\` span)` : null;
 }
 
 /** A brief lists every premise the record holds: a resent one keeps its id, matched by id, else by kind and title (the Supervisor's labels can drift, smoke rerun F1). */
@@ -182,20 +182,20 @@ export function decisionTools(ctx: Ctx): ToolDef[] {
       },
     }),
     defineTool({
-      name: "slp_spec", description: 'Save a new spec version (contracts only) with any new premises, and verify: the command(s) that run the repo\'s whole test suite, also written in its "## Verify" section (each as a line of its own or a `code` span) with their baseline result.',
+      name: "slp_spec", description: 'Save a new spec version (contracts only) with any new premises, and verify: the command(s) that run the repo\'s whole test suite, also written in its "## Verify" section (each as a line of its own or a `code` span) with their baseline result. setup (optional): one command that installs the repo\'s dependencies offline from this machine\'s package cache; also written in "## Verify".',
       roles: ["lead"],
-      input: z.object({ markdown: z.string().min(1), premises: z.array(SpecPremise).default([]), verify: z.array(z.string().trim().min(1)).min(1) }),
+      input: z.object({ markdown: z.string().min(1), premises: z.array(SpecPremise).default([]), verify: z.array(z.string().trim().min(1)).min(1), setup: z.string().trim().min(1).optional() }),
       run(who, a) {
         const feature = who.feature!;
         const before = deriveFeature(feature, ctx.stores.feature(who.project, feature).all());
         if (before.halted) throw new ToolError(haltedMessage(feature));
         if (!/^##\s+Decisions added by the Lead\b/m.test(a.markdown)) throw new ToolError('the spec needs a "## Decisions added by the Lead" section listing every decision that is not in the brainstorm record (write "None." if there are none)');
-        const verifyProblem = verifySectionProblem(a.markdown, a.verify);
+        const verifyProblem = verifySectionProblem(a.markdown, a.verify) ?? (a.setup ? verifySectionProblem(a.markdown, [a.setup], "the setup command is") : null);
         if (verifyProblem) throw new ToolError(verifyProblem);
         const doc = ctx.stores.writeDoc(who.project, feature, "spec", a.markdown);
         const ids = addPremises(ctx, who, feature, a.premises, doc.sha256);
         const carried = [...before.premises.values()].filter((p) => p.status === "proposed" && new RegExp(`\\b${p.id}\\b`).test(a.markdown)).map((p) => p.id);
-        appendAs(ctx, who, feature, { kind: "spec", data: { ...doc, premises: [...carried, ...ids], verify: a.verify } });
+        appendAs(ctx, who, feature, { kind: "spec", data: { ...doc, premises: [...carried, ...ids], verify: a.verify, ...(a.setup ? { setup: a.setup } : {}) } });
         routeFrom(ctx, who, supervisorAddress(who.project, feature), `Spec v${doc.version} for ${feature} is ready at ${doc.path}${ids.length ? ` (new premises ${ids.join(", ")}, active once the human approves)` : ""}. The verify command(s) it recorded, which ship runs: ${a.verify.map((c) => `\`${c}\``).join("; ")}. Check it against the brainstorm record, walk the human through it in their language (what it does, a table of example inputs and results, the Lead's added decisions, the verify command and its baseline, what makes it fail when no test runs, the path), then ask them to approve the spec.`);
         return `Saved spec v${doc.version}. Wait for the human's approval before planning.`;
       },

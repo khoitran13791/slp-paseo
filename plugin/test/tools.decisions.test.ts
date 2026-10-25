@@ -106,6 +106,16 @@ describe("brief and human decisions", () => {
     expect(ok.isError).toBeFalsy();
     expect(w.events().filter((e) => e.kind === "spec").at(-1)!.data.verify).toEqual(["npm test -- --run"]);
   });
+  it("records an optional setup command, which must also appear in ## Verify (rev 5.13)", async () => {
+    const w = world();
+    const md = "# Spec\n## Decisions added by the Lead\nNone.\n## Verify\n`npm test`\nbaseline: 3 pass";
+    const setup = "corepack pnpm install --frozen-lockfile --offline --store-dir ~/Library/pnpm/store";
+    expect((await w.call(w.lead, "slp_spec", { markdown: md, verify: ["npm test"], setup })).text).toMatch(/the setup command is not in the "## Verify" section/);
+    expect((await w.call(w.lead, "slp_spec", { markdown: `${md}\nsetup: \`${setup}\``, verify: ["npm test"], setup })).isError).toBeFalsy();
+    expect(w.events().filter((e) => e.kind === "spec").at(-1)!.data).toMatchObject({ verify: ["npm test"], setup });
+    expect((await w.call(w.lead, "slp_spec", { markdown: md, verify: ["npm test"] })).isError).toBeFalsy();
+    expect(w.events().filter((e) => e.kind === "spec").at(-1)!.data.setup).toBeUndefined();
+  });
   it("takes a verify command only as a whole line or code span of ## Verify, and tells the Supervisor the recorded commands (final review I1)", async () => {
     const w = world();
     const md = "# Spec\n## Decisions added by the Lead\nNone.\n## Verify\nRun `npm run lint && npm test`. Baseline: 3 pass, it is true.";

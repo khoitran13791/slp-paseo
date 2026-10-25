@@ -191,6 +191,13 @@ describe("deriveFeature", () => {
     expect(deriveFeature("f", [s1, ok1, s2]).approvedVerify).toEqual(["npm test"]);
     expect(deriveFeature("f", [s1, ok1, s2, ok2]).approvedVerify).toEqual(["make check"]);
   });
+  it("takes setup from the latest approved spec, and none when that spec has none (rev 5.13)", () => {
+    const v1 = [ev("spec", { version: 1, sha256: "s1", path: "p", premises: [], verify: ["true"], setup: "npm ci --offline" }), ev("human_decision", { decides: "approve_spec", target: "s1" }, { by_role: "supervisor" })];
+    expect(deriveFeature("f", v1).approvedSetup).toBe("npm ci --offline");
+    const v2 = [...v1, ev("spec", { version: 2, sha256: "s2", path: "p", premises: [], verify: ["true"] })];
+    expect(deriveFeature("f", v2).approvedSetup).toBe("npm ci --offline"); // v2 is not approved yet
+    expect(deriveFeature("f", [...v2, ev("human_decision", { decides: "approve_spec", target: "s2" }, { by_role: "supervisor" })]).approvedSetup).toBeNull();
+  });
   it("keeps the feature's base branch from the first Lead assign that names one (rev 5.11)", () => {
     const a1 = ev("assign", { role: "lead", agentId: "l1", baseBranch: "origin/main" }, { by_role: "supervisor" });
     const a2 = ev("assign", { role: "lead", agentId: "l2", baseBranch: "origin/other" }, { by_role: "supervisor" });

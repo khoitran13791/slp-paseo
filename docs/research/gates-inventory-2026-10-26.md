@@ -78,7 +78,7 @@ Many of the throws are internal invariants, such as an unknown token or a corrup
 | D9 | Accept needs: reported, green evidence, a clean review counted after the reviewer's turn, no open challenge on the task, no uncommitted changes, a clean merge | work.ts:294–309 | The quality model | — | Keep |
 | D10 | A commit drops sensitive files (`.env*`, `*.pem`, `*.key`, `id_*`, `*.p12`, `credentials.json`), protected files and nested repos; more than `maxCommitFiles` (500) files is refused | evidence.ts:94–123, git.ts:84 | Secrets in commits | — | **Loosen** (small): `.env.example`, `.env.sample` and `.env.template` match `.env*` today, so a Peer cannot commit them |
 | D11 | Evidence that changes tracked files or moves HEAD is red | evidence.ts:47 | Evidence names the commit under test | — | Keep |
-| D12 | A reviewer that changes tracked files is stopped and its review dropped | hooks.ts:149–154 | Review does not edit | — | Keep |
+| D12 | A reviewer that changes tracked files is stopped and its review dropped | hooks.ts:137–142 | Review does not edit | — | Keep |
 | D13 | Files outside the touch set | evidence.ts:132 | Scope | — | Keep (already a warning only) |
 
 ## E. Ship

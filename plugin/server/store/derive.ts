@@ -29,7 +29,7 @@ export interface FeatureState {
   /** Why that base may be stale: the fetch failed when the first Lead started (rev 5.14, gate E6). */
   baseWarning: string | null;
   /** The latest ship package's commit was pushed but the feature is not shipped yet: the PR step failed (rev 5.14, H-4). */
-  pushedNotShipped: { commit: string; remote: string } | null;
+  pushedNotShipped: { commit: string; remote: string; branch: string; ts: string } | null;
 }
 
 const TASK_KINDS = new Set(["assign", "report", "commit", "evidence", "review", "release", "ops"]);
@@ -200,7 +200,7 @@ export function deriveFeature(slug: string, events: readonly SlpEvent[]): Featur
   if (lastPkg && !events.some((e) => e.kind === "shipped" && e.seq > lastPkg.seq)) {
     // Pushed already: the human approved; what is missing is the PR, not their word (rev 5.14, H-4).
     const pushed = [...events].reverse().find((e) => e.kind === "pushed" && e.seq > lastPkg.seq);
-    if (pushed) st.pushedNotShipped = { commit: String(pushed.data.commit), remote: String(pushed.data.remote) };
+    if (pushed) st.pushedNotShipped = { commit: String(pushed.data.commit), remote: String(pushed.data.remote), branch: String(pushed.data.branch), ts: pushed.ts };
     else st.waitingOnHuman.push(`approve ship ${String(lastPkg.data.commit).slice(0, 7)}`);
   }
   return st;

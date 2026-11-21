@@ -4,7 +4,8 @@ import { describe, expect, it } from "vitest";
 import { releaseContracts } from "../server/context";
 import type { Identity } from "../server/identity";
 import { headOf, resolveBaseBranch } from "../server/git";
-import { humanWaits } from "../server/watch";
+import { tick } from "../server/hooks";
+import { buildPack, humanWaits, supervisorWaits } from "../server/watch";
 import { deriveFeature } from "../server/store/derive";
 import { buildTools } from "../server/tools";
 import { featureBase, finalizeReview, processReportFor, retireAgent } from "../server/tools/work";
@@ -730,6 +731,28 @@ describe("ship plan, ship.openPr auto and the pushed event (rev 5.14)", () => {
     // After shipped there is nothing left to do.
     expect((await gh.run(() => r.call(r.sup, "slp_ship", { feature: "cache", quote: "ship" }))).text).toMatch(/^Already shipped [0-9a-f]{7}: https:\/\/github\.com\/o\/r\/pull\/7; nothing to do\./);
     expect(r.events().filter((e) => e.kind === "shipped")).toHaveLength(1);
+  });
+  it("reminds the Supervisor, not the human, when the push worked and the PR did not, and shows it in the watch pack (review fix 3)", async () => {
+    const r = await withLeadAndPlan();
+    dropAll(r);
+    r.ctx.config.ship.openPr = true;
+    const gh = fakeGh(r.home);
+    writeFileSync(join(gh.dir, "fail-create"), "");
+    expect((await r.call(r.sup, "slp_ship_package", { feature: "cache", summary: "s" })).isError).toBeFalsy();
+    await r.human("ship");
+    expect((await gh.run(() => r.call(r.sup, "slp_ship", { feature: "cache", quote: "ship" }))).isError).toBe(true);
+    r.ctx.config.limits.humanReminderMinutes = 0;
+    const later = new Date(Date.now() + 3600_000);
+    expect(supervisorWaits(r.ctx, "demo", "cache", later)).toEqual([expect.objectContaining({ what: expect.stringMatching(/^feat\/cache was pushed \([0-9a-f]{7}\) but no PR is open/) })]);
+    expect(humanWaits(r.ctx, "demo", "cache", later)).toEqual([]);
+    r.ctx.now = () => later;
+    r.paseo.sent.length = 0;
+    await tick(r.ctx); await tick(r.ctx);
+    const toSup = r.paseo.sent.filter((x) => x.agentId === "sup-1" && x.text.includes("no PR is open"));
+    expect(toSup).toHaveLength(1);
+    expect(toSup[0]!.text).toMatch(/call slp_ship again[\s\S]*Do not ask the human to approve again/);
+    expect(toSup[0]!.text).not.toMatch(/remind them/);
+    expect(await buildPack(r.ctx, "demo", "cache", 1)).toMatch(/## Waiting on you \(Supervisor\)\n- feat\/cache was pushed/);
   });
   it("re-checks the human's words when the push failed and nothing went out, so a retraction stops the retry (review fix 1)", async () => {
     const r = await withLeadAndPlan();

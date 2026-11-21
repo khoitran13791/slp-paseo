@@ -9,7 +9,7 @@ import { decidePermission, type PermissionLike } from "./permissions";
 import type { Address } from "./router";
 import { deriveFeature } from "./store/derive";
 import { finalizeReview, pipelineDeps, processReportFor, retireAgent } from "./tools/work";
-import { humanWaits, watchTick } from "./watch";
+import { humanWaits, supervisorWaits, watchTick } from "./watch";
 import { isLimitTurn, resumeAt, usageWindowsFrom } from "./watchdog";
 
 /** The human's prompt is already in the timeline when the turn starts; record it before any tool checks a quote. */
@@ -337,6 +337,11 @@ async function tickOnce(ctx: Ctx): Promise<void> {
             ctx.flags.humanReminded.add(w.key);
             // The notice may sit in the queue while the Supervisor works; it checks the state before it asks (review Codex 2026-10-23).
             notify(ctx, supervisorAddress(project, feature), `${feature}: "${w.what}" has waited on the human for ${w.minutes} min. Check slp_state first; if it still waits, remind them in one line in your tab, otherwise ignore this.`);
+          }
+          for (const w of supervisorWaits(ctx, project, feature, ctx.now())) {
+            if (ctx.flags.humanReminded.has(w.key)) continue;
+            ctx.flags.humanReminded.add(w.key);
+            notify(ctx, supervisorAddress(project, feature), `${feature}: ${w.what}. It has waited ${w.minutes} min.`);
           }
         }
       } catch (error) { ctx.log(`challenge scan of ${project}/${feature} failed`, error); }

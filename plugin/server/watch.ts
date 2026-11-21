@@ -124,6 +124,16 @@ export function humanWaits(ctx: Ctx, project: string, feature: string, now: Date
   return out;
 }
 
+/** What waits on the Supervisor itself, not on the human: pushed but no PR, so the feature is not shipped and keeps its contracts (rev 5.14 review fix). */
+export function supervisorWaits(ctx: Ctx, project: string, feature: string, now: Date): Array<{ key: string; what: string; minutes: number }> {
+  const st = deriveFeature(feature, ctx.stores.feature(project, feature).all());
+  const p = st.pushedNotShipped;
+  if (st.halted || !p) return [];
+  const m = minutes(Date.parse(p.ts), now);
+  if (m < ctx.config.limits.humanReminderMinutes) return [];
+  return [{ key: `${project}/${feature}/pushed:${p.commit}`, what: `${p.branch} was pushed (${p.commit.slice(0, 7)}) but no PR is open, so ${feature} is not shipped and keeps its contracts: fix gh (gh auth status), then call slp_ship again; it opens the PR only. Do not ask the human to approve again`, minutes: m }];
+}
+
 async function agentPack(ctx: Ctx, ident: Identity, now: Date): Promise<string[]> {
   const agentId = ident.agentId!;
   const ref = ctx.paseo().agents.ref(agentId);
@@ -168,6 +178,8 @@ export async function buildPack(ctx: Ctx, project: string, feature: string, tick
   const parts = [`[SLP watch #${tick} · ${feature}] For the Supervisor; no action needed from you.`, refreshDigest(ctx, project, feature).trimEnd()];
   for (const a of watchedAgents(ctx, project, feature)) parts.push((await agentPack(ctx, a, now)).join("\n"));
   const events = ctx.stores.feature(project, feature).all();
+  const own = deriveFeature(feature, events).pushedNotShipped;
+  if (own) parts.push(["## Waiting on you (Supervisor)", `- ${own.branch} was pushed (${own.commit.slice(0, 7)}) but no PR is open: fix gh, then call slp_ship again (it opens the PR only; do not ask the human to approve again)`].join("\n"));
   const waiting = waitingForLead(events, feature, now);
   if (waiting.length) parts.push(["## Waiting for the Lead's decision", ...waiting].join("\n"));
   const open = openItems(events);

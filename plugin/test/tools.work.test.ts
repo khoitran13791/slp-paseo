@@ -495,7 +495,12 @@ describe("report → review → accept", () => {
     finalizeReview(r.ctx, b);
     const refused = await r.call(r.lead, "slp_accept", { task: "T1" });
     expect(refused).toMatchObject({ isError: true, text: expect.stringMatching(new RegExp(`reviewer ${a.agentId} still has a failing review \\(1 blocking\\)[\\s\\S]*slp_rule with dismiss_review`)) });
-    expect((await r.call(r.lead, "slp_rule", { decision: "the finding is out of scope", reason: "r", cost_if_wrong: "a bug ships", dismiss_review: ["T1"] })).isError).toBeFalsy();
+    // Review fix 5: a typo or a task without a failing review is an input error that names the valid choice.
+    const rule = (dismiss_review: string[]) => r.call(r.lead, "slp_rule", { decision: "the finding is out of scope", reason: "r", cost_if_wrong: "a bug ships", dismiss_review });
+    expect(await rule(["T9"])).toMatchObject({ isError: true, text: expect.stringMatching(/dismiss_review: T9 is not a task of the current plan.*tasks with a failing checked review: T1/) });
+    expect(await rule(["T2"])).toMatchObject({ isError: true, text: expect.stringMatching(/dismiss_review: T2 has no failing checked review on its current commit.*: T1/) });
+    expect(r.events().some((e) => e.kind === "ruling")).toBe(false);
+    expect((await rule(["T1"])).isError).toBeFalsy();
     expect((await r.call(r.lead, "slp_accept", { task: "T1" })).isError).toBeFalsy();
   });
   it("can start a second reviewer on the same commit", async () => {

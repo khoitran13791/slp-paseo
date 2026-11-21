@@ -273,7 +273,19 @@ export function decisionTools(ctx: Ctx): ToolDef[] {
       name: "slp_rule", description: "Record a plan-level ruling R# (and optionally drop tasks). dismiss_review: tasks whose failing reviews on their current commit you overrule; the ruling shows in the ship package.",
       roles: ["lead"],
       input: z.object({ decision: z.string().min(1), reason: z.string().min(1), cost_if_wrong: z.string().min(1), drop: z.array(z.string()).default([]), dismiss_review: z.array(z.string()).default([]), about: z.string().optional() }),
-      run(who, a) { return `Recorded ${appendAs(ctx, who, who.feature!, { kind: "ruling", idPrefix: "R", data: a }).id}.`; },
+      run(who, a) {
+        // Input check of dismiss_review (rev 5.14 review fix), not a gate: a typo must not print a dismissal of nothing in the ship package.
+        if (a.dismiss_review.length) {
+          const tasks = deriveFeature(who.feature!, ctx.stores.feature(who.project, who.feature!).all()).tasks;
+          const failing = [...tasks.values()].filter((t) => t.reviewFails.length).map((t) => t.id);
+          const choices = `tasks with a failing checked review: ${failing.join(", ") || "none"}`;
+          for (const id of a.dismiss_review) {
+            if (!tasks.has(id)) throw new ToolError(`dismiss_review: ${id} is not a task of the current plan; ${choices}`);
+            if (!failing.includes(id)) throw new ToolError(`dismiss_review: ${id} has no failing checked review on its current commit; ${choices}`);
+          }
+        }
+        return `Recorded ${appendAs(ctx, who, who.feature!, { kind: "ruling", idPrefix: "R", data: a }).id}.`;
+      },
     }),
     defineTool({
       name: "slp_confirm", description: "Confirm an open hypothesis with evidence (a command and its result on a named commit).",

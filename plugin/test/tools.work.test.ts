@@ -731,6 +731,25 @@ describe("ship plan, ship.openPr auto and the pushed event (rev 5.14)", () => {
     expect((await gh.run(() => r.call(r.sup, "slp_ship", { feature: "cache", quote: "ship" }))).text).toMatch(/^Already shipped [0-9a-f]{7}: https:\/\/github\.com\/o\/r\/pull\/7; nothing to do\./);
     expect(r.events().filter((e) => e.kind === "shipped")).toHaveLength(1);
   });
+  it("re-checks the human's words when the push failed and nothing went out, so a retraction stops the retry (review fix 1)", async () => {
+    const r = await withLeadAndPlan();
+    dropAll(r);
+    r.ctx.config.ship.openPr = false;
+    expect((await r.call(r.sup, "slp_ship_package", { feature: "cache", summary: "s" })).isError).toBeFalsy();
+    await r.human("ok ship");
+    sh(r.repo, "git", ["remote", "set-url", "origin", join(r.home, "unreachable.git")]); // the network is down
+    expect((await r.call(r.sup, "slp_ship", { feature: "cache", quote: "ok ship" })).isError).toBe(true);
+    expect(r.events().filter((e) => e.kind === "human_decision" && e.data.decides === "approve_ship")).toHaveLength(1);
+    expect(r.events().some((e) => e.kind === "pushed")).toBe(false);
+    sh(r.repo, "git", ["remote", "set-url", "origin", r.origin]); // back online
+    await r.human("khoan, đừng ship nữa");
+    const refused = await r.call(r.sup, "slp_ship", { feature: "cache", quote: "ok ship" });
+    expect(refused).toMatchObject({ isError: true, text: expect.stringMatching(/^ship refused:/) });
+    expect(sh(r.origin, "git", ["branch", "--list", "feat/cache"])).toBe("");
+    await r.human("ok ship");
+    expect((await r.call(r.sup, "slp_ship", { feature: "cache", quote: "ok ship" })).text).toMatch(/^Pushed feat\/cache @ [0-9a-f]{7}\.$/);
+    expect(r.events().filter((e) => e.kind === "human_decision" && e.data.decides === "approve_ship")).toHaveLength(1);
+  });
   it("with openPr auto, ships without a PR when gh pr create fails after the push, and says to open it by hand", async () => {
     const r = await withLeadAndPlan();
     dropAll(r);

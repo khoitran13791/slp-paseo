@@ -422,8 +422,12 @@ export function workTools(ctx: Ctx): ToolDef[] {
         const shipped = done("shipped");
         if (shipped) return `Already shipped ${head.slice(0, 7)}${shipped.data.pr ? `: ${String(shipped.data.pr)}` : ""}; nothing to do.`;
         const decided = [...events].reverse().find((e) => e.kind === "human_decision" && e.data.decides === "approve_ship" && pkg && e.seq > pkg.seq && e.data.target === head);
+        // Never more than the human approved: a package from before rev 5.14 has no plan and follows the config now.
+        const plan: ShipPlan | null = pkg ? ((pkg.data.plan as ShipPlan | undefined) ?? shipPlan(ctx, repo, branch, () => featureBase(ctx, who.project, feature))) : null;
+        // The words are checked again until something went out for this package: after a failed push the human may have taken them back.
+        const wentOut = decided !== undefined && plan !== null && (!plan.push || done("pushed") !== undefined);
         let ok: { seq: number; messageId: string } | null = null;
-        if (!decided) {
+        if (!wentOut) {
           const q = verifyShipApproval(events, humanMessagesFor(ctx, who), { agentId: who.agentId!, quote: a.quote, commit: head, extraWords: [feature] });
           if (!q.ok) throw new ToolError(`ship refused: ${q.reason}`);
           ok = q;
@@ -431,11 +435,10 @@ export function workTools(ctx: Ctx): ToolDef[] {
         // Anything that arrived after the package (a challenge, red evidence, a new plan) still blocks (review Codex 2026-10-22, round 6).
         const blockers = acceptanceBlockers(deriveFeature(feature, events), events, head);
         if (blockers.length) throw new ToolError(`ship refused, not ready any more:\n${blockers.map((b) => `- ${b}`).join("\n")}`);
-        // Never more than the human approved: a package from before rev 5.14 has no plan and follows the config now.
-        const plan: ShipPlan = (pkg!.data.plan as ShipPlan | undefined) ?? shipPlan(ctx, repo, branch, () => featureBase(ctx, who.project, feature));
+        if (!plan) throw new ToolError("ship refused: no ship package"); // verifyShipApproval already says so
         // Before the push: for a feature from before rev 5.11 this fetches and can fail, and then nothing may be pushed yet (final review M4).
         const prBase = plan.pr ? stripRemote(featureBase(ctx, who.project, feature), remote) : null;
-        if (ok) appendAs(ctx, who, feature, { kind: "human_decision", data: { decides: "approve_ship", target: head, quote: a.quote, messageSeq: ok.seq, messageId: ok.messageId } });
+        if (ok && !decided) appendAs(ctx, who, feature, { kind: "human_decision", data: { decides: "approve_ship", target: head, quote: a.quote, messageSeq: ok.seq, messageId: ok.messageId } });
         if (plan.push && !done("pushed")) {
           pushNoHooks(repo, remote, branch);
           appendPlugin(ctx, who.project, feature, { kind: "pushed", data: { commit: head, branch, remote } });

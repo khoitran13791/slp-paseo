@@ -289,7 +289,7 @@ describe("permissions, archive, tick", () => {
     await w.ctx.router.flush();
     expect(w.paseo.sent.some((s) => s.agentId === "sup-1" && s.text.includes("lead of cache is gone"))).toBe(true);
   });
-  it("keeps an agent whose runtime Paseo closed with a saved session, tells no parent, and still delivers to it (rev 5.14, M-26)", async () => {
+  it("keeps an agent whose runtime Paseo closed with a saved session, tells its parent in one line, and still delivers to it (rev 5.14, M-26)", async () => {
     const w = world();
     w.paseo.statuses.set("lead-1", "closed");
     w.paseo.persistenceOf.set("lead-1", { provider: "claude", sessionId: "s-1" });
@@ -299,7 +299,31 @@ describe("permissions, archive, tick", () => {
     w.ctx.router.enqueue({ role: "lead", project: "demo", feature: "cache" }, "[SLP plugin] the human approved");
     await w.ctx.router.flush();
     expect(w.paseo.sent.filter((s) => s.agentId === "lead-1").map((s) => s.text)).toEqual(["[SLP plugin] the human approved"]);
-    expect(w.paseo.sent.some((s) => s.agentId === "sup-1")).toBe(false);
+    const told = w.paseo.sent.filter((s) => s.agentId === "sup-1").map((s) => s.text);
+    expect(told).toHaveLength(1);
+    expect(told[0]).toMatch(/runtime of the lead of cache closed[\s\S]*next message should reopen it[\s\S]*the plugin retires it and tells you/);
+  });
+  it("tells the Lead when a Peer's runtime closes and is kept, with what to do if it does not come back (review fix 2a)", async () => {
+    const w = world();
+    w.paseo.statuses.set("peer-1", "closed");
+    w.paseo.persistenceOf.set("peer-1", { provider: "claude", sessionId: "s-p" });
+    await onAgentClosed(w.ctx, "peer-1");
+    await w.ctx.router.flush();
+    expect(w.ctx.identities.byAgent("peer-1")).not.toBeNull();
+    expect(w.paseo.sent.filter((s) => s.agentId === "lead-1" && /runtime of peer-impl T1 closed[\s\S]*slp_release T1/.test(s.text))).toHaveLength(1);
+  });
+  it("retires a closed agent when a message to it fails, tells its parent it is gone, and drops the message (review fix 2b)", async () => {
+    const w = world();
+    w.paseo.statuses.set("peer-1", "closed");
+    w.paseo.persistenceOf.set("peer-1", { provider: "claude", sessionId: "s-p" });
+    w.paseo.failSend.add("peer-1");
+    w.ctx.router.enqueue({ role: "peer-impl", project: "demo", feature: "cache", task: "T1" }, "[SLP plugin] continue");
+    await w.ctx.router.flush();
+    await w.ctx.router.flush();
+    expect(w.ctx.identities.byAgent("peer-1")).toBeNull();
+    expect(w.ctx.router.pending().some((p) => p.text.includes("continue"))).toBe(false);
+    expect(w.paseo.sent.filter((s) => s.agentId === "lead-1" && s.text.includes("peer-impl T1 is gone"))).toHaveLength(1);
+    expect(w.store.all().some((e) => e.kind === "ops" && e.data.type === "agent_closed" && e.data.agentId === "peer-1" && e.data.resumable === false)).toBe(true);
   });
   it("retires a closed agent with no saved session, and keeps one the daemon could not be asked about", async () => {
     const w = world();

@@ -63,6 +63,16 @@ describe("Router", () => {
     expect(await r.flush()).toBe(1);
     expect(sent.map(([, t]) => t)).toEqual(["wake up"]);
   });
+  it("hands a closed agent whose delivery failed to onClosedSendFailed and drops its messages; keeps them for an agent that is not closed", async () => {
+    const file = join(tmpDir(), "router.json"); const statuses = new Map([["lead-a", "closed"], ["lead-b", "idle"]]);
+    const failed: string[] = [];
+    const r = new Router({ file, now: () => new Date(), resolve: (to) => `${to.role}-${to.feature}`, status: async (a) => statuses.get(a) ?? null, send: async () => { throw new Error("no runtime"); }, onClosedSendFailed: (a) => { failed.push(a); } });
+    r.enqueue({ role: "lead", project: "p", feature: "a" }, "to a closed lead");
+    r.enqueue({ role: "lead", project: "p", feature: "b" }, "to an idle lead");
+    expect(await r.flush()).toBe(0);
+    expect(failed).toEqual(["lead-a"]);
+    expect(r.pending().map((d) => [d.text, d.attempts])).toEqual([["to an idle lead", 1]]);
+  });
   it("survives a restart: the queue is persisted; plugin ids are recognised by their prefix", async () => {
     const file = join(tmpDir(), "router.json"); const sent: Array<[string, string, string]> = [];
     const r1 = make(file, new Map(), sent);

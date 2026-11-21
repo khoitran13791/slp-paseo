@@ -13,6 +13,8 @@ export interface RouterDeps {
   /** behavior: null when the recipient is idle; otherwise how to treat its running turn. */
   send(agentId: string, text: string, messageId: string, behavior: "steer" | "interrupt" | null): Promise<void>;
   now(): Date;
+  /** A send to an agent whose status is `closed` failed: its runtime did not reopen (rev 5.14 review fix). The router has dropped its messages. */
+  onClosedSendFailed?(agentId: string, error: unknown): void;
   /** The queue file could not be written; the queue stays in memory and the next save retries. */
   onError?(error: unknown): void;
 }
@@ -100,6 +102,14 @@ export class Router {
         this.state.queue = this.state.queue.filter((d) => !ids.has(d.id));
         delivered += items.length;
       } catch (error) {
+        if (raw === "closed" && this.deps.onClosedSendFailed) {
+          // Not reopened by the message: treat it as gone rather than retry forever (on Paseo 0.12 a dead agent can still have a saved session).
+          const ids = new Set(items.map((d) => d.id));
+          this.state.queue = this.state.queue.filter((d) => !ids.has(d.id));
+          this.save();
+          this.deps.onClosedSendFailed(agentId, error);
+          continue;
+        }
         for (const d of items) { d.attempts += 1; d.lastError = String(error); }
       }
       this.save();

@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { ensureCodexHome, ensureRunnerHome, findSuperpowersDir, sessionOpen, transformCreate, type CreateRequest, type SessionOpenRequest } from "./agentConfig";
 import { expandHome, loadSlpConfig, slpHome, type SlpConfig } from "./config";
 import type { Ctx, PaseoLike } from "./context";
-import { reconcile, tick } from "./hooks";
+import { onClosedSendFailed, reconcile, tick } from "./hooks";
 import { SeenIds, TimelineMarks } from "./human";
 import { IdentityRegistry } from "./identity";
 import { startMcpServer } from "./mcp/server";
@@ -40,6 +40,7 @@ export function createRuntime(): Runtime {
     // activeTurnBehavior: SDK SendMessageOptions (@getpaseo/client 0.12); omitted means the daemon would interrupt, so idle-only messages pass null.
     send: (agentId, text, messageId, behavior) => paseo!.agents.ref(agentId).send(text, { messageId, ...(behavior ? { activeTurnBehavior: behavior } : {}) }),
     onError: (e) => console.error("[slp] could not write router.json; keeping the queue in memory", e),
+    onClosedSendFailed: (agentId, error) => onClosedSendFailed(ctx, agentId, error),
   });
   const ctx: Ctx = {
     config, projects, identities, router, stores: new StoreRegistry(home), seen: new SeenIds(join(home, "seen.json"), (e) => console.error("[slp] could not write seen.json; keeping ids in memory", e)),

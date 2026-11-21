@@ -480,6 +480,23 @@ describe("report → review → accept", () => {
     expect(existsSync(join(r.lead.worktree!, "src.ts"))).toBe(true);
     expect(existsSync(join(r.lead.worktree!, "late.ts"))).toBe(false);
   });
+  it("does not accept on a second reviewer's pass while the first one's blocking review stands, and accepts after a ruling dismisses it (rev 5.14, H-3)", async () => {
+    const r = await reported();
+    await processReportFor(r.ctx, r.peer);
+    const commit = deriveFeature("cache", r.events()).tasks.get("T1")!.lastCommit!;
+    await r.call(r.lead, "slp_spawn", { role: "peer-review", task: "T1", prompt: "a" });
+    const a = r.ctx.identities.byAgent(r.paseo.created.at(-1)!.id)!;
+    await r.call(a, "slp_review", { commit, verdict: "fail", findings: [{ severity: "blocking", file: "src.ts", issue: "wrong" }] });
+    finalizeReview(r.ctx, a);
+    await r.call(r.lead, "slp_spawn", { role: "peer-review", task: "T1", prompt: "b" });
+    const b = r.ctx.identities.byAgent(r.paseo.created.at(-1)!.id)!;
+    await r.call(b, "slp_review", { commit, verdict: "pass", findings: [] });
+    finalizeReview(r.ctx, b);
+    const refused = await r.call(r.lead, "slp_accept", { task: "T1" });
+    expect(refused).toMatchObject({ isError: true, text: expect.stringMatching(new RegExp(`reviewer ${a.agentId} still has a failing review \\(1 blocking\\)[\\s\\S]*slp_rule with dismiss_review`)) });
+    expect((await r.call(r.lead, "slp_rule", { decision: "the finding is out of scope", reason: "r", cost_if_wrong: "a bug ships", dismiss_review: ["T1"] })).isError).toBeFalsy();
+    expect((await r.call(r.lead, "slp_accept", { task: "T1" })).isError).toBeFalsy();
+  });
   it("can start a second reviewer on the same commit", async () => {
     const r = await reported();
     await processReportFor(r.ctx, r.peer);

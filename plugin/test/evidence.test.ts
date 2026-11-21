@@ -15,7 +15,7 @@ function setup(over: Record<string, unknown> = {}) {
   const store = new EventStore(join(tmpDir(), "events.jsonl"));
   const run = vi.fn(runSandboxed);
   const deps = { store, config, run, now: () => new Date("2026-10-22T00:00:00Z") };
-  const task: TaskState = { id: "T1", title: "t", dependsOn: [], verifies: [], touchSet: ["src.ts"], verify: "test -f src.ts", status: "reported", closure: [], agentId: "peer-1", worktree: repo, branch: "main", base: headOf(repo), attempt: 1, lastCommit: null, evidenceOk: false, reviewOk: false, reopened: false, acceptedAtSeq: null };
+  const task: TaskState = { id: "T1", title: "t", dependsOn: [], verifies: [], touchSet: ["src.ts"], verify: "test -f src.ts", status: "reported", closure: [], agentId: "peer-1", worktree: repo, branch: "main", base: headOf(repo), attempt: 1, lastCommit: null, evidenceOk: false, reviewOk: false, reviewFails: [], reopened: false, acceptedAtSeq: null };
   const report = store.append({ feature: "f", kind: "report", by_role: "peer-impl", by_agent: "peer-1", data: { task: "T1", status: "done", message: "add src" } });
   return { repo, store, run, deps, task, report };
 }

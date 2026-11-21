@@ -270,9 +270,9 @@ export function decisionTools(ctx: Ctx): ToolDef[] {
       },
     }),
     defineTool({
-      name: "slp_rule", description: "Record a plan-level ruling R# (and optionally drop tasks).",
+      name: "slp_rule", description: "Record a plan-level ruling R# (and optionally drop tasks). dismiss_review: tasks whose failing reviews on their current commit you overrule; the ruling shows in the ship package.",
       roles: ["lead"],
-      input: z.object({ decision: z.string().min(1), reason: z.string().min(1), cost_if_wrong: z.string().min(1), drop: z.array(z.string()).default([]), about: z.string().optional() }),
+      input: z.object({ decision: z.string().min(1), reason: z.string().min(1), cost_if_wrong: z.string().min(1), drop: z.array(z.string()).default([]), dismiss_review: z.array(z.string()).default([]), about: z.string().optional() }),
       run(who, a) { return `Recorded ${appendAs(ctx, who, who.feature!, { kind: "ruling", idPrefix: "R", data: a }).id}.`; },
     }),
     defineTool({

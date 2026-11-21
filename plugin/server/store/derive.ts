@@ -9,6 +9,8 @@ export type TaskStatus = "pending" | "assigned" | "reported" | "accepted" | "par
 export interface TaskState extends PlanTask {
   status: TaskStatus; closure: string[]; agentId: string | null; worktree: string | null; branch: string | null; base: string | null;
   attempt: number; lastCommit: string | null; evidenceOk: boolean; reviewOk: boolean; reopened: boolean; acceptedAtSeq: number | null;
+  /** Reviewers whose checked review of `lastCommit` still fails and no ruling dismissed (rev 5.14, H-3). */
+  reviewFails: Array<{ agentId: string; blocking: number }>;
   /** Status of the latest report; a new assign makes the task "assigned", and the next report overwrites this. */
   reportStatus?: "done" | "done_with_concerns" | "blocked";
 }
@@ -135,27 +137,40 @@ export function deriveFeature(slug: string, events: readonly SlpEvent[]): Featur
   const openSpecTargets = new Set([...st.challenges.values()].filter((c) => c.open && c.level === "spec").map((c) => c.target));
 
   for (const pt of planTasks) {
-    const ts: TaskState = { ...pt, status: "pending", closure: closureOf(pt.id), agentId: null, worktree: null, branch: null, base: null, attempt: 0, lastCommit: null, evidenceOk: false, reviewOk: false, reopened: false, acceptedAtSeq: null };
+    const ts: TaskState = { ...pt, status: "pending", closure: closureOf(pt.id), agentId: null, worktree: null, branch: null, base: null, attempt: 0, lastCommit: null, evidenceOk: false, reviewOk: false, reviewFails: [], reopened: false, acceptedAtSeq: null };
     let wasAccepted = false;
     let acceptedDef: string | null = null;
-    const reviews = new Map<string, { commit: string; ok: boolean }>(); // by reviewer; counted only after the turn-end check
+    const reviews = new Map<string, { commit: string; ok: boolean; blocking: number }>(); // by reviewer; counted only after the turn-end check
+    // Rev 5.14 (H-3): each reviewer's latest checked review of the current commit counts, not only the last one to arrive.
+    const checked = new Map<string, { ok: boolean; blocking: number; seq: number }>();
+    let dismissedAt = 0; // a ruling dismisses the failing reviews checked before it
+    const settle = () => {
+      ts.reviewFails = [...checked].filter(([, c]) => !c.ok && c.seq > dismissedAt).map(([agentId, c]) => ({ agentId, blocking: c.blocking }));
+      ts.reviewOk = checked.size > 0 && ts.reviewFails.length === 0;
+    };
     for (const e of events) {
+      if (e.kind === "ruling" && ts.lastCommit && ((e.data.dismiss_review as string[] | undefined) ?? []).includes(pt.id)) { dismissedAt = e.seq; if (checked.size) settle(); continue; }
       if (!TASK_KINDS.has(e.kind) || e.data.task !== pt.id) continue;
       if (e.kind === "assign") {
         if (e.data.takeover === true) { ts.agentId = str(e.data.agentId); continue; } // a new Peer owns it; the delivery (commit, evidence, review) stays
         if (wasAccepted) ts.reopened = true;
-        Object.assign(ts, { status: "assigned", agentId: str(e.data.agentId), worktree: str(e.data.worktree), branch: str(e.data.branch), base: str(e.data.base), attempt: Number(e.data.attempt ?? ts.attempt + 1), lastCommit: null, evidenceOk: false, reviewOk: false, acceptedAtSeq: null });
+        Object.assign(ts, { status: "assigned", agentId: str(e.data.agentId), worktree: str(e.data.worktree), branch: str(e.data.branch), base: str(e.data.base), attempt: Number(e.data.attempt ?? ts.attempt + 1), lastCommit: null, evidenceOk: false, reviewOk: false, reviewFails: [], acceptedAtSeq: null });
+        checked.clear(); dismissedAt = 0;
       } else if (e.kind === "report") {
         if (ts.status === "assigned" || ts.status === "reported") { ts.status = "reported"; ts.reportStatus = e.data.status as TaskState["reportStatus"]; }
       } else if (e.kind === "commit") {
-        if (e.data.scope !== "challenge") { ts.lastCommit = str(e.data.hash); ts.evidenceOk = false; ts.reviewOk = false; reviews.clear(); }
+        if (e.data.scope !== "challenge") { ts.lastCommit = str(e.data.hash); ts.evidenceOk = false; ts.reviewOk = false; ts.reviewFails = []; reviews.clear(); checked.clear(); dismissedAt = 0; }
       } else if (e.kind === "evidence") {
         // Latest evidence for this commit under this definition, the same rule as evidenceOkFor: evidence from another definition is skipped, not counted as red.
         if (e.data.scope === "task" && e.data.commit === ts.lastCommit && (e.data.def === undefined || JSON.stringify(e.data.def) === JSON.stringify(taskDef(pt)))) ts.evidenceOk = evidencePassed(e.data);
       } else if (e.kind === "review") {
-        if (e.data.commit === ts.lastCommit) { reviews.set(String(e.by_agent), { commit: String(e.data.commit), ok: e.data.verdict === "pass" && Number(e.data.blocking ?? 1) === 0 }); ts.reviewOk = false; }
+        if (e.data.commit === ts.lastCommit) { reviews.set(String(e.by_agent), { commit: String(e.data.commit), ok: e.data.verdict === "pass" && Number(e.data.blocking ?? 1) === 0, blocking: Number(e.data.blocking ?? 0) }); ts.reviewOk = false; }
       } else if (e.kind === "ops") {
-        if (e.data.type === "review_checked" && e.data.commit === ts.lastCommit) { const r = reviews.get(String(e.data.agentId)); ts.reviewOk = r?.commit === ts.lastCommit && r.ok; }
+        if (e.data.type === "review_checked" && e.data.commit === ts.lastCommit) {
+          const r = reviews.get(String(e.data.agentId));
+          if (r?.commit === ts.lastCommit) checked.set(String(e.data.agentId), { ok: r.ok, blocking: r.blocking, seq: e.seq });
+          settle();
+        }
         if (e.data.type === "review_invalidated" && e.data.commit === ts.lastCommit) ts.reviewOk = false;
       } else if (e.kind === "release") {
         if (e.data.outcome === "accepted") { ts.status = "accepted"; ts.acceptedAtSeq = e.seq; wasAccepted = true; acceptedDef = e.data.def ? JSON.stringify(e.data.def) : null; }

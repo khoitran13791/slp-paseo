@@ -5,7 +5,7 @@ import type { PremiseState, TaskState } from "../server/store/derive";
 
 const ident = (role: Identity["role"], extra: Partial<Identity> = {}): Identity =>
   ({ tokenHash: "t", role, project: "demo", feature: "cache", task: "T4", worktree: "/w/T4", workspaceId: null, branch: null, reviewCommit: "abc1234", agentId: "a", parentAgentId: null, createdAt: "", retiredAt: null, ...extra });
-const task: TaskState = { id: "T4", title: "Cache results", dependsOn: ["D2", "H1"], verifies: [], touchSet: ["src/cache/"], verify: "npm test -- cache", status: "assigned", closure: ["D2", "H1"], agentId: "a", worktree: "/w/T4", branch: "b", base: "c", attempt: 1, lastCommit: "abc1234", evidenceOk: true, reviewOk: false, reopened: false, acceptedAtSeq: null };
+const task: TaskState = { id: "T4", title: "Cache results", dependsOn: ["D2", "H1"], verifies: [], touchSet: ["src/cache/"], verify: "npm test -- cache", status: "assigned", closure: ["D2", "H1"], agentId: "a", worktree: "/w/T4", branch: "b", base: "c", attempt: 1, lastCommit: "abc1234", evidenceOk: true, reviewOk: false, reviewFails: [], reopened: false, acceptedAtSeq: null };
 const premises = new Map<string, PremiseState>([
   ["D2", { id: "D2", kind: "decision", title: "Redis is available", status: "active", supersededBy: null, supersededAtSeq: null, seq: 1, byRole: "supervisor" }],
   ["H1", { id: "H1", kind: "hypothesis", title: "p95 under 50ms", status: "open", supersededBy: null, supersededAtSeq: null, seq: 2, byRole: "supervisor" }],

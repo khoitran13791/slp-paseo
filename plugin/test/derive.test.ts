@@ -115,6 +115,24 @@ describe("deriveFeature", () => {
     const dirty = [...base, ev("evidence", { scope: "task", task: "T1", commit: "c", exitCode: 0, timedOut: false, dirty: ["src.ts"] }, { by_role: "plugin" })];
     expect(deriveFeature("f", dirty).tasks.get("T1")!.evidenceOk).toBe(false);
   });
+  it("keeps a checked blocking review in force when another reviewer passes the same commit (rev 5.14, H-3)", () => {
+    const base = [ev("plan", { version: 1, sha256: "p", path: "p", tasks: [task("T1")] }),
+      ev("assign", { task: "T1", agentId: "p1", worktree: "/w", branch: "b", base: "base", attempt: 1 }), ev("commit", { task: "T1", hash: "c" }, { by_role: "plugin" })];
+    const review = (agent: string, verdict: string, blocking: number) => [
+      ev("review", { task: "T1", commit: "c", blocking, verdict }, { by_role: "peer-review", by_agent: agent }),
+      ev("ops", { type: "review_checked", task: "T1", commit: "c", agentId: agent }, { by_role: "plugin" })];
+    const t = (events: SlpEvent[]) => deriveFeature("f", events).tasks.get("T1")!;
+    const aFails = [...base, ...review("rA", "fail", 2)];
+    expect(t([...aFails, ...review("rB", "pass", 0)])).toMatchObject({ reviewOk: false, reviewFails: [{ agentId: "rA", blocking: 2 }] });
+    expect(t([...aFails, ...review("rA", "pass", 0)])).toMatchObject({ reviewOk: true, reviewFails: [] }); // the same reviewer reviewed again
+    const dismissed = [...aFails, ev("ruling", { decision: "the findings are out of scope", drop: [], dismiss_review: ["T1"] }, { id: "R1" })];
+    expect(t(dismissed)).toMatchObject({ reviewOk: true, reviewFails: [] });
+    expect(t([...dismissed, ...review("rB", "pass", 0)]).reviewOk).toBe(true);
+    expect(t([...dismissed, ...review("rC", "fail", 1)])).toMatchObject({ reviewOk: false, reviewFails: [{ agentId: "rC", blocking: 1 }] }); // after the ruling
+    expect(t([...aFails, ev("commit", { task: "T1", hash: "d" }, { by_role: "plugin" })])).toMatchObject({ lastCommit: "d", reviewOk: false, reviewFails: [] });
+    // A ruling about another task leaves this one alone.
+    expect(t([...aFails, ev("ruling", { decision: "x", drop: [], dismiss_review: ["T2"] }, { id: "R1" })]).reviewOk).toBe(false);
+  });
   it("ties evidence to the task definition, keeps a delivery across a takeover, and spreads staleness to dependents", () => {
     const def = { verify: "npm test", touchSet: ["src/"], dependsOn: [], verifies: [] };
     const base = [ev("plan", { version: 1, sha256: "p1", path: "p", tasks: [task("T1")] }),

@@ -324,6 +324,7 @@ export function workTools(ctx: Ctx): ToolDef[] {
         if (!st.spec?.approved) throw new ToolError("the spec is not approved by the human yet");
         if (t.status !== "reported") throw new ToolError(`${a.task} is ${t.status}; only a reported task can be accepted`);
         if (ctx.config.flags.evidenceCheck && !t.evidenceOk) throw new ToolError(`${a.task} has no green evidence on ${t.lastCommit.slice(0, 7)}`);
+        if (t.reviewFails.length) throw new ToolError(`${a.task} has no clean review on ${t.lastCommit.slice(0, 7)}: ${t.reviewFails.map((f) => `reviewer ${f.agentId} still has a failing review (${f.blocking} blocking)`).join("; ")}. A later pass by another reviewer does not cancel it. Have the Peer fix it and review again, have that reviewer review again, or, if you overrule it, record slp_rule with dismiss_review: ["${a.task}"] and your reason (it shows in the ship package).`);
         if (!t.reviewOk) throw new ToolError(`${a.task} has no clean review on ${t.lastCommit.slice(0, 7)}; spawn a peer-review first (a review counts once the reviewer's turn has ended)`);
         if ([...st.challenges.values()].some((c) => c.open && c.target === a.task)) throw new ToolError(`${a.task} has an open challenge`);
         if (t.worktree && existsSync(t.worktree)) {
@@ -391,7 +392,8 @@ export function workTools(ctx: Ctx): ToolDef[] {
         const base = featureBase(ctx, who.project, feature);
         const branch = lead.branch ?? `feat/${feature}`;
         const { onApproval, ...plan } = shipPlan(ctx, repoOf(ctx, who.project), branch, () => base);
-        const rulings = events.filter((e) => e.kind === "ruling").map((e) => `- ${e.id}: ${String(e.data.decision)} (cost if wrong: ${String(e.data.cost_if_wrong)})`);
+        const dismisses = (e: { data: Record<string, unknown> }) => { const d = (e.data.dismiss_review as string[] | undefined) ?? []; return d.length ? ` — dismisses the failing review of ${d.join(", ")}` : ""; };
+        const rulings = events.filter((e) => e.kind === "ruling").map((e) => `- ${e.id}: ${String(e.data.decision)} (cost if wrong: ${String(e.data.cost_if_wrong)})${dismisses(e)}`);
         const openH = [...st.premises.values()].filter((p) => p.status === "open").map((p) => `- ${p.id}: ${p.title}`);
         const text = `# Ship package: ${feature} @ ${v.commit.slice(0, 7)}\n\n${a.summary}\n\n## Diff\n${diffStat(lead.worktree, base, v.commit)}\n\n## Evidence\n- full suite green on ${v.commit} (sandboxed)\n\n## Rulings\n${rulings.join("\n") || "- none"}\n\n## Open hypotheses\n${openH.join("\n") || "- none"}\n\n## On approval\n${onApproval}\n`;
         await syncHumanMessages(ctx, who); // a message typed while the suite ran is older than the package; nothing else may be awaited before the append

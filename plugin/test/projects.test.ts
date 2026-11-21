@@ -29,7 +29,7 @@ describe("ProjectRegistry.register (rev 5.11)", () => {
   it("registers the repo of a subfolder under its folder name, trusts it, and writes projects.json", () => {
     const r = withOrigin("My App"); mkdirSync(join(r, "src"));
     const file = join(tmpDir(), "projects.json");
-    expect(registry(file).register(join(r, "src"), "origin")).toEqual({ name: "my-app", repo: r });
+    expect(registry(file).register(join(r, "src"))).toEqual({ name: "my-app", repo: r });
     expect(JSON.parse(readFileSync(file, "utf8"))).toEqual({ "my-app": { repo: r } });
     expect(() => headOf(r)).not.toThrow();
   });
@@ -37,42 +37,46 @@ describe("ProjectRegistry.register (rev 5.11)", () => {
     const reg = registry();
     const a = withOrigin("api"); const b = withOrigin("api");
     const link = join(tmpDir(), "link"); symlinkSync(a, link);
-    expect(reg.register(a, "origin").name).toBe("api");
-    expect(reg.register(link, "origin").name).toBe("api");
-    expect(reg.register(b, "origin").name).toMatch(/^api-[0-9a-f]{4}$/);
-    expect(reg.register(b, "origin").name).toBe(reg.register(b, "origin").name);
+    expect(reg.register(a).name).toBe("api");
+    expect(reg.register(link).name).toBe("api");
+    expect(reg.register(b).name).toMatch(/^api-[0-9a-f]{4}$/);
+    expect(reg.register(b).name).toBe(reg.register(b).name);
   });
   it("takes more of the hash when the hashed name is taken too, never overwriting another repo's entry (final review M2)", () => {
     const file = join(tmpDir(), "projects.json"); const reg = registry(file);
     const a = withOrigin("api"); const b = withOrigin("api"); const c = withOrigin("other");
     const hash = createHash("sha256").update(b).digest("hex");
     writeFileSync(file, JSON.stringify({ api: { repo: a }, [`api-${hash.slice(0, 4)}`]: { repo: c } }));
-    expect(reg.register(b, "origin").name).toBe(`api-${hash.slice(0, 5)}`);
+    expect(reg.register(b).name).toBe(`api-${hash.slice(0, 5)}`);
     expect(JSON.parse(readFileSync(file, "utf8"))).toEqual({ api: { repo: a }, [`api-${hash.slice(0, 4)}`]: { repo: c }, [`api-${hash.slice(0, 5)}`]: { repo: b } });
   });
   it("gives a hashed name to a repo named like one of SLP's own folders in ~/.slp (final review M8)", () => {
     const reg = registry();
-    expect(reg.register(withOrigin("codex-home"), "origin").name).toMatch(/^codex-home-[0-9a-f]{4}$/);
-    expect(reg.register(withOrigin("Codex Runner"), "origin").name).toMatch(/^codex-runner-[0-9a-f]{4}$/);
+    expect(reg.register(withOrigin("codex-home")).name).toMatch(/^codex-home-[0-9a-f]{4}$/);
+    expect(reg.register(withOrigin("Codex Runner")).name).toMatch(/^codex-runner-[0-9a-f]{4}$/);
   });
   it("refuses a .git folder without HEAD as broken, saying what to try (final review M9)", () => {
     const r = withOrigin(); rmSync(join(r, ".git", "HEAD"));
-    expect(() => registry().register(r, "origin")).toThrow(/\.git has no HEAD, so the repo looks broken or incomplete.*git status.*clone the repo again/);
+    expect(() => registry().register(r)).toThrow(/\.git has no HEAD, so the repo looks broken or incomplete.*git status.*clone the repo again/);
   });
-  it("refuses a folder outside any git repo, a worktree, a repo with command-running git drivers, and a repo without the remote, saying how to fix each", () => {
+  it("refuses a folder outside any git repo, a worktree and a repo with command-running git drivers, saying how to fix each", () => {
     const reg = registry();
-    expect(() => reg.register(tmpDir(), "origin")).toThrow(/not inside a git repo/);
+    expect(() => reg.register(tmpDir())).toThrow(/not inside a git repo/);
     const r = withOrigin(); const wt = join(tmpDir(), "wt"); sh(r, "git", ["worktree", "add", "-q", "-b", "x", wt]);
-    expect(() => reg.register(wt, "origin")).toThrow(/open the repo's main checkout/i);
+    expect(() => reg.register(wt)).toThrow(/open the repo's main checkout/i);
     const d = withOrigin(); sh(d, "git", ["config", "filter.fmt.clean", "node x.js"]);
-    expect(() => reg.register(d, "origin")).toThrow(/filter\.fmt\.clean/);
-    expect(() => reg.register(initRepo(), "origin")).toThrow(/no remote "origin".*push the repo to a remote first/i);
+    expect(() => reg.register(d)).toThrow(/filter\.fmt\.clean/);
     expect(reg.names()).toEqual([]);
+  });
+  it("registers a repo without any remote: it runs in local mode (rev 5.14, gate A6)", () => {
+    const reg = registry();
+    const local = initRepo("offline");
+    expect(reg.register(local)).toEqual({ name: "offline", repo: local });
   });
   it("comes back after a restart: a new registry reads the file and trusts its repos again, logging and skipping one that is gone", () => {
     const file = join(tmpDir(), "projects.json");
     const keep = withOrigin("keep"); const gone = withOrigin("gone");
-    const first = registry(file); first.register(keep, "origin"); first.register(gone, "origin");
+    const first = registry(file); first.register(keep); first.register(gone);
     rmSync(gone, { recursive: true, force: true });
     const logs: string[] = [];
     const again = registry(file, (m) => logs.push(m)); again.trustAll();
@@ -86,7 +90,7 @@ describe("ProjectRegistry.register (rev 5.11)", () => {
     const reg = registry(file, (m) => logs.push(m));
     expect(reg.names()).toEqual([]);
     expect(logs.join("\n")).toMatch(/projects\.json is not valid JSON/);
-    reg.register(withOrigin("fresh"), "origin");
+    reg.register(withOrigin("fresh"));
     expect(existsSync(`${file}.bad`)).toBe(true);
     expect(readFileSync(`${file}.bad`, "utf8")).toBe("{ not json");
   });
@@ -95,10 +99,10 @@ describe("ProjectRegistry.register (rev 5.11)", () => {
     try {
       const home = withOrigin("home"); mkdirSync(join(home, "scratch"));
       process.env.HOME = home;
-      expect(() => registry().register(join(home, "scratch"), "origin")).toThrow(/is your home folder or a folder above it/);
+      expect(() => registry().register(join(home, "scratch"))).toThrow(/is your home folder or a folder above it/);
       const top = withOrigin("top"); mkdirSync(join(top, "u", "me"), { recursive: true });
       process.env.HOME = join(top, "u", "me");
-      expect(() => registry().register(top, "origin")).toThrow(/is your home folder or a folder above it/);
+      expect(() => registry().register(top)).toThrow(/is your home folder or a folder above it/);
     } finally { process.env.HOME = saved; }
   });
   it("treats a projects.json that is valid JSON but not a map of repos as corrupt (final review I3)", () => {
@@ -109,16 +113,16 @@ describe("ProjectRegistry.register (rev 5.11)", () => {
       expect(reg.names()).toEqual([]);
       expect(() => reg.trustAll()).not.toThrow();
       expect(logs.join("\n")).toMatch(/projects\.json is not a map of project names to \{ repo \}/);
-      expect(reg.register(withOrigin("fresh"), "origin").name).toBe("fresh");
+      expect(reg.register(withOrigin("fresh")).name).toBe("fresh");
       expect(readFileSync(`${file}.bad`, "utf8")).toBe(bad);
       expect(Object.keys(JSON.parse(readFileSync(file, "utf8")))).toEqual(["fresh"]);
     }
   });
   it("writes projects.json atomically, through a new file renamed over the old one, readable only by the user (final review M1)", () => {
     const file = join(tmpDir(), "projects.json"); const reg = registry(file);
-    reg.register(withOrigin("a"), "origin");
+    reg.register(withOrigin("a"));
     const before = statSync(file).ino;
-    reg.register(withOrigin("b"), "origin");
+    reg.register(withOrigin("b"));
     expect(statSync(file).ino).not.toBe(before); // an in-place write keeps the inode, and a crash mid-write leaves a torn file
     expect(statSync(file).mode & 0o777).toBe(0o600);
     expect(existsSync(`${file}.tmp`)).toBe(false);
@@ -127,9 +131,9 @@ describe("ProjectRegistry.register (rev 5.11)", () => {
   it("does not bring back an entry the human deleted while the plugin runs (final review I4)", () => {
     const file = join(tmpDir(), "projects.json"); const reg = registry(file);
     const a = withOrigin("a"); const b = withOrigin("b"); const c = withOrigin("c");
-    reg.register(a, "origin"); reg.register(b, "origin");
+    reg.register(a); reg.register(b);
     writeFileSync(file, JSON.stringify({ a: { repo: a } }));
-    reg.register(c, "origin");
+    reg.register(c);
     expect(Object.keys(JSON.parse(readFileSync(file, "utf8"))).sort()).toEqual(["a", "c"]);
     expect(reg.names().sort()).toEqual(["a", "c"]);
   });

@@ -122,7 +122,7 @@ export function transformCreate(req: CreateRequest, deps: AgentConfigDeps): Crea
   const cwd = realpathSync(req.config.cwd);
   if (!ident) {
     // Rev 5.11: the Supervisor's folder decides the project; its repo is registered on first use, with checks that say how to fix it.
-    const found = deps.projects.register(cwd, deps.config.ship.remote);
+    const found = deps.projects.register(cwd);
     // One Supervisor per idea: it has no feature until its first slp_brief (spec §7.4).
     const minted = deps.identities.mint({ role, project: found.name, feature: null, task: null, reviewCommit: null, parentAgentId: null });
     ident = minted; token = minted.token;

@@ -132,7 +132,7 @@ export function makeCtx(over: Record<string, unknown> = {}): { ctx: Ctx; paseo: 
   const origin = pjoin(home, "origin.git"); sh(home, "git", ["init", "-q", "--bare", origin]);
   sh(repo, "git", ["remote", "add", config.ship.remote, origin]); sh(repo, "git", ["push", "-q", config.ship.remote, "main"]);
   const projects = new ProjectRegistry(pjoin(home, "projects.json"));
-  projects.register(repo, config.ship.remote); // trusts the repo
+  projects.register(repo); // trusts the repo
   const paseo = new FakePaseo();
   paseo.projectsList = [{ projectId: "prj-demo", projectRootPath: repo }];
   const identities = new IdentityRegistry(pjoin(home, "identities.json"));

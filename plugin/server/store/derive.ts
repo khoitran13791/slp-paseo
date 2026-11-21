@@ -24,6 +24,8 @@ export interface FeatureState {
   approvedSetup: string | null;
   /** The base branch the feature's first Lead started from (spec §7.4 rev 5.11). */
   baseBranch: string | null;
+  /** Why that base may be stale: the fetch failed when the first Lead started (rev 5.14, gate E6). */
+  baseWarning: string | null;
 }
 
 const TASK_KINDS = new Set(["assign", "report", "commit", "evidence", "review", "release", "ops"]);
@@ -42,7 +44,7 @@ const str = (v: unknown): string | null => (v == null ? null : String(v));
 export const fullSuiteCommand = (verify: readonly string[]): string => verify.join(" && ");
 
 export function deriveFeature(slug: string, events: readonly SlpEvent[]): FeatureState {
-  const st: FeatureState = { slug, brief: null, spec: null, plan: null, premises: new Map(), tasks: new Map(), challenges: new Map(), halted: false, waitingOnHuman: [], lastWatch: null, approvedVerify: null, approvedSetup: null, baseBranch: null };
+  const st: FeatureState = { slug, brief: null, spec: null, plan: null, premises: new Map(), tasks: new Map(), challenges: new Map(), halted: false, waitingOnHuman: [], lastWatch: null, approvedVerify: null, approvedSetup: null, baseBranch: null, baseWarning: null };
   let planTasks: PlanTask[] = [];
   const specPremises = new Map<string, string[]>(); // spec sha256 → Lead premises that version relies on
   const dropped = new Set<string>();
@@ -111,7 +113,10 @@ export function deriveFeature(slug: string, events: readonly SlpEvent[]): Featur
         break;
       case "assign":
         // The feature's base branch, recorded by its first Lead (rev 5.11); a later Lead keeps it.
-        if (e.data.role === "lead" && typeof e.data.baseBranch === "string" && st.baseBranch === null) st.baseBranch = e.data.baseBranch;
+        if (e.data.role === "lead" && typeof e.data.baseBranch === "string" && st.baseBranch === null) {
+          st.baseBranch = e.data.baseBranch;
+          st.baseWarning = typeof e.data.baseWarning === "string" ? e.data.baseWarning : null;
+        }
         break;
     }
   }

@@ -225,6 +225,29 @@ describe("slp_spawn", () => {
     expect(r.paseo.created).toHaveLength(0);
     expect(sh(r.repo, "git", ["branch", "--list", "feat/cache"])).toBe("");
   });
+  it("starts a Lead in local mode from the checked-out branch when the repo has no remote, and says so (rev 5.14)", async () => {
+    const r = await ready();
+    sh(r.repo, "git", ["remote", "remove", "origin"]);
+    const out = await r.call(r.sup, "slp_spawn", { role: "lead", feature: "cache", prompt: "go" });
+    expect(out.isError).toBeFalsy();
+    expect(out.text).toMatch(/local mode: the repo has no remote "origin"; the feature starts from main/);
+    expect(deriveFeature("cache", r.events()).baseBranch).toBe("main");
+    const lead = r.ctx.identities.byAgent(r.paseo.created[0]!.id)!;
+    expect(headOf(lead.worktree!)).toBe(headOf(r.repo));
+  });
+  it("starts a Lead when the fetch fails, warns in the spawn result and in the spec hand-off (rev 5.14, gate E6)", async () => {
+    const r = await ready();
+    sh(r.repo, "git", ["fetch", "-q", "origin"]);
+    sh(r.repo, "git", ["remote", "set-url", "origin", join(r.home, "gone.git")]);
+    const out = await r.call(r.sup, "slp_spawn", { role: "lead", feature: "cache", prompt: "go" });
+    expect(out.isError).toBeFalsy();
+    expect(out.text).toMatch(/Warning: fetch from origin failed/);
+    expect(r.events().find((e) => e.kind === "assign" && e.data.role === "lead")!.data.baseWarning).toMatch(/fetch from origin failed/);
+    const lead = r.ctx.identities.byAgent(r.paseo.created[0]!.id)!;
+    await r.call(lead, "slp_spec", specArgs("# Spec\n## Decisions added by the Lead\nNone."));
+    await r.ctx.router.flush();
+    expect(r.paseo.sent.find((s) => s.agentId === "sup-1" && s.text.includes("Spec v1"))!.text).toMatch(/Base warning: fetch from origin failed/);
+  });
   it("falls back to resolving the base for a feature from before rev 5.11", async () => {
     const r = await ready();
     expect(featureBase(r.ctx, "demo", "cache")).toBe("origin/main");
@@ -235,7 +258,7 @@ describe("slp_spawn", () => {
     const r = await withLeadAndPlan();
     sh(r.repo, "git", ["push", "-q", "origin", "main:dev"]); sh(r.origin, "git", ["symbolic-ref", "HEAD", "refs/heads/dev"]);
     sh(r.repo, "git", ["fetch", "-q", "origin"]); sh(r.repo, "git", ["remote", "set-head", "origin", "dev"]);
-    expect(resolveBaseBranch(r.repo, "origin")).toBe("origin/dev"); // the remote's default did change
+    expect(resolveBaseBranch(r.repo, "origin").ref).toBe("origin/dev"); // the remote's default did change
     r.ctx.identities.retire(r.lead.tokenHash);
     expect((await r.call(r.sup, "slp_spawn", { role: "lead", prompt: "continue" })).isError).toBeFalsy();
     expect(r.events().filter((e) => e.kind === "assign" && e.data.role === "lead").map((e) => e.data.baseBranch)).toEqual(["origin/main", "origin/main"]);

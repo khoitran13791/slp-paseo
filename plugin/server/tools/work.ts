@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import { z } from "zod";
 import { appendAs, appendPlugin, claimContracts, humanMessagesFor, leadAddress, notify, refreshDigest, releaseContracts, repoOf, requireFeature, routeFrom, supervisorAddress, syncHumanMessages, type CreateOptions, type Ctx } from "../context";
 import { processReport, runSetup, verifyFeature, type PipelineDeps, type ReportOutcome } from "../evidence";
-import { addWorktree, changedFiles, deleteBranch, diffStat, git, headOf, hooksDir, isProtectedPath, isSensitivePath, mergeNoHooks, pushNoHooks, removeWorktree, resolveBaseBranch, startMerge, unsafeGitDrivers } from "../git";
+import { addWorktree, type BaseBranch, changedFiles, deleteBranch, diffStat, git, headOf, hooksDir, isProtectedPath, isSensitivePath, mergeNoHooks, pushNoHooks, removeWorktree, resolveBaseBranch, startMerge, unsafeGitDrivers } from "../git";
 import type { Identity } from "../identity";
 import type { ToolDef } from "../mcp/server";
 import { contractQueues, contractsOf, holderOf, isContract } from "../planCheck";
@@ -25,11 +25,14 @@ const stateOf = (ctx: Ctx, project: string, feature: string): FeatureState => de
 /** "origin/main" → "main" for gh's --base, whatever the remote is called (rev 5.11). */
 const stripRemote = (ref: string, remote: string): string => (ref.startsWith(`${remote}/`) ? ref.slice(remote.length + 1) : ref);
 
+/** Resolves the base now (rev 5.11; local mode and fetch fallback since rev 5.14), as a tool error when there is none. */
+function resolveBase(ctx: Ctx, project: string): BaseBranch {
+  try { return resolveBaseBranch(repoOf(ctx, project), ctx.config.ship.remote); } catch (error) { throw new ToolError(error instanceof Error ? error.message : String(error)); }
+}
+
 /** The feature's base branch: the one its first Lead recorded (rev 5.11), else, for a feature from before, resolved now. */
 export function featureBase(ctx: Ctx, project: string, feature: string): string {
-  const recorded = stateOf(ctx, project, feature).baseBranch;
-  if (recorded) return recorded;
-  try { return resolveBaseBranch(repoOf(ctx, project), ctx.config.ship.remote); } catch (error) { throw new ToolError(error instanceof Error ? error.message : String(error)); }
+  return stateOf(ctx, project, feature).baseBranch ?? resolveBase(ctx, project).ref;
 }
 
 type Placement =
@@ -193,14 +196,18 @@ export function workTools(ctx: Ctx): ToolDef[] {
           const previous = ctx.identities.last("lead", who.project, feature);
           const checkpoint = join(ctx.stores.featureDir(who.project, feature), "checkpoint-lead.md");
           // A new worktree starts from the feature's base branch, fetched and resolved by the first Lead (rev 5.11).
-          const baseBranch = previous?.workspaceId ? st.baseBranch : featureBase(ctx, who.project, feature);
+          const resolved: BaseBranch | null = previous?.workspaceId ? null : st.baseBranch ? { ref: st.baseBranch, local: false, warning: null } : resolveBase(ctx, who.project);
+          const baseBranch = resolved ? resolved.ref : st.baseBranch;
           const placement: Placement = previous?.workspaceId ? { kind: "workspace", workspaceId: previous.workspaceId, worktree: previous.worktree } : { kind: "worktree", branch: `feat/${feature}`, base: baseBranch! };
           const prompt = previous
             ? `[SLP] You take over as Lead for feature ${feature}; the previous Lead stopped. Call slp_state first.\n\n${existsSync(checkpoint) ? `${readFileSync(checkpoint, "utf8")}\n\n` : ""}## Current state\n${refreshDigest(ctx, who.project, feature)}\n\n## Note from the Supervisor\n${a.prompt}`
             : leadKickoff(feature, ctx.stores.readDoc(st.brief.path), a.prompt);
           const { agentId, ident } = await createAgent(ctx, "lead", { project: who.project, feature, task: null, placement, parent: who.agentId, title: `[Lead] ${feature}`, prompt });
-          appendAs(ctx, who, feature, { kind: "assign", data: { role: "lead", agentId, worktree: ident.worktree, branch: ident.branch, baseBranch: baseBranch ?? null } });
-          return `Lead ${agentId} started in ${ident.worktree} on ${ident.branch}.`;
+          appendAs(ctx, who, feature, { kind: "assign", data: { role: "lead", agentId, worktree: ident.worktree, branch: ident.branch, baseBranch: baseBranch ?? null, ...(resolved?.warning ? { baseWarning: resolved.warning } : {}) } });
+          // Rev 5.14: say what the human may not expect, so the Supervisor can tell them.
+          const local = resolved?.local ? ` This is local mode: the repo has no remote "${ctx.config.ship.remote}"; the feature starts from ${baseBranch} as committed in the main checkout, and ship leaves ${ident.branch} in the repo.` : "";
+          const warn = resolved?.warning ? ` Warning: ${resolved.warning}` : "";
+          return `Lead ${agentId} started in ${ident.worktree} on ${ident.branch}.${local}${warn}`;
         }
         if (who.role !== "lead") throw new ToolError("only the Lead spawns Peers");
         if (!st.plan?.approved) throw new ToolError("the plan is not approved yet");

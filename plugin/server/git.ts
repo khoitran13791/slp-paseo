@@ -193,22 +193,30 @@ export function pushNoHooks(repo: string, remote: string, branch: string): void 
   git(repo, ["push", "--no-verify", remote, `${branch}:${branch}`]);
 }
 
+export const hasRemote = (repo: string, remote: string): boolean => git(repo, ["remote", "get-url", remote], true).code === 0;
+
+/** `local`: the repo has no such remote (rev 5.14 local mode). `warning`: the fetch failed and an older remote-tracking ref was used (gate E6). */
+export interface BaseBranch { ref: string; local: boolean; warning: string | null }
+
 /**
- * A feature's base branch (spec §7.4 rev 5.11): fetch, then <remote>/HEAD, the upstream of the branch checked out in the main
- * checkout, <remote>/main, <remote>/master. Network git runs in the human's checkout, like pushNoHooks.
+ * A feature's base branch (spec §7.4 rev 5.11, 5.14): fetch, then <remote>/HEAD, the upstream of the branch checked out in the main
+ * checkout, <remote>/main, <remote>/master. Network git runs in the human's checkout, like pushNoHooks. With no such remote, the
+ * branch checked out in the main checkout (its commit on a detached HEAD).
  */
-export function resolveBaseBranch(repo: string, remote: string): string {
-  // A failed fetch would leave a stale ref to start from, the bug the fetch is there to fix (final review I5): fail and say why.
+export function resolveBaseBranch(repo: string, remote: string): BaseBranch {
+  if (!hasRemote(repo, remote)) return { ref: currentBranch(repo) || headOf(repo), local: true, warning: null };
+  // A failed fetch no longer stops the Lead (gate E6): the refs already here are used, and the warning says they may be stale.
   const fetched = git(repo, ["fetch", "--quiet", remote], true);
-  if (fetched.code !== 0) throw new Error(`fetch from ${remote} failed: ${fetched.stderr.trim().split("\n").slice(-2).join(" ") || `exit ${fetched.code}`}; check the network and access to ${remote}, then retry`);
+  const fetchError = fetched.code === 0 ? null : `fetch from ${remote} failed: ${fetched.stderr.trim().split("\n").slice(-2).join(" ") || `exit ${fetched.code}`}`;
+  const found = (ref: string): BaseBranch => ({ ref, local: false, warning: fetchError ? `${fetchError}; starting from the ${ref} already in this repo, which may be older than ${remote}. slp_merge_main brings the feature up to date later.` : null });
   const exists = (ref: string) => git(repo, ["rev-parse", "--verify", "--quiet", `refs/remotes/${ref}`], true).code === 0;
   const head = git(repo, ["symbolic-ref", "--quiet", "--short", `refs/remotes/${remote}/HEAD`], true).stdout.trim();
   // A HEAD left pointing at a deleted branch is skipped, and so is one pointing at another remote's branch (final review M3).
-  if (head.startsWith(`${remote}/`) && exists(head)) return head;
+  if (head.startsWith(`${remote}/`) && exists(head)) return found(head);
   const upstream = git(repo, ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"], true).stdout.trim();
-  if (upstream.startsWith(`${remote}/`) && exists(upstream)) return upstream;
-  for (const b of ["main", "master"]) if (exists(`${remote}/${b}`)) return `${remote}/${b}`;
-  throw new Error(`no base branch on ${remote}: tried ${remote}/HEAD, the upstream of the current branch, ${remote}/main and ${remote}/master; push the default branch to ${remote}`);
+  if (upstream.startsWith(`${remote}/`) && exists(upstream)) return found(upstream);
+  for (const b of ["main", "master"]) if (exists(`${remote}/${b}`)) return found(`${remote}/${b}`);
+  throw new Error(`no base branch on ${remote}: tried ${remote}/HEAD, the upstream of the current branch, ${remote}/main and ${remote}/master; push the default branch to ${remote}${fetchError ? ` (${fetchError}; check the network and access to ${remote})` : ""}`);
 }
 
 export function filesOutside(files: string[], touchSet: string[]): string[] {

@@ -260,43 +260,55 @@ describe("resolveBaseBranch (rev 5.11)", () => {
   it("prefers <remote>/HEAD", () => {
     const { r } = withRemote();
     sh(r, "git", ["push", "-q", "origin", "main:main", "main:trunk"]); sh(r, "git", ["fetch", "-q", "origin"]); sh(r, "git", ["remote", "set-head", "origin", "trunk"]);
-    expect(resolveBaseBranch(r, "origin")).toBe("origin/trunk");
+    expect(resolveBaseBranch(r, "origin").ref).toBe("origin/trunk");
   });
   it("skips an origin/HEAD whose branch is gone, then uses the current branch's upstream", () => {
     const { r } = withRemote();
     sh(r, "git", ["push", "-q", "origin", "main:dev", "main:trunk"]); sh(r, "git", ["fetch", "-q", "origin"]); sh(r, "git", ["remote", "set-head", "origin", "trunk"]);
     sh(r, "git", ["push", "-q", "origin", ":trunk"]); sh(r, "git", ["fetch", "-q", "--prune", "origin"]);
     sh(r, "git", ["branch", "-q", "-u", "origin/dev"]);
-    expect(resolveBaseBranch(r, "origin")).toBe("origin/dev");
+    expect(resolveBaseBranch(r, "origin").ref).toBe("origin/dev");
   });
   it("skips an origin/HEAD that points at another remote's branch (final review M3)", () => {
     const { r } = withRemote(); const up = join(tmpDir(), "upstream.git");
     sh(r, "git", ["init", "-q", "--bare", up]); sh(r, "git", ["remote", "add", "upstream", up]);
     sh(r, "git", ["push", "-q", "origin", "main"]); sh(r, "git", ["push", "-q", "upstream", "main:dev"]); sh(r, "git", ["fetch", "-q", "upstream"]);
     sh(r, "git", ["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/upstream/dev"]);
-    expect(resolveBaseBranch(r, "origin")).toBe("origin/main");
+    expect(resolveBaseBranch(r, "origin").ref).toBe("origin/main");
   });
   it("falls back to <remote>/main, then <remote>/master", () => {
     const a = withRemote(); sh(a.r, "git", ["push", "-q", "origin", "main"]);
-    expect(resolveBaseBranch(a.r, "origin")).toBe("origin/main");
+    expect(resolveBaseBranch(a.r, "origin").ref).toBe("origin/main");
     const b = withRemote(); sh(b.r, "git", ["push", "-q", "origin", "main:master"]);
-    expect(resolveBaseBranch(b.r, "origin")).toBe("origin/master");
+    expect(resolveBaseBranch(b.r, "origin").ref).toBe("origin/master");
   });
   it("fetches first, so a commit pushed from another clone is the base", () => {
     const { r, bare } = withRemote(); sh(r, "git", ["push", "-q", "origin", "main"]);
     const other = join(tmpDir(), "other"); sh(tmpDir(), "git", ["clone", "-q", bare, other]);
     writeFileSync(join(other, "n.txt"), "n"); sh(other, "git", ["add", "."]); sh(other, "git", ["-c", "user.name=o", "-c", "user.email=o@o", "commit", "-qm", "remote moves"]); sh(other, "git", ["push", "-q", "origin", "HEAD:main"]);
-    expect(resolveBaseBranch(r, "origin")).toBe("origin/main");
+    expect(resolveBaseBranch(r, "origin").ref).toBe("origin/main");
     expect(sh(r, "git", ["rev-parse", "origin/main"])).toBe(sh(other, "git", ["rev-parse", "HEAD"]));
   });
   it("works with a remote not named origin", () => {
     const { r } = withRemote("upstream"); sh(r, "git", ["push", "-q", "upstream", "main"]);
-    expect(resolveBaseBranch(r, "upstream")).toBe("upstream/main");
+    expect(resolveBaseBranch(r, "upstream").ref).toBe("upstream/main");
   });
-  it("fails with the fetch error instead of starting from a stale ref (final review I5)", () => {
+  it("falls back to the remote-tracking ref it has when the fetch fails, with a warning (rev 5.14, gate E6)", () => {
     const { r } = withRemote(); sh(r, "git", ["push", "-q", "origin", "main"]); sh(r, "git", ["fetch", "-q", "origin"]);
     sh(r, "git", ["remote", "set-url", "origin", join(tmpDir(), "gone.git")]);
-    expect(() => resolveBaseBranch(r, "origin")).toThrow(/fetch from origin failed: .+; check the network and access to origin/);
+    const base = resolveBaseBranch(r, "origin");
+    expect(base).toMatchObject({ ref: "origin/main", local: false });
+    expect(base.warning).toMatch(/fetch from origin failed: .+; starting from the origin\/main already in this repo, which may be older than origin/);
+  });
+  it("still fails when the fetch fails and no ref is there, naming the fetch error", () => {
+    const { r } = withRemote(); sh(r, "git", ["remote", "set-url", "origin", join(tmpDir(), "gone.git")]);
+    expect(() => resolveBaseBranch(r, "origin")).toThrow(/no base branch on origin[\s\S]*fetch from origin failed/);
+  });
+  it("uses the branch checked out in the main checkout when the repo has no such remote, and the commit on a detached HEAD (rev 5.14, local mode)", () => {
+    const r = repo(); sh(r, "git", ["checkout", "-q", "-b", "work"]);
+    expect(resolveBaseBranch(r, "origin")).toEqual({ ref: "work", local: true, warning: null });
+    sh(r, "git", ["checkout", "-q", "--detach"]);
+    expect(resolveBaseBranch(r, "origin")).toEqual({ ref: headOf(r), local: true, warning: null });
   });
   it("names what it tried when no branch fits", () => {
     const { r } = withRemote();

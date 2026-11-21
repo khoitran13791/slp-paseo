@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { copyFileSync, existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, sep } from "node:path";
-import { git, trustRepo, unsafeGitDrivers } from "./git";
+import { trustRepo, unsafeGitDrivers } from "./git";
 import { writeJson } from "./jsonFile";
 
 /** A repo SLP has taken on (spec §7.4 rev 5.11); `repo` is the realpath of its main checkout. */
@@ -69,7 +69,7 @@ export class ProjectRegistry {
   get(name: string): ProjectEntry | null { return this.entries[name] ?? null; }
 
   /** The project of a Supervisor started in `cwd`, registered on first use. Throws ProjectError saying how to fix the repo. */
-  register(cwd: string, remote: string): { name: string; repo: string } {
+  register(cwd: string): { name: string; repo: string } {
     const found = findRepoRoot(cwd);
     if (!found) throw new ProjectError(`SLP: ${cwd} is not inside a git repo. Open a git repo's folder in Paseo and start the Supervisor there.`);
     if (found.dotGit === "file") throw new ProjectError(`SLP: ${found.root} is a git worktree or submodule. Open the repo's main checkout in Paseo and start the Supervisor there.`);
@@ -81,7 +81,7 @@ export class ProjectRegistry {
     trustRepo(repo);
     const drivers = unsafeGitDrivers(repo);
     if (drivers.length) throw new ProjectError(`SLP: ${repo}'s git config runs commands a Peer could change (${drivers.join("; ")}). Remove them, or keep this repo out of SLP.`);
-    if (git(repo, ["remote", "get-url", remote], true).code !== 0) throw new ProjectError(`SLP: ${repo} has no remote "${remote}". Push the repo to a remote first: features start from it and ship pushes to it.`);
+    // Rev 5.14 (gate A6): a repo without the ship remote is taken on too and runs in local mode (git.ts resolveBaseBranch, slp_ship).
     this.load();
     const known = Object.entries(this.entries).find(([, p]) => p.repo === repo);
     if (known) return { name: known[0], repo };

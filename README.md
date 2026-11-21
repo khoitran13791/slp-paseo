@@ -17,13 +17,13 @@ Design and rationale: [`docs/superpowers/specs/2026-10-21-slp-paseo-design.md`](
 
 | What | Version / state | Why |
 |---|---|---|
-| macOS + Paseo desktop | 0.12.0 or later (`paseo-plugin.json`) | The plugin runs inside the local daemon |
+| macOS + Paseo desktop | 0.12.0 or later (`paseo-plugin.json`); tested live on 0.12.0 only | The plugin runs inside the local daemon. On 0.14 or later, see "Paseo 0.14 and later" below |
 | Claude Code CLI | tested with 2.1.308 | Supervisor, Lead, Peer impl |
 | Superpowers plugin for Claude Code | installed in Claude Code's plugin cache | The Claude roles load it. If it is missing, they start without it and the plugin logs a warning (`runtime.claudePluginDir` points to another copy) |
 | Codex CLI | 0.163 or later, logged in (`~/.codex/auth.json`) | The reviewer, and the sandbox that runs `verify` |
 | Node | 22, first on `PATH` in a login shell | Plugin and verify commands. If nvm and Homebrew both install Node, check that nvm comes first in `~/.zshenv` **and** `~/.zprofile` |
 | git | any recent version | Worktrees, commits, merges |
-| `gh` | logged in (`gh auth status`) | Only when `ship.openPr` is `true` |
+| `gh` | logged in (`gh auth status`) | Only to open a PR: always with `ship.openPr: true`; with the default `"auto"`, only when the remote is on github.com |
 
 The Paseo CLI is not on `PATH` by default:
 
@@ -33,7 +33,7 @@ PASEO=/Applications/Paseo.app/Contents/Resources/bin/paseo
 
 The repo you run SLP on must:
 - be your own code with no content from outside, such as issues or PRs from strangers or vendored third-party code. The reviewer setup is accepted for that case only (spec §13);
-- have at least one commit on the base branch at the remote (default `origin/main`). An empty repo is fine, but a repo with no commits is not, because every worktree is cut from that branch. Starting from scratch works: the first task can lay out the project;
+- have at least one commit on the base branch (with a remote, default `origin/main`; without one, the branch checked out in the main checkout). An empty repo is fine, but a repo with no commits is not, because every worktree is cut from that branch. Starting from scratch works: the first task can lay out the project;
 - have no git config that runs commands (fsmonitor, filter or diff drivers). SLP refuses to start agents in such a repo and says why in the plugin logs.
 
 ## 1. Install (once)
@@ -86,9 +86,10 @@ The plugin reads `~/.slp/config.json` only when it starts. After you change that
 
 Everything above is done once per machine. There is no per-project step: open the repo in Paseo and start a Supervisor there (section 2).
 
-- The repo must be a **main checkout** (the folder with the real `.git` directory; a git worktree or a submodule is refused), with no git config that runs commands (fsmonitor, filter or diff drivers), and with the `ship.remote` remote (`origin` by default). If one of these is missing, the Supervisor does not start and the error says how to fix it.
+- The repo must be a **main checkout** (the folder with the real `.git` directory; a git worktree or a submodule is refused), and with no git config that runs commands (fsmonitor, filter or diff drivers). If one of these is wrong, the Supervisor does not start and the error says how to fix it.
+- **Local mode:** a repo without the `ship.remote` remote (`origin` by default) works too. Features start from the branch checked out in the main checkout (its latest commit; uncommitted changes are not included), and ship leaves `feat/<slug>` in the repo for you to merge; nothing is pushed. The Lead's first message and the ship package's "On approval" line say so.
 - The project is named after the repo's folder, as a lowercase slug (`My App` → `my-app`). A second repo with the same folder name gets a suffix from a hash of its path (`api-3f2a`), longer if that name is taken too. So does a repo named like one of SLP's own folders in `~/.slp` (`codex-home`, `codex-runner`). A repo keeps its name once registered.
-- Each feature starts from the remote's default branch, fetched when its Lead starts (`origin/HEAD`, else the upstream of the checked-out branch, else `origin/main`, else `origin/master`). Commits you have not pushed are not included.
+- With a remote, each feature starts from the remote's default branch, fetched when its Lead starts (`origin/HEAD`, else the upstream of the checked-out branch, else `origin/main`, else `origin/master`). Commits you have not pushed are not included. If the fetch fails (no network), the Lead still starts from the remote branch already in your repo, and the Supervisor tells you the base may be stale; `slp_merge_main` brings it up to date later.
 - The Lead finds the command that runs the repo's whole test suite (the one CI runs, else `package.json`, a Makefile and so on), runs it once, and writes it with the result in the spec's `## Verify` section. You approve it with the spec, and the feature ships only when that command passes. In a repo with no tests yet, the feature's first tasks set up what it runs. If the runner passes when it finds no tests (for example `node --test`), the Lead records a command that also fails when no test runs, so a feature that deletes every test cannot ship.
 - SLP worktrees start without dependencies, and the sandboxes that run your code have no network. In a repo with dependencies the Lead also records a **setup** command in `## Verify` that installs them offline from this machine's package cache (for pnpm: `corepack pnpm install --frozen-lockfile --offline --store-dir ~/Library/pnpm/store`). You approve it with the spec; the plugin runs it in the sandbox in every new Peer and reviewer worktree and before the ship verify. Install the repo once in its main checkout so the cache has every package. A feature that adds a package the cache lacks stops at setup with a message saying so.
 
@@ -100,15 +101,15 @@ All keys are optional; defaults are in [`plugin/server/config.ts`](plugin/server
 
 | Key | Default | Meaning |
 |---|---|---|
-| `ship.openPr` | `true` | `true`: push `feat/<slug>` and open a PR with `gh`. `false`: push only |
-| `ship.remote` | `origin` | Where `feat/<slug>` is pushed |
+| `ship.openPr` | `"auto"` | `"auto"`: push `feat/<slug>`, and open a PR with `gh` only when the remote is on github.com and `gh auth status` passes; otherwise push only, and the ship package says why. `true`: always push and open a PR (a `gh` failure is an error; calling ship again only retries the PR). `false`: push only. GitHub Enterprise needs `true` |
+| `ship.remote` | `origin` | Where `feat/<slug>` is pushed. A repo without it runs in local mode |
 | `watch.intervalMinutes` | `15` | How often the Supervisor gets a status pack |
 | `limits.humanReminderMinutes` | `30` | When the Supervisor reminds you of a decision still waiting on you |
 | `limits.verifyTimeoutSeconds` | `900` | Longest a single verify run may take |
 | `limits.maxWriters` | `2` | Peer-impls running at once in one project |
 | `models.allowed` | `[]` (any) | Models a plan may assign to a task |
-| `sandbox.denyRead` | `["~/.slp", "~/.paseo"]` | Paths no SLP sandbox may read. Add more, such as `~/.ssh` or `~/.aws` |
-| `sandbox.claudeAllowedDomains` | npm and PyPI registries | The only network domains the Claude roles' shell may reach |
+| `sandbox.denyRead` | `["~/.slp", "~/.paseo", "~/.npmrc", "~/.pypirc", "~/.ssh", "~/.aws", "~/.config/gh"]` | Paths no SLP sandbox may read. Setting it replaces the list (`~/.slp` and `~/.paseo` are always denied), so copy the defaults you keep. npm and pnpm only warn when `~/.npmrc` is denied, but settings you keep there do not reach `setup` or `verify` |
+| `sandbox.claudeAllowedDomains` | `[]` | The only network domains the Peer impl's shell may reach; none by default. Dependencies come from the spec's offline `setup`, which does not use this list. Add registries here only if a Peer must download something itself |
 | `flags.supervisorPlanApproval` | `true` | The Supervisor checks and approves the Lead's plan. If `false`, plans are approved automatically |
 
 ## 2. Run a feature
@@ -130,7 +131,7 @@ All keys are optional; defaults are in [`plugin/server/config.ts`](plugin/server
    - the summary;
    - the test results;
    - the review history;
-   - an "On approval" line saying exactly what will happen: push `feat/<slug>`, plus a PR or not.
+   - an "On approval" line saying exactly what will happen: push `feat/<slug>`, plus a PR or not, or (local mode) leave `feat/<slug>` in the repo. Ship does no more than that line, even if the config or the remote changes afterwards.
 
    Reply with the phrase it asks for (for example `ok ship`), alone in the message. If you approve a new spec that changes the verify command after the package was shown, that package cannot ship: the Supervisor builds a new one, which runs the new command.
 9. **Merge it yourself.** Review the PR, or the pushed branch, and merge it as you normally would.
@@ -167,14 +168,23 @@ The plugin removes Peer and reviewer worktrees when a task is accepted. The Lead
 
 | Symptom | Check |
 |---|---|
-| The Supervisor has no `slp_*` tools and behaves like plain Claude | It was not started from the **Supervisor** profile, its folder is not inside a git main checkout with the `ship.remote` remote (the error says which), or the plugin is not running (`$PASEO plugin ls`, `$PASEO plugin logs slp`) |
+| The Supervisor has no `slp_*` tools and behaves like plain Claude | It was not started from the **Supervisor** profile, its folder is not inside a git main checkout (the error says which), or the plugin is not running (`$PASEO plugin ls`, `$PASEO plugin logs slp`) |
 | `SLP config invalid: …` in the logs | Fix `~/.slp/config.json`, then `$PASEO plugin reload slp` |
 | "SLP will refuse to start agents here" | The repo's git config runs commands (fsmonitor, filter or diff driver). Remove them |
 | Verify fails with "cannot verify: …" | The Codex sandbox runner failed. Check `codex --version` and `sandbox.runner` |
 | Verify or tests use the wrong Node | The daemon's `PATH` comes from a login shell. Check that `zsh -lc 'node --version'` prints 22 |
-| An approval is not accepted | Send a new message that is only the yes word, with nothing else in it |
+| An approval is not accepted | Send a new message that is only the yes word, with nothing else in it. If you named a version (`duyệt v1`) and the Lead has written a newer spec since, the Supervisor shows you the new one first |
+| The digest says `Ship: pushed … PR not opened yet` | The push worked and `gh pr create` failed. Fix `gh` (`gh auth status`) and ask the Supervisor to ship again: it opens the PR without pushing again |
 | The app shows a stale card, timer or tab | **View → Reload** in the Paseo app |
 | An agent needs a reload | ⌘K → **Reload agent** in the app. `paseo agent reload` cannot find agents in background workspaces |
+
+## Paseo 0.14 and later
+
+From 0.14, Paseo closes an agent's runtime after an hour without activity and reopens it on the next message (`agents.idleRuntimeCleanup`, on by default). That is the usual state of a Lead or Supervisor waiting for your approval. Since rev 5.14 the plugin keeps such an agent when Paseo still holds its saved session, and delivers the next message to it, which reopens it. This is built from Paseo's type declarations and tested only against a fake Paseo; it has not run on 0.14 or later. Until it has, turn the cleanup off in `~/.paseo/config.json` before you upgrade: add `"idleRuntimeCleanup": false` inside the existing `"agents"` object (next to `"providers"`), keep the rest of the file as it is, then run `$PASEO reload --json`.
+
+```json
+{ "agents": { "providers": { "…": "unchanged" }, "idleRuntimeCleanup": false } }
+```
 
 ## 5. Turning it off
 
@@ -188,6 +198,6 @@ To undo the provider and profile changes, restore `~/.paseo/config.json.bak-befo
 ## Security notes
 
 - The plugin runs unsandboxed on your machine.
-- The Claude roles' shell is sandboxed: no writes outside the worktree, network limited to `sandbox.claudeAllowedDomains`, and no reads of `sandbox.denyRead`. It **can** read the rest of `$HOME`. Add secrets folders to `denyRead`.
+- The Claude roles' shell is sandboxed: no writes outside the worktree, network limited to `sandbox.claudeAllowedDomains` (none by default), and no reads of `sandbox.denyRead`. It **can** read the rest of `$HOME`. Add other secrets folders to `denyRead`.
 - The plugin leaves two kinds of files out of every commit: secret-looking files (`.env*`, `*.pem`, `*.key`, SSH keys, `*.p12`, `credentials.json`), and hook or agent-settings files (`.husky`, `.githooks`, the repo's `core.hooksPath`, `.claude`, `.codex`, `.mcp.json`, `paseo.json`). A Peer that changes only such files gets its report rejected.
 - Check the diff before you approve a ship.

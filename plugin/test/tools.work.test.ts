@@ -1,9 +1,10 @@
-import { chmodSync, existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { releaseContracts } from "../server/context";
 import type { Identity } from "../server/identity";
 import { headOf, resolveBaseBranch } from "../server/git";
+import { humanWaits } from "../server/watch";
 import { deriveFeature } from "../server/store/derive";
 import { buildTools } from "../server/tools";
 import { featureBase, finalizeReview, processReportFor, retireAgent } from "../server/tools/work";
@@ -531,9 +532,9 @@ describe("ship", () => {
   it("pushes and then reports a missing gh as a failed PR step, not a TypeError", async () => {
     const r = await withLeadAndPlan();
     r.ctx.stores.feature("demo", "cache").append({ feature: "cache", kind: "ruling", by_role: "lead", by_agent: r.lead.agentId, idPrefix: "R", data: { decision: "skip", reason: "r", cost_if_wrong: "c", drop: ["T1", "T2"] } });
+    r.ctx.config.ship.openPr = true; // the package decides what slp_ship does (rev 5.14)
     expect((await r.call(r.sup, "slp_ship_package", { feature: "cache", summary: "s" })).isError).toBeFalsy();
     const bare = r.origin;
-    r.ctx.config.ship.openPr = true;
     await r.human("ship đi");
     // A PATH with git and sh but no gh: the test never reaches GitHub, whatever is installed on this machine.
     const bin = join(r.home, "bin"); mkdirSync(bin);
@@ -620,6 +621,103 @@ describe("ship", () => {
     const pkg = await r.call(r.sup, "slp_ship_package", { feature: "cache", summary: "s" });
     expect(pkg.text).toContain("slp_ship pushes feat/cache to upstream and opens a PR against main.");
     expect(deriveFeature("cache", r.events()).baseBranch).toBe("upstream/main");
+  });
+});
+
+/** A fake gh first on PATH: `auth status` exits with the code in `auth`, `pr create` fails while `fail-create` exists, every call is logged. */
+function fakeGh(home: string): { dir: string; log: () => string[]; run<T>(fn: () => Promise<T>): Promise<T> } {
+  const dir = join(home, "fake-gh"); mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, "auth"), "0");
+  writeFileSync(join(dir, "gh"), `#!/bin/sh\nd="$(dirname "$0")"\necho "$*" >> "$d/calls"\ncase "$1 $2" in\n  "auth status") exit "$(cat "$d/auth")";;\n  "pr view") exit 1;;\n  "pr create") if [ -f "$d/fail-create" ]; then echo "GraphQL: boom" >&2; exit 1; fi; echo "https://github.com/o/r/pull/7";;\nesac\n`);
+  chmodSync(join(dir, "gh"), 0o755);
+  return {
+    dir,
+    log: () => (existsSync(join(dir, "calls")) ? readFileSync(join(dir, "calls"), "utf8").trim().split("\n") : []),
+    async run(fn) { const saved = process.env.PATH; process.env.PATH = `${dir}:${saved}`; try { return await fn(); } finally { process.env.PATH = saved; } },
+  };
+}
+/** The remote's URL reads as GitHub while pushes still go to the local bare repo. */
+const looksLikeGitHub = (r: { repo: string; origin: string }) => {
+  sh(r.repo, "git", ["remote", "set-url", "origin", "https://github.com/o/r.git"]);
+  sh(r.repo, "git", ["config", `url.${r.origin}.insteadOf`, "https://github.com/o/r.git"]);
+};
+const dropAll = (r: Awaited<ReturnType<typeof withLeadAndPlan>>) => r.ctx.stores.feature("demo", "cache").append({ feature: "cache", kind: "ruling", by_role: "lead", by_agent: r.lead.agentId, idPrefix: "R", data: { decision: "skip", reason: "r", cost_if_wrong: "c", drop: ["T1", "T2"] } });
+
+describe("ship plan, ship.openPr auto and the pushed event (rev 5.14)", () => {
+  it("with openPr auto, pushes only and says why when the remote is not on GitHub or gh is not logged in, and opens a PR when both hold", async () => {
+    const r = await withLeadAndPlan();
+    dropAll(r);
+    expect(r.ctx.config.ship.openPr).toBe("auto");
+    const gh = fakeGh(r.home);
+    const local = await gh.run(() => r.call(r.sup, "slp_ship_package", { feature: "cache", summary: "s" }));
+    expect(local.text).toContain('## On approval\nslp_ship pushes feat/cache to origin. No PR is opened: origin is not on GitHub (ship.openPr is "auto").');
+    looksLikeGitHub(r);
+    writeFileSync(join(gh.dir, "auth"), "1");
+    const out = await gh.run(() => r.call(r.sup, "slp_ship_package", { feature: "cache", summary: "s" }));
+    expect(out.text).toContain("No PR is opened: gh is not installed or not logged in to github.com (gh auth status failed)");
+    writeFileSync(join(gh.dir, "auth"), "0");
+    const on = await gh.run(() => r.call(r.sup, "slp_ship_package", { feature: "cache", summary: "s" }));
+    expect(on.text).toContain("slp_ship pushes feat/cache to origin and opens a PR against main.");
+    expect(r.events().filter((e) => e.kind === "ship_package").map((e) => e.data.plan)).toEqual([{ push: true, pr: false }, { push: true, pr: false }, { push: true, pr: true }]);
+    await r.human("ship");
+    expect(await gh.run(() => r.call(r.sup, "slp_ship", { feature: "cache", quote: "ship" }))).toMatchObject({ text: "Shipped: https://github.com/o/r/pull/7. The human merges." });
+    expect(r.events().filter((e) => e.kind === "pushed" || e.kind === "shipped").map((e) => [e.kind, e.data.pr ?? null])).toEqual([["pushed", null], ["shipped", "https://github.com/o/r/pull/7"]]);
+  });
+  it("in local mode leaves feat/<slug> in the repo, records shipped with pushed false, and pushes nothing even if a remote appears later (gate E3)", async () => {
+    const r = await withLeadAndPlan(TASKS, (x) => sh(x.repo, "git", ["remote", "remove", "origin"]));
+    dropAll(r);
+    const pkg = await r.call(r.sup, "slp_ship_package", { feature: "cache", summary: "s" });
+    expect(pkg.text).toContain('## On approval\nslp_ship leaves feat/cache in the repo: there is no remote "origin", so nothing is pushed and no PR is opened.');
+    sh(r.repo, "git", ["remote", "add", "origin", r.origin]); // added after the human saw the package
+    await r.human("ship");
+    const out = await r.call(r.sup, "slp_ship", { feature: "cache", quote: "ship" });
+    expect(out.text).toMatch(/^Shipped locally: feat\/cache @ [0-9a-f]{7} stays in the repo \(no remote "origin"\); nothing was pushed/);
+    expect(sh(r.origin, "git", ["branch", "--list", "feat/cache"])).toBe("");
+    expect(r.events().at(-1)).toMatchObject({ kind: "shipped", data: { pushed: false, pr: null } });
+    expect(r.events().some((e) => e.kind === "pushed")).toBe(false);
+  });
+  it("records pushed right after the push, so a gh failure leaves \"pushed, PR not opened\" instead of \"approve ship\", and a retry only opens the PR (H-4)", async () => {
+    const r = await withLeadAndPlan();
+    dropAll(r);
+    r.ctx.config.ship.openPr = true;
+    const gh = fakeGh(r.home);
+    writeFileSync(join(gh.dir, "fail-create"), "");
+    expect((await r.call(r.sup, "slp_ship_package", { feature: "cache", summary: "s" })).isError).toBeFalsy();
+    await r.human("ship");
+    const failed = await gh.run(() => r.call(r.sup, "slp_ship", { feature: "cache", quote: "ship" }));
+    expect(failed).toMatchObject({ isError: true, text: expect.stringMatching(/pushed feat\/cache, but gh pr create failed: GraphQL: boom/) });
+    const head = headOf(r.lead.worktree!);
+    expect(sh(r.origin, "git", ["rev-parse", "feat/cache"])).toBe(head);
+    expect(r.events().at(-1)).toMatchObject({ kind: "pushed", data: { commit: head, branch: "feat/cache", remote: "origin" } });
+    const st = deriveFeature("cache", r.events());
+    expect(st.waitingOnHuman.some((w) => w.startsWith("approve ship"))).toBe(false);
+    expect(readFileSync(join(r.ctx.stores.featureDir("demo", "cache"), "digest.md"), "utf8")).toContain(`Ship: pushed ${head.slice(0, 7)} to origin, PR not opened yet`);
+    r.ctx.config.limits.humanReminderMinutes = 0;
+    expect(humanWaits(r.ctx, "demo", "cache", new Date(Date.now() + 3600_000)).filter((w) => w.what.startsWith("approve ship"))).toEqual([]);
+    // Retry: the PR only. The same words are not checked again and no second approve_ship is written.
+    rmSync(join(gh.dir, "fail-create"));
+    sh(r.origin, "git", ["update-ref", "-d", "refs/heads/feat/cache"]); // a second push would bring it back
+    const retried = await gh.run(() => r.call(r.sup, "slp_ship", { feature: "cache", quote: "ship" }));
+    expect(retried.text).toBe("Shipped: https://github.com/o/r/pull/7. The human merges.");
+    expect(sh(r.origin, "git", ["branch", "--list", "feat/cache"])).toBe("");
+    expect(r.events().filter((e) => e.kind === "human_decision" && e.data.decides === "approve_ship")).toHaveLength(1);
+    expect(gh.log().filter((c) => c.startsWith("pr create"))).toHaveLength(2);
+    // After shipped there is nothing left to do.
+    expect((await gh.run(() => r.call(r.sup, "slp_ship", { feature: "cache", quote: "ship" }))).text).toMatch(/^Already shipped [0-9a-f]{7}: https:\/\/github\.com\/o\/r\/pull\/7; nothing to do\./);
+    expect(r.events().filter((e) => e.kind === "shipped")).toHaveLength(1);
+  });
+  it("with openPr auto, ships without a PR when gh pr create fails after the push, and says to open it by hand", async () => {
+    const r = await withLeadAndPlan();
+    dropAll(r);
+    looksLikeGitHub(r);
+    const gh = fakeGh(r.home);
+    expect((await gh.run(() => r.call(r.sup, "slp_ship_package", { feature: "cache", summary: "s" }))).text).toContain("and opens a PR against main.");
+    writeFileSync(join(gh.dir, "fail-create"), "");
+    await r.human("ship");
+    const out = await gh.run(() => r.call(r.sup, "slp_ship", { feature: "cache", quote: "ship" }));
+    expect(out.isError).toBeFalsy();
+    expect(out.text).toMatch(/but gh pr create failed: GraphQL: boom\. Shipped without a PR \(ship\.openPr is "auto"\): tell the human to open the PR by hand\./);
+    expect(r.events().at(-1)).toMatchObject({ kind: "shipped", data: { pr: null, pushed: true, prError: "GraphQL: boom" } });
   });
 });
 

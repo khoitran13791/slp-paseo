@@ -12,6 +12,10 @@ describe("parseSlpConfig", () => {
     expect(c.sandbox.denyRead).toEqual(["~/.slp", "~/.paseo"]);
     expect(expandHome("~/.ssh")).toBe(join(homedir(), ".ssh"));
   });
+  it("takes ship.openPr as true, false or \"auto\" (rev 5.14, gate E4)", () => {
+    for (const v of [true, false, "auto"] as const) expect(parseSlpConfig({ ship: { openPr: v } }).ship.openPr).toBe(v);
+    expect(() => parseSlpConfig({ ship: { openPr: "yes" } })).toThrow(/SLP config invalid/);
+  });
   it("applies every default from the spec", () => {
     const c = parseSlpConfig({});
     expect(c.flags).toEqual({ ask: true, evidenceCheck: true, touchSetGuard: true, crossVendorReview: true, supervisorPlanApproval: true, autoResume: true, watch: true });
@@ -21,7 +25,7 @@ describe("parseSlpConfig", () => {
     expect(c.rotation).toEqual({ contextRatio: 0.6, maxTurns: 200 });
     expect(c.watch).toEqual({ intervalMinutes: 15, packToolCalls: 10 });
     expect(c.mcp.port).toBe(47320);
-    expect(c.ship).toEqual({ remote: "origin", openPr: true });
+    expect(c.ship).toEqual({ remote: "origin", openPr: "auto" });
     expect(c.models.allowed).toEqual([]);
     expect(c.runtime).toEqual({ claudePluginDir: null });
   });

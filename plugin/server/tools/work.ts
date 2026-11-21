@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import { z } from "zod";
 import { appendAs, appendPlugin, claimContracts, humanMessagesFor, leadAddress, notify, refreshDigest, releaseContracts, repoOf, requireFeature, routeFrom, supervisorAddress, syncHumanMessages, type CreateOptions, type Ctx } from "../context";
 import { processReport, runSetup, verifyFeature, type PipelineDeps, type ReportOutcome } from "../evidence";
-import { addWorktree, type BaseBranch, changedFiles, deleteBranch, diffStat, git, headOf, hooksDir, isProtectedPath, isSensitivePath, mergeNoHooks, pushNoHooks, removeWorktree, resolveBaseBranch, startMerge, unsafeGitDrivers } from "../git";
+import { addWorktree, type BaseBranch, changedFiles, deleteBranch, diffStat, git, hasRemote, headOf, hooksDir, isProtectedPath, isSensitivePath, mergeNoHooks, pushNoHooks, removeWorktree, resolveBaseBranch, startMerge, unsafeGitDrivers } from "../git";
 import type { Identity } from "../identity";
 import type { ToolDef } from "../mcp/server";
 import { contractQueues, contractsOf, holderOf, isContract } from "../planCheck";
@@ -24,6 +24,26 @@ const stateOf = (ctx: Ctx, project: string, feature: string): FeatureState => de
 
 /** "origin/main" → "main" for gh's --base, whatever the remote is called (rev 5.11). */
 const stripRemote = (ref: string, remote: string): string => (ref.startsWith(`${remote}/`) ? ref.slice(remote.length + 1) : ref);
+
+/** What slp_ship will do, fixed when the package is built and shown in its "On approval" line (spec §6.7 rev 5.14). */
+interface ShipPlan { push: boolean; pr: boolean }
+const onGitHub = (url: string): boolean => /^(?:[a-z+]+:\/\/)?(?:[^@/]+@)?github\.com[:/]/i.test(url);
+const ghLoggedIn = (repo: string): boolean => spawnSync("gh", ["auth", "status", "--hostname", "github.com"], { cwd: repo, encoding: "utf8", timeout: 30_000 }).status === 0;
+
+/** `base` is only read when a PR is planned: a feature from before rev 5.11 resolves it, and that can fail. */
+function shipPlan(ctx: Ctx, repo: string, branch: string, base: () => string): ShipPlan & { onApproval: string } {
+  const { remote, openPr } = ctx.config.ship;
+  if (!hasRemote(repo, remote)) return { push: false, pr: false, onApproval: `slp_ship leaves ${branch} in the repo: there is no remote "${remote}", so nothing is pushed and no PR is opened.` };
+  const pushes = `slp_ship pushes ${branch} to ${remote}`;
+  const withPr = () => ({ push: true, pr: true, onApproval: `${pushes} and opens a PR against ${stripRemote(base(), remote)}.` });
+  if (openPr === true) return withPr();
+  // Say exactly what slp_ship will do (rev 5.10 F7): with ship.openPr off there is no PR to promise.
+  if (openPr === false) return { push: true, pr: false, onApproval: `${pushes}. No PR is opened (ship.openPr is false).` };
+  // The URL as configured: `git remote get-url` would expand insteadOf.
+  const url = git(repo, ["config", "--get", `remote.${remote}.url`], true).stdout.trim();
+  const why = !onGitHub(url) ? `${remote} is not on GitHub` : !ghLoggedIn(repo) ? "gh is not installed or not logged in to github.com (gh auth status failed)" : null;
+  return why ? { push: true, pr: false, onApproval: `${pushes}. No PR is opened: ${why} (ship.openPr is "auto").` } : withPr();
+}
 
 /** Resolves the base now (rev 5.11; local mode and fetch fallback since rev 5.14), as a tool error when there is none. */
 function resolveBase(ctx: Ctx, project: string): BaseBranch {
@@ -370,18 +390,17 @@ export function workTools(ctx: Ctx): ToolDef[] {
         if (blockers.length) throw new ToolError(`not ready to ship:\n${blockers.map((b) => `- ${b}`).join("\n")}${v.ok ? "" : `\nFull suite stderr:\n${v.stderrTail.slice(-800)}`}`);
         const base = featureBase(ctx, who.project, feature);
         const branch = lead.branch ?? `feat/${feature}`;
-        // Say exactly what slp_ship will do (rev 5.10 F7): with ship.openPr off there is no PR to promise.
-        const onApproval = `slp_ship pushes ${branch} to ${ctx.config.ship.remote}${ctx.config.ship.openPr ? ` and opens a PR against ${stripRemote(base, ctx.config.ship.remote)}.` : ". No PR is opened (ship.openPr is false)."}`;
+        const { onApproval, ...plan } = shipPlan(ctx, repoOf(ctx, who.project), branch, () => base);
         const rulings = events.filter((e) => e.kind === "ruling").map((e) => `- ${e.id}: ${String(e.data.decision)} (cost if wrong: ${String(e.data.cost_if_wrong)})`);
         const openH = [...st.premises.values()].filter((p) => p.status === "open").map((p) => `- ${p.id}: ${p.title}`);
         const text = `# Ship package: ${feature} @ ${v.commit.slice(0, 7)}\n\n${a.summary}\n\n## Diff\n${diffStat(lead.worktree, base, v.commit)}\n\n## Evidence\n- full suite green on ${v.commit} (sandboxed)\n\n## Rulings\n${rulings.join("\n") || "- none"}\n\n## Open hypotheses\n${openH.join("\n") || "- none"}\n\n## On approval\n${onApproval}\n`;
         await syncHumanMessages(ctx, who); // a message typed while the suite ran is older than the package; nothing else may be awaited before the append
-        appendAs(ctx, who, feature, { kind: "ship_package", data: { commit: v.commit, text } });
+        appendAs(ctx, who, feature, { kind: "ship_package", data: { commit: v.commit, text, plan } });
         return `${text}\nShow this to the human, including its "On approval" line. After they approve, call slp_ship with their exact words.`;
       },
     }),
     defineTool({
-      name: "slp_ship", description: "Push the feature branch (and open a PR when ship.openPr is on), only after the human approved the latest ship package.",
+      name: "slp_ship", description: 'Do what the latest ship package\'s "On approval" line says (push the feature branch, open a PR, or leave the branch in the repo), only after the human approved that package. Called again, it does only what is still missing.',
       roles: ["supervisor"],
       input: z.object({ feature: SLUG.optional(), quote: z.string() }),
       async run(who, a) {
@@ -392,38 +411,61 @@ export function workTools(ctx: Ctx): ToolDef[] {
         const head = headOf(lead.worktree);
         const events = ctx.stores.feature(who.project, feature).all();
         if (deriveFeature(feature, events).halted) throw new ToolError(`${feature} is halted: the human changed the goal`);
-        const ok = verifyShipApproval(events, humanMessagesFor(ctx, who), { agentId: who.agentId!, quote: a.quote, commit: head, extraWords: [feature] });
-        if (!ok.ok) throw new ToolError(`ship refused: ${ok.reason}`);
+        const repo = repoOf(ctx, who.project);
+        const remote = ctx.config.ship.remote;
+        const branch = lead.branch ?? `feat/${feature}`;
+        const pkg = [...events].reverse().find((e) => e.kind === "ship_package");
+        // Rev 5.14 (H-4): a retry does only what is missing. Each step counts only after the latest package, on its commit.
+        const done = (kind: string, key = "commit") => (pkg && pkg.data.commit === head ? [...events].reverse().find((e) => e.kind === kind && e.seq > pkg.seq && e.data[key] === head) : undefined);
+        const shipped = done("shipped");
+        if (shipped) return `Already shipped ${head.slice(0, 7)}${shipped.data.pr ? `: ${String(shipped.data.pr)}` : ""}; nothing to do.`;
+        const decided = [...events].reverse().find((e) => e.kind === "human_decision" && e.data.decides === "approve_ship" && pkg && e.seq > pkg.seq && e.data.target === head);
+        let ok: { seq: number; messageId: string } | null = null;
+        if (!decided) {
+          const q = verifyShipApproval(events, humanMessagesFor(ctx, who), { agentId: who.agentId!, quote: a.quote, commit: head, extraWords: [feature] });
+          if (!q.ok) throw new ToolError(`ship refused: ${q.reason}`);
+          ok = q;
+        }
         // Anything that arrived after the package (a challenge, red evidence, a new plan) still blocks (review Codex 2026-10-22, round 6).
         const blockers = acceptanceBlockers(deriveFeature(feature, events), events, head);
         if (blockers.length) throw new ToolError(`ship refused, not ready any more:\n${blockers.map((b) => `- ${b}`).join("\n")}`);
+        // Never more than the human approved: a package from before rev 5.14 has no plan and follows the config now.
+        const plan: ShipPlan = (pkg!.data.plan as ShipPlan | undefined) ?? shipPlan(ctx, repo, branch, () => featureBase(ctx, who.project, feature));
         // Before the push: for a feature from before rev 5.11 this fetches and can fail, and then nothing may be pushed yet (final review M4).
-        const prBase = ctx.config.ship.openPr ? stripRemote(featureBase(ctx, who.project, feature), ctx.config.ship.remote) : null;
-        appendAs(ctx, who, feature, { kind: "human_decision", data: { decides: "approve_ship", target: head, quote: a.quote, messageSeq: ok.seq, messageId: ok.messageId } });
-        const branch = lead.branch ?? `feat/${feature}`;
-        pushNoHooks(repoOf(ctx, who.project), ctx.config.ship.remote, branch);
+        const prBase = plan.pr ? stripRemote(featureBase(ctx, who.project, feature), remote) : null;
+        if (ok) appendAs(ctx, who, feature, { kind: "human_decision", data: { decides: "approve_ship", target: head, quote: a.quote, messageSeq: ok.seq, messageId: ok.messageId } });
+        if (plan.push && !done("pushed")) {
+          pushNoHooks(repo, remote, branch);
+          appendPlugin(ctx, who.project, feature, { kind: "pushed", data: { commit: head, branch, remote } });
+        }
         let pr: string | null = null;
-        if (ctx.config.ship.openPr) {
-          const pkg = [...events].reverse().find((e) => e.kind === "ship_package")!;
+        let prError: string | null = null;
+        if (plan.pr) {
           const title = String(events.find((e) => e.kind === "brief")?.data.title ?? feature);
           // A retry after a crash between "gh pr create" and the shipped event finds the PR instead of failing on it (review Codex 2026-10-22).
-          const existing = spawnSync("gh", ["pr", "view", branch, "--json", "url,state", "--jq", 'select(.state == "OPEN") | .url'], { cwd: repoOf(ctx, who.project), encoding: "utf8", timeout: 120_000 });
+          const existing = spawnSync("gh", ["pr", "view", branch, "--json", "url,state", "--jq", 'select(.state == "OPEN") | .url'], { cwd: repo, encoding: "utf8", timeout: 120_000 });
           if (existing.status === 0 && existing.stdout.trim()) pr = existing.stdout.trim();
           else {
-            const r = spawnSync("gh", ["pr", "create", "--head", branch, "--base", prBase!, "--title", title, "--body", String(pkg.data.text)], { cwd: repoOf(ctx, who.project), encoding: "utf8", timeout: 120_000 });
+            const r = spawnSync("gh", ["pr", "create", "--head", branch, "--base", prBase!, "--title", title, "--body", String(pkg!.data.text)], { cwd: repo, encoding: "utf8", timeout: 120_000 });
             // A missing or hung gh has no exit status and no stderr: say why instead of throwing a TypeError.
-            if (r.status !== 0) throw new ToolError(`pushed ${branch}, but gh pr create failed: ${(r.stderr ?? "").trim() || r.error?.message || `exit ${r.status}`}`);
-            pr = r.stdout.trim();
+            if (r.status !== 0) {
+              prError = (r.stderr ?? "").trim() || r.error?.message || `exit ${r.status}`;
+              if (ctx.config.ship.openPr !== "auto") throw new ToolError(`pushed ${branch}, but gh pr create failed: ${prError}. Fix gh and call slp_ship again: it opens the PR only, it does not push again.`);
+            } else pr = r.stdout.trim();
           }
         }
-        appendPlugin(ctx, who.project, feature, { kind: "shipped", data: { commit: head, pr } });
+        appendPlugin(ctx, who.project, feature, { kind: "shipped", data: { commit: head, pr, pushed: plan.push, ...(prError ? { prError } : {}) } });
         releaseContracts(ctx, who.project, feature);
+        const where = pr ? ` (${pr})` : plan.push ? "" : ` locally: ${branch} stays in the repo, not pushed`;
         for (const other of ctx.stores.features(who.project).filter((f) => f !== feature)) {
           if (!ctx.identities.current("lead", who.project, other)) continue;
-          notify(ctx, leadAddress(who.project, other), `Feature ${feature} shipped${pr ? ` (${pr})` : ""}. After the human merges it, call slp_merge_main and re-run acceptance.`);
-          if (ctx.identities.current("supervisor", who.project, other)) notify(ctx, supervisorAddress(who.project, other), `Feature ${feature} shipped${pr ? ` (${pr})` : ""}; your Lead will merge main after the human merges it.`);
+          notify(ctx, leadAddress(who.project, other), `Feature ${feature} shipped${where}. After the human merges it, call slp_merge_main and re-run acceptance.`);
+          if (ctx.identities.current("supervisor", who.project, other)) notify(ctx, supervisorAddress(who.project, other), `Feature ${feature} shipped${where}; your Lead will merge main after the human merges it.`);
         }
-        return pr ? `Shipped: ${pr}. The human merges.` : `Pushed ${branch} @ ${head.slice(0, 7)}.`;
+        if (pr) return `Shipped: ${pr}. The human merges.`;
+        if (prError) return `Pushed ${branch} @ ${head.slice(0, 7)} to ${remote}, but gh pr create failed: ${prError}. Shipped without a PR (ship.openPr is "auto"): tell the human to open the PR by hand.`;
+        if (!plan.push) return `Shipped locally: ${branch} @ ${head.slice(0, 7)} stays in the repo (no remote "${remote}"); nothing was pushed. The human merges it.`;
+        return `Pushed ${branch} @ ${head.slice(0, 7)}.`;
       },
     }),
     defineTool({

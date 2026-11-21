@@ -115,7 +115,7 @@ export function humanWaits(ctx: Ctx, project: string, feature: string, now: Date
   };
   if (st.spec && !st.spec.approved) add(`spec:${st.spec.sha256}`, `approve spec v${st.spec.version}`, Date.parse(st.spec.ts));
   const pkg = [...events].reverse().find((e) => e.kind === "ship_package");
-  if (pkg && !events.some((e) => e.kind === "shipped" && e.seq > pkg.seq)) add(`ship:${String(pkg.data.commit)}`, `approve ship ${String(pkg.data.commit).slice(0, 7)}`, Date.parse(pkg.ts));
+  if (pkg && !events.some((e) => (e.kind === "shipped" || e.kind === "pushed") && e.seq > pkg.seq)) add(`ship:${String(pkg.data.commit)}`, `approve ship ${String(pkg.data.commit).slice(0, 7)}`, Date.parse(pkg.ts));
   for (const c of st.challenges.values()) if (c.open && c.byRole === "supervisor") add(`c:${c.id}`, `decide ${c.id} on ${c.target}`, Date.parse(c.ts));
   for (const a of watchedAgents(ctx, project, feature)) {
     const perm = ctx.pendingPermissions.get(a.agentId!);

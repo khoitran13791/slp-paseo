@@ -26,6 +26,8 @@ export interface FeatureState {
   baseBranch: string | null;
   /** Why that base may be stale: the fetch failed when the first Lead started (rev 5.14, gate E6). */
   baseWarning: string | null;
+  /** The latest ship package's commit was pushed but the feature is not shipped yet: the PR step failed (rev 5.14, H-4). */
+  pushedNotShipped: { commit: string; remote: string } | null;
 }
 
 const TASK_KINDS = new Set(["assign", "report", "commit", "evidence", "review", "release", "ops"]);
@@ -44,7 +46,7 @@ const str = (v: unknown): string | null => (v == null ? null : String(v));
 export const fullSuiteCommand = (verify: readonly string[]): string => verify.join(" && ");
 
 export function deriveFeature(slug: string, events: readonly SlpEvent[]): FeatureState {
-  const st: FeatureState = { slug, brief: null, spec: null, plan: null, premises: new Map(), tasks: new Map(), challenges: new Map(), halted: false, waitingOnHuman: [], lastWatch: null, approvedVerify: null, approvedSetup: null, baseBranch: null, baseWarning: null };
+  const st: FeatureState = { slug, brief: null, spec: null, plan: null, premises: new Map(), tasks: new Map(), challenges: new Map(), halted: false, waitingOnHuman: [], lastWatch: null, approvedVerify: null, approvedSetup: null, baseBranch: null, baseWarning: null, pushedNotShipped: null };
   let planTasks: PlanTask[] = [];
   const specPremises = new Map<string, string[]>(); // spec sha256 → Lead premises that version relies on
   const dropped = new Set<string>();
@@ -180,7 +182,12 @@ export function deriveFeature(slug: string, events: readonly SlpEvent[]): Featur
   if (st.spec && !st.spec.approved) st.waitingOnHuman.push(`approve spec v${st.spec.version}`);
   for (const c of st.challenges.values()) if (c.open && c.byRole === "supervisor") st.waitingOnHuman.push(`decide ${c.id} on ${c.target}`);
   const lastPkg = [...events].reverse().find((e) => e.kind === "ship_package");
-  if (lastPkg && !events.some((e) => e.kind === "shipped" && e.seq > lastPkg.seq)) st.waitingOnHuman.push(`approve ship ${String(lastPkg.data.commit).slice(0, 7)}`);
+  if (lastPkg && !events.some((e) => e.kind === "shipped" && e.seq > lastPkg.seq)) {
+    // Pushed already: the human approved; what is missing is the PR, not their word (rev 5.14, H-4).
+    const pushed = [...events].reverse().find((e) => e.kind === "pushed" && e.seq > lastPkg.seq);
+    if (pushed) st.pushedNotShipped = { commit: String(pushed.data.commit), remote: String(pushed.data.remote) };
+    else st.waitingOnHuman.push(`approve ship ${String(lastPkg.data.commit).slice(0, 7)}`);
+  }
   return st;
 }
 

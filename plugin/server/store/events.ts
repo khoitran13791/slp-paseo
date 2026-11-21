@@ -6,7 +6,7 @@ export const EVENT_KINDS = [
   "brief", "premise", "human_decision", "supersede", "spec", "plan", "plan_approved",
   "assign", "release", "report", "commit", "merge", "evidence", "review",
   "challenge", "challenge_resolved", "ask", "answer", "ruling", "confirms",
-  "human_message", "ops", "ship_package", "shipped", "checkpoint", "feature_record",
+  "human_message", "ops", "ship_package", "pushed", "shipped", "checkpoint", "feature_record",
   "watch_result", "contract_claim", "contract_release",
 ] as const;
 export type EventKind = (typeof EVENT_KINDS)[number];

@@ -24,6 +24,7 @@ const WRITERS: Record<EventKind, readonly Actor[]> = {
   human_message: ["plugin"],
   ops: ["plugin"],
   ship_package: ["supervisor"],
+  pushed: ["plugin"],
   shipped: ["plugin"],
   checkpoint: ["supervisor", "lead"],
   feature_record: ["supervisor"],

@@ -39,7 +39,8 @@ export const SlpConfigSchema = z.object({
     packToolCalls: z.number().int().positive().max(50).default(10),
   }).prefault({}),
   mcp: z.object({ port: z.number().int().min(0).max(65535).default(47320) }).prefault({}),
-  ship: z.object({ remote: z.string().default("origin"), openPr: z.boolean().default(true) }).prefault({}),
+  // openPr "auto" (rev 5.14, gate E4): a PR only when the remote is on GitHub and `gh auth status` passes; otherwise push only.
+  ship: z.object({ remote: z.string().default("origin"), openPr: z.union([z.boolean(), z.literal("auto")]).default("auto") }).prefault({}),
   // null: the newest Superpowers in Claude Code's plugin cache (T16 findSuperpowersDir).
   runtime: z.object({ claudePluginDir: z.string().min(1).nullable().default(null) }).prefault({}),
 });

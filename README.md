@@ -174,13 +174,13 @@ The plugin removes Peer and reviewer worktrees when a task is accepted. The Lead
 | Verify fails with "cannot verify: …" | The Codex sandbox runner failed. Check `codex --version` and `sandbox.runner` |
 | Verify or tests use the wrong Node | The daemon's `PATH` comes from a login shell. Check that `zsh -lc 'node --version'` prints 22 |
 | An approval is not accepted | Send a new message that is only the yes word, with nothing else in it. If you named a version (`duyệt v1`) and the Lead has written a newer spec since, the Supervisor shows you the new one first |
-| The digest says `Ship: pushed … PR not opened yet` | The push worked and `gh pr create` failed. Fix `gh` (`gh auth status`) and ask the Supervisor to ship again: it opens the PR without pushing again |
+| The digest says `Ship: pushed … PR not opened yet` | The push worked and `gh pr create` failed. Fix `gh` (`gh auth status`) and ask the Supervisor to ship again: it opens the PR without pushing again, and does not ask you to approve again. The Supervisor is also reminded after `limits.humanReminderMinutes` |
 | The app shows a stale card, timer or tab | **View → Reload** in the Paseo app |
 | An agent needs a reload | ⌘K → **Reload agent** in the app. `paseo agent reload` cannot find agents in background workspaces |
 
 ## Paseo 0.14 and later
 
-From 0.14, Paseo closes an agent's runtime after an hour without activity and reopens it on the next message (`agents.idleRuntimeCleanup`, on by default). That is the usual state of a Lead or Supervisor waiting for your approval. Since rev 5.14 the plugin keeps such an agent when Paseo still holds its saved session, and delivers the next message to it, which reopens it. This is built from Paseo's type declarations and tested only against a fake Paseo; it has not run on 0.14 or later. Until it has, turn the cleanup off in `~/.paseo/config.json` before you upgrade: add `"idleRuntimeCleanup": false` inside the existing `"agents"` object (next to `"providers"`), keep the rest of the file as it is, then run `$PASEO reload --json`.
+From 0.14, Paseo closes an agent's runtime after an hour without activity and reopens it on the next message (`agents.idleRuntimeCleanup`, on by default). That is the usual state of a Lead or Supervisor waiting for your approval. Since rev 5.14 the plugin keeps such an agent when Paseo still holds its saved session, tells its parent (the Lead for a Peer, the Supervisor for the Lead) in one line, and delivers the next message to it, which should reopen it. If that message fails, the plugin treats the agent as gone and tells the parent to start a new one. This is built from Paseo's type declarations and tested only against a fake Paseo; it has not run on 0.14 or later. Until it has, turn the cleanup off in `~/.paseo/config.json` before you upgrade: add `"idleRuntimeCleanup": false` inside the existing `"agents"` object (next to `"providers"`), keep the rest of the file as it is, then run `$PASEO reload --json`.
 
 ```json
 { "agents": { "providers": { "…": "unchanged" }, "idleRuntimeCleanup": false } }

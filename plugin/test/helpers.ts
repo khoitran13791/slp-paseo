@@ -46,6 +46,10 @@ export class FakePaseo implements PaseoLike {
   sent: Array<{ agentId: string; text: string; messageId?: string; behavior?: string }> = [];
   /** Agents the daemon no longer knows: refresh() resolves to null. */
   gone = new Set<string>();
+  /** The snapshot's saved session (SDK AgentSnapshotPayload.persistence); null unless set. A closed agent with one can be reopened (rev 5.14). */
+  persistenceOf = new Map<string, unknown>();
+  /** refresh() rejects: the daemon could not be asked. */
+  failRefresh = new Set<string>();
   failSend = new Set<string>();
   /** Fail the next N workspaces.create / workspace agents.create calls. */
   failWorkspaceCreate = 0;
@@ -74,7 +78,10 @@ export class FakePaseo implements PaseoLike {
     ref: (id: string): AgentRefLike => {
       const self = this;
       return {
-        refresh: async () => (self.gone.has(id) ? null : {}),
+        refresh: async () => {
+          if (self.failRefresh.has(id)) throw new Error("daemon unreachable");
+          return self.gone.has(id) ? null : { agent: { id, status: self.statuses.get(id) ?? "idle", persistence: self.persistenceOf.get(id) ?? null, archivedAt: null } };
+        },
         get status() { return self.statuses.get(id) ?? "idle"; },
         get lastUsage() { return self.usageOf.get(id) ?? null; },
         get pendingPermissions() { return self.pendingOf.get(id) ?? null; },

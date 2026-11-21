@@ -56,6 +56,13 @@ describe("Router", () => {
     expect(sent).toEqual([["lead-a", "first\n\n---\n\nsecond", d1.messageId]]);
     expect(r.pending()).toEqual([]);
   });
+  it("delivers to a closed agent as if idle: the message reopens its runtime (rev 5.14, M-26)", async () => {
+    const file = join(tmpDir(), "router.json"); const statuses = new Map([["lead-a", "closed"]]); const sent: Array<[string, string, string]> = [];
+    const r = make(file, statuses, sent);
+    r.enqueue({ role: "lead", project: "p", feature: "a" }, "wake up");
+    expect(await r.flush()).toBe(1);
+    expect(sent.map(([, t]) => t)).toEqual(["wake up"]);
+  });
   it("survives a restart: the queue is persisted; plugin ids are recognised by their prefix", async () => {
     const file = join(tmpDir(), "router.json"); const sent: Array<[string, string, string]> = [];
     const r1 = make(file, new Map(), sent);

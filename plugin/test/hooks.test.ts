@@ -284,10 +284,44 @@ describe("permissions, archive, tick", () => {
     expect(w.ctx.identities.byAgent("peer-1")).toBeNull();
     expect(w.paseo.sent.some((s) => s.agentId === "lead-1" && s.text.includes("peer-impl T1 is gone"))).toBe(true);
     w.paseo.statuses.set("lead-1", "closed");
-    onAgentClosed(w.ctx, "lead-1");
+    await onAgentClosed(w.ctx, "lead-1");
     expect(w.ctx.identities.byAgent("lead-1")).toBeNull();
     await w.ctx.router.flush();
     expect(w.paseo.sent.some((s) => s.agentId === "sup-1" && s.text.includes("lead of cache is gone"))).toBe(true);
+  });
+  it("keeps an agent whose runtime Paseo closed with a saved session, tells no parent, and still delivers to it (rev 5.14, M-26)", async () => {
+    const w = world();
+    w.paseo.statuses.set("lead-1", "closed");
+    w.paseo.persistenceOf.set("lead-1", { provider: "claude", sessionId: "s-1" });
+    await onAgentClosed(w.ctx, "lead-1");
+    expect(w.ctx.identities.byAgent("lead-1")).not.toBeNull();
+    expect(w.store.all().at(-1)).toMatchObject({ kind: "ops", data: { type: "agent_closed", agentId: "lead-1", resumable: true } });
+    w.ctx.router.enqueue({ role: "lead", project: "demo", feature: "cache" }, "[SLP plugin] the human approved");
+    await w.ctx.router.flush();
+    expect(w.paseo.sent.filter((s) => s.agentId === "lead-1").map((s) => s.text)).toEqual(["[SLP plugin] the human approved"]);
+    expect(w.paseo.sent.some((s) => s.agentId === "sup-1")).toBe(false);
+  });
+  it("retires a closed agent with no saved session, and keeps one the daemon could not be asked about", async () => {
+    const w = world();
+    w.paseo.statuses.set("peer-1", "closed"); // persistence null
+    await onAgentClosed(w.ctx, "peer-1");
+    expect(w.ctx.identities.byAgent("peer-1")).toBeNull();
+    expect(w.store.all().some((e) => e.kind === "ops" && e.data.type === "agent_closed" && e.data.resumable === false)).toBe(true);
+    await w.ctx.router.flush();
+    expect(w.paseo.sent.some((s) => s.agentId === "lead-1" && s.text.includes("peer-impl T1 is gone"))).toBe(true);
+    w.paseo.failRefresh.add("lead-1");
+    await onAgentClosed(w.ctx, "lead-1");
+    expect(w.ctx.identities.byAgent("lead-1")).not.toBeNull();
+  });
+  it("keeps a closed agent with a saved session on reconcile, and replays a closed Peer's turn end like an idle one's", async () => {
+    const w = world();
+    for (const id of ["lead-1", "peer-1"]) { w.paseo.statuses.set(id, "closed"); w.paseo.persistenceOf.set(id, { provider: "claude", sessionId: id }); }
+    writeFileSync(join(w.wt, "a.ts"), "x");
+    w.store.append({ feature: "cache", kind: "report", by_role: "peer-impl", by_agent: "peer-1", data: { task: "T1", status: "done", message: "add a" } });
+    await reconcile(w.ctx);
+    expect(w.ctx.identities.byAgent("lead-1")).not.toBeNull();
+    expect(w.ctx.identities.byAgent("peer-1")).not.toBeNull();
+    expect(w.store.all().some((e) => e.kind === "commit" && e.data.task === "T1")).toBe(true);
   });
   it("leaves a Peer that waits for a resume alone on reconcile, so its old limit reply does not burn an attempt", async () => {
     const w = world({ limits: { resumeMaxAttempts: 1 } });

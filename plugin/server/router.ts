@@ -89,7 +89,9 @@ export class Router {
     }
     let delivered = 0;
     for (const [agentId, items] of groups) {
-      const status = await this.deps.status(agentId);
+      // A closed agent that still has an identity is one whose runtime Paseo released (rev 5.14, M-26): the message reopens it.
+      const raw = await this.deps.status(agentId);
+      const status = raw === "closed" ? "idle" : raw;
       const urgent = items.some((d) => d.mode === "interrupt") ? "interrupt" : items.some((d) => d.mode === "steer") ? "steer" : null;
       if (status !== "idle" && !(status === "running" && urgent)) continue;
       try {

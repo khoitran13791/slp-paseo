@@ -17,7 +17,7 @@ export default function contribute(server: PluginServerContext) {
     server.on("agent.permission_requested", async ({ agent, request }, { paseo }) => { await rt.capture(paseo); await guard("permission", () => onPermissionRequested(rt.ctx, agent.id, request as never)); }),
     server.on("agent.permission_resolved", async ({ agent }, { paseo }) => { await rt.capture(paseo); onPermissionResolved(rt.ctx, agent.id); }),
     server.on("agent.archived", async ({ agent }, { paseo }) => { await rt.capture(paseo); onAgentArchived(rt.ctx, agent.id); }),
-    server.on("agent.closed", async ({ agent }, { paseo }) => { await rt.capture(paseo); onAgentClosed(rt.ctx, agent.id); }),
+    server.on("agent.closed", async ({ agent }, { paseo }) => { await rt.capture(paseo); void guard("closed", () => onAgentClosed(rt.ctx, agent.id)); }),
   ];
   return async () => { for (const off of offs) off(); await rt.close(); };
 }

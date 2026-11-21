@@ -224,9 +224,32 @@ function retireLost(ctx: Ctx, ident: Identity): void {
   if (ident.role === "lead") notify(ctx, supervisorAddress(ident.project, ident.feature), `The lead of ${ident.feature} is gone (closed or lost by the daemon). Start a new one with slp_spawn {role: "lead"}; it resumes in the same worktree.`);
 }
 
-export function onAgentClosed(ctx: Ctx, agentId: string): void {
+/**
+ * Rev 5.14 (M-26): Paseo 0.14+ closes an idle agent's runtime after an hour and reopens it on the next prompt. From refresh()
+ * (@getpaseo/client 0.12 PaseoAgentHandle.refresh → { agent: AgentSnapshotPayload } | null): null is an agent the daemon no longer
+ * knows; status "closed" with a saved session (`persistence`) and not archived can be reopened; "closed" without one is gone.
+ * undefined: the daemon could not be asked. Not live-tested: the machine runs Paseo 0.12.0.
+ */
+type Presence = "live" | "resumable" | "gone" | "unknown";
+function presenceOf(snapshot: unknown, status: string | null): Presence {
+  if (snapshot === undefined) return "unknown";
+  if (snapshot === null) return "gone";
+  const agent = (snapshot as { agent?: { status?: string; persistence?: unknown; archivedAt?: string | null } }).agent;
+  if ((agent?.status ?? status) !== "closed") return "live";
+  return agent?.persistence && !agent.archivedAt ? "resumable" : "gone";
+}
+
+/** Keeps an agent whose runtime closed with a saved session: the router still delivers to it, and that message reopens it. */
+export async function onAgentClosed(ctx: Ctx, agentId: string): Promise<void> {
   const ident = ctx.identities.byAgent(agentId);
-  if (ident) retireLost(ctx, ident);
+  if (!ident) return;
+  const ref = ctx.paseo().agents.ref(agentId);
+  const presence = presenceOf(await ref.refresh().catch(() => undefined), ref.status);
+  if (presence === "live") return; // reopened already
+  const resumable = presence === "gone" ? false : presence === "resumable" ? true : null;
+  const what = resumable ? "runtime released; the next message reopens it" : resumable === false ? "gone" : "the daemon could not be asked; kept";
+  appendPlugin(ctx, ident.project, ident.feature, { kind: "ops", data: { type: "agent_closed", agentId, role: ident.role, task: ident.task, resumable, summary: `${ident.role}${ident.task ? ` ${ident.task}` : ""} closed: ${what}` } });
+  if (presence === "gone") retireLost(ctx, ident);
 }
 
 const ticking = new WeakSet<Ctx>();
@@ -293,15 +316,15 @@ export async function reconcile(ctx: Ctx): Promise<void> {
       // One agent's failure (a missing worktree, an untrusted git dir) must not stop the others or the other projects.
       try {
         const ref = ctx.paseo().agents.ref(ident.agentId);
-        const snapshot = await ref.refresh().catch(() => undefined); // undefined: could not ask; keep the agent
-        if (snapshot === null || ref.status === "closed") { retireLost(ctx, ident); continue; }
+        const presence = presenceOf(await ref.refresh().catch(() => undefined), ref.status); // unknown: could not ask; keep the agent
+        if (presence === "gone") { retireLost(ctx, ident); continue; }
         // pendingPermissions lives in memory: after a plugin reload, a popup already open would never be reminded (T21 row 24).
         // Its age restarts at the reload; the snapshot carries no request time.
         const open = ref.pendingPermissions?.[0];
         if (open && !ctx.pendingPermissions.has(ident.agentId)) ctx.pendingPermissions.set(ident.agentId, { name: String(open.name ?? open.kind ?? "permission"), since: ctx.now().getTime() });
         // An agent waiting for a usage-limit resume has nothing new to process; replaying its old limit reply would burn a resume attempt (review Codex 2026-10-22, round 2).
         const waiting = ctx.resumes.jobs().some((j) => j.agentId === ident.agentId);
-        if (ref.status === "idle" && ident.role === "peer-impl" && !waiting) await onTurnEnded(ctx, { agent: { id: ident.agentId }, outcome: { kind: "completed" }, replay: true });
+        if ((ref.status === "idle" || presence === "resumable") && ident.role === "peer-impl" && !waiting) await onTurnEnded(ctx, { agent: { id: ident.agentId }, outcome: { kind: "completed" }, replay: true });
       } catch (error) { ctx.log(`reconcile of ${ident.role} ${ident.agentId} failed`, error); }
     }
     appendPlugin(ctx, project, null, { kind: "ops", data: { type: "reconcile", queued: ctx.router.pending().length, resumes: ctx.resumes.jobs().length } });

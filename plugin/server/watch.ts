@@ -133,6 +133,7 @@ async function agentPack(ctx: Ctx, ident: Identity, now: Date): Promise<string[]
   const resume = ctx.resumes.jobs().find((j) => j.agentId === agentId);
   const state = perm ? `waiting for the human's permission: ${perm.name} (${minutes(perm.since, now)} min)`
     : resume ? `waiting for the ${resume.vendor} limit to reset at ${resume.at.slice(11, 16)}`
+    : status === "closed" ? "closed (runtime released; the next message reopens it)"
     : status;
   const started = ctx.turnStarts.get(agentId);
   const lines = [`## ${label(ident)} (${ident.role}, ${agentId})`, `- status: ${state}${status === "running" && started ? `, turn running ${minutes(started, now)} min` : ""}`];

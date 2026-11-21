@@ -57,7 +57,13 @@ describe("findHumanQuote", () => {
     const at = (text: string) => [msg(3, "2026-10-22T04:00:00.000Z", "sup", text)];
     const check = (text: string, version: number, extraWords: string[] = []) => findHumanQuote(at(text), { agentId: "sup", quote: text, after: "2026-10-22T02:00:00.000Z", affirm: true, version, extraWords });
     expect(check("duyệt v2", 2)).toMatchObject({ ok: true });
-    expect(check("duyệt 2", 2)).toMatchObject({ ok: true });
+    expect(check("duyệt spec 2", 2)).toMatchObject({ ok: true });
+    expect(check("duyệt spec 1", 2)).toEqual({ ok: false, reason: expect.stringMatching(/names v1, but the spec under approval is v2/) });
+    expect(check("duyệt bản 1", 2)).toEqual({ ok: false, reason: expect.stringMatching(/names v1/) });
+    expect(check("ok version 3", 2)).toEqual({ ok: false, reason: expect.stringMatching(/names v3/) });
+    // A number on its own is not a version (review fix 4): "ok 100%" is a plain yes.
+    expect(check("ok 100%", 2)).toMatchObject({ ok: true });
+    expect(check("duyệt 1", 2)).toMatchObject({ ok: true });
     expect(check("duyệt", 2)).toMatchObject({ ok: true }); // no version named: as before
     expect(check("duyệt v1", 2)).toEqual({ ok: false, reason: expect.stringMatching(/names v1, but the spec under approval is v2/) });
     expect(check("ok v3 nhé", 2)).toEqual({ ok: false, reason: expect.stringMatching(/names v3, but the spec under approval is v2/) });

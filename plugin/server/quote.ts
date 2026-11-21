@@ -10,7 +10,7 @@ const NEGATIONS = new Set(["không", "khong", "ko", "k", "hông", "chưa", "chua
 
 /** An approval clause needs one of these and nothing but these, FILLER, version numbers and the feature's name. */
 const APPROVE = new Set(["duyệt", "ok", "oke", "okay", "okie", "ổn", "đồng", "ý", "được", "chốt", "ship", "push", "approve", "approved", "yes", "lgtm", "go"]);
-const FILLER = new Set(["đi", "nhé", "nha", "luôn", "rồi", "này", "đó", "đấy", "cái", "cho", "mình", "em", "anh", "bạn", "thôi", "vậy", "ạ", "á", "à", "ừ", "vâng", "dạ", "brief", "spec", "plan", "it", "this", "the", "please"]);
+const FILLER = new Set(["đi", "nhé", "nha", "luôn", "rồi", "này", "đó", "đấy", "cái", "cho", "mình", "em", "anh", "bạn", "thôi", "vậy", "ạ", "á", "à", "ừ", "vâng", "dạ", "brief", "spec", "plan", "it", "this", "the", "please", "bản", "phiên", "version"]);
 const words = (s: string) => s.split(/[^\p{L}\p{M}\p{N}']+/u).filter(Boolean);
 
 /** The clause around each whole-word occurrence of `q` that is neither negated nor a question. */
@@ -37,10 +37,22 @@ const saysYes = (clause: string, extra: ReadonlySet<string>): boolean => {
   return ws.some((w) => APPROVE.has(w)) && ws.every((w) => APPROVE.has(w) || FILLER.has(w) || extra.has(w) || /^v?\d+$/.test(w));
 };
 
-/** Version numbers the human named ("v2", or a number on its own as in "duyệt 2"); words of the feature's name do not count (rev 5.14, H-1). */
+/** Words a version number follows: "spec 2", "bản 2", "phiên bản 2", "version 2". */
+const VERSION_WORDS = new Set(["spec", "bản", "version"]);
+
+/**
+ * Version numbers the human named (rev 5.14, H-1): "v2", or a number right after "spec", "bản" or "version". A number on its own
+ * ("ok 100%") is not one, and words of the feature's name do not count.
+ */
 export function versionsIn(text: string, extraWords: readonly string[] = []): number[] {
   const extra = new Set(extraWords.flatMap((w) => words(norm(w))));
-  return [...new Set(words(norm(text)).filter((w) => !extra.has(w)).map((w) => /^v?(\d+)$/.exec(w)?.[1]).filter((n): n is string => n !== undefined).map(Number))];
+  const ws = words(norm(text));
+  const found = ws.flatMap((w, i) => {
+    if (extra.has(w)) return [];
+    const v = /^v(\d+)$/.exec(w)?.[1] ?? (/^\d+$/.test(w) && i > 0 && VERSION_WORDS.has(ws[i - 1]!) ? w : undefined);
+    return v === undefined ? [] : [Number(v)];
+  });
+  return [...new Set(found)];
 }
 
 /** When the human sent it: the timeline item's time (rev 5.14), else when the plugin recorded it. */

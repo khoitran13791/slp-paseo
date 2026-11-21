@@ -266,6 +266,38 @@ describe("spec and plan", () => {
     expect(st.premises.get("D1")?.status).toBe("proposed");
     expect(st.premises.get("D2")?.status).toBe("active");
   });
+  it("refuses an approval that names another spec version, and says which version it approved (rev 5.14, H-1)", async () => {
+    const w = world();
+    await w.call(w.lead, "slp_spec", specArgs("# Spec v1\n## Decisions added by the Lead\nNone."));
+    await w.call(w.lead, "slp_spec", specArgs("# Spec v2\n## Decisions added by the Lead\nNone."));
+    await w.human(w.sup, "duyệt v1");
+    const refused = await w.call(w.sup, "slp_human_decision", { feature: "cache", decides: "approve_spec", quote: "duyệt v1" });
+    expect(refused).toMatchObject({ isError: true, text: expect.stringMatching(/names v1, but the spec under approval is v2/) });
+    expect(w.events().some((e) => e.kind === "human_decision")).toBe(false);
+    await w.human(w.sup, "duyệt v2");
+    expect((await w.call(w.sup, "slp_human_decision", { feature: "cache", decides: "approve_spec", quote: "duyệt v2" })).text).toMatch(/^Recorded approve_spec for spec v2 \([0-9a-f]{12}\)\.$/);
+  });
+  it("says which version a bare approval approved when there is more than one", async () => {
+    const w = world();
+    await w.call(w.lead, "slp_spec", specArgs("# Spec v1\n## Decisions added by the Lead\nNone."));
+    await w.call(w.lead, "slp_spec", specArgs("# Spec v2\n## Decisions added by the Lead\nNone."));
+    await w.human(w.sup, "duyệt");
+    expect((await w.call(w.sup, "slp_human_decision", { feature: "cache", decides: "approve_spec", quote: "duyệt" })).text).toMatch(/spec v2 .*named no version; if the human read an earlier version, tell them v2 is what they approved/);
+  });
+  it("records the Supervisor's messages before a new spec, so an \"ok\" typed earlier cannot approve it (rev 5.14, H-1)", async () => {
+    const w = world();
+    await w.human(w.sup, "ok"); // typed before the spec exists; no turn_started synced it
+    await w.call(w.lead, "slp_spec", specArgs("# Spec\n## Decisions added by the Lead\nNone."));
+    expect((await w.call(w.sup, "slp_human_decision", { feature: "cache", decides: "approve_spec", quote: "ok" })).text).toMatch(/no message from the human after the item under approval/);
+  });
+  it("keeps the time the human sent a message, so one recorded late still counts as sent before the spec (rev 5.14, H-1)", async () => {
+    const w = world();
+    await w.call(w.lead, "slp_spec", specArgs("# Spec\n## Decisions added by the Lead\nNone."));
+    // Seen only now (a dropped hook), but sent an hour ago.
+    w.paseo.timelines.set("sup-1", [{ type: "user_message", text: "ok", messageId: "h-late", timestamp: new Date(Date.now() - 3600_000).toISOString() }]);
+    expect((await w.call(w.sup, "slp_human_decision", { feature: "cache", decides: "approve_spec", quote: "ok" })).text).toMatch(/no message from the human after the item under approval/);
+    expect(w.ctx.stores.project("demo").all().find((e) => e.kind === "human_message")!.data.sentAt).toBe((w.paseo.timelines.get("sup-1")![0] as { timestamp: string }).timestamp);
+  });
   it("lets one human message back only one decision", async () => {
     const w = world();
     await w.call(w.sup, "slp_brief", { feature: "cache", title: "C", markdown: "x", premises: [{ kind: "decision", title: "memory cache" }] });

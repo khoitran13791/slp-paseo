@@ -3,7 +3,7 @@ import { appendAs, claimContracts, heldByOthers, humanMessagesFor, leadAddress, 
 import type { Identity } from "../identity";
 import type { ToolDef } from "../mcp/server";
 import { checkPlan, contractsOf } from "../planCheck";
-import { findHumanQuote, messageUsed } from "../quote";
+import { findHumanQuote, messageUsed, versionsIn } from "../quote";
 import type { Address } from "../router";
 import type { Role } from "../roles";
 import { deriveFeature, type PlanTask, type PremiseState } from "../store/derive";
@@ -154,7 +154,7 @@ export function decisionTools(ctx: Ctx): ToolDef[] {
           if (old ? old.status === "superseded" : !challenged.length) throw new ToolError(`${target} is not an active premise or the target of an open spec-level challenge`);
         }
         const approval = a.decides === "approve_spec";
-        const q = findHumanQuote(humanMessagesFor(ctx, who), { agentId: who.agentId!, quote: a.quote, after, affirm: approval, extraWords: [feature] });
+        const q = findHumanQuote(humanMessagesFor(ctx, who), { agentId: who.agentId!, quote: a.quote, after, affirm: approval, extraWords: [feature], ...(approval ? { version: st.spec!.version } : {}) });
         if (!q.ok) throw new ToolError(`quote rejected: ${q.reason}`);
         if (messageUsed(events, q.messageId, a.decides, target)) throw new ToolError("quote rejected: that message already backs another decision; ask the human about this item separately");
         appendAs(ctx, who, feature, { kind: "human_decision", data: { decides: a.decides, target, quote: a.quote, reason: a.reason, messageSeq: q.seq, messageId: q.messageId } });
@@ -190,6 +190,13 @@ export function decisionTools(ctx: Ctx): ToolDef[] {
           return "Feature halted; brainstorm the new goal with the human.";
         }
         if (a.decides === "approve_spec" && who.role === "supervisor") notify(ctx, leadAddress(who.project, feature), `The human approved spec v${st.spec!.version}. Write the plan (slp_plan).`);
+        if (a.decides === "approve_spec") {
+          // Rev 5.14 (H-1): name the version, so a human who read an older one hears it now.
+          const v = st.spec!.version;
+          const text = String(humanMessagesFor(ctx, who).find((e) => e.seq === q.seq)?.data.text ?? "");
+          const bare = v > 1 && versionsIn(text, [feature]).length === 0 ? ` The human named no version; if the human read an earlier version, tell them v${v} is what they approved.` : "";
+          return `Recorded approve_spec for spec v${v} (${target.slice(0, 12)}).${bare}`;
+        }
         return `Recorded ${a.decides} for ${target.slice(0, 12)}.`;
       },
     }),
@@ -197,8 +204,13 @@ export function decisionTools(ctx: Ctx): ToolDef[] {
       name: "slp_spec", description: 'Save a new spec version (contracts only) with any new premises, and verify: the command(s) that run the repo\'s whole test suite, also written in its "## Verify" section (each as a line of its own or a `code` span) with their baseline result. setup (optional): one command that installs the repo\'s dependencies offline from this machine\'s package cache; also written in "## Verify".',
       roles: ["lead"],
       input: z.object({ markdown: z.string().min(1), premises: z.array(SpecPremise).default([]), verify: z.array(z.string().trim().min(1)).min(1), setup: z.string().trim().min(1).optional() }),
-      run(who, a) {
+      async run(who, a) {
         const feature = who.feature!;
+        // Rev 5.14 (H-1): a message the human already sent belongs before this version, so an earlier "ok" cannot approve it. A failed
+        // sync is logged, not refused: the approval check compares the time each message was sent.
+        for (const i of [ctx.identities.current("supervisor", who.project, feature), who]) {
+          if (i) await syncHumanMessages(ctx, i).catch((error) => ctx.log(`could not read the ${i.role}'s timeline before spec`, error));
+        }
         const before = deriveFeature(feature, ctx.stores.feature(who.project, feature).all());
         if (before.halted) throw new ToolError(haltedMessage(feature));
         if (!/^##\s+Decisions added by the Lead\b/m.test(a.markdown)) throw new ToolError('the spec needs a "## Decisions added by the Lead" section listing every decision that is not in the brainstorm record (write "None." if there are none)');

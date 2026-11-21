@@ -37,16 +37,25 @@ const saysYes = (clause: string, extra: ReadonlySet<string>): boolean => {
   return ws.some((w) => APPROVE.has(w)) && ws.every((w) => APPROVE.has(w) || FILLER.has(w) || extra.has(w) || /^v?\d+$/.test(w));
 };
 
+/** Version numbers the human named ("v2", or a number on its own as in "duyệt 2"); words of the feature's name do not count (rev 5.14, H-1). */
+export function versionsIn(text: string, extraWords: readonly string[] = []): number[] {
+  const extra = new Set(extraWords.flatMap((w) => words(norm(w))));
+  return [...new Set(words(norm(text)).filter((w) => !extra.has(w)).map((w) => /^v?(\d+)$/.exec(w)?.[1]).filter((n): n is string => n !== undefined).map(Number))];
+}
+
+/** When the human sent it: the timeline item's time (rev 5.14), else when the plugin recorded it. */
+const sentAt = (e: SlpEvent): number => Date.parse(typeof e.data.sentAt === "string" ? e.data.sentAt : e.ts);
+
 /**
  * The human's latest message after the item decides, so a later "khoan, chưa duyệt" or "wait, stop" overrides an earlier "duyệt".
  * The quote must sit in it as whole words, in a clause with no negation and no question mark. With `affirm` (approvals) that
  * clause must say yes and nothing else, so "explain the risks" or "ok để mình nghĩ thêm" approve nothing (review 2026-10-22).
  */
-export function findHumanQuote(messages: readonly SlpEvent[], opts: { agentId: string; quote: string; after: string; affirm?: boolean; extraWords?: string[] }): QuoteResult {
+export function findHumanQuote(messages: readonly SlpEvent[], opts: { agentId: string; quote: string; after: string; affirm?: boolean; extraWords?: string[]; version?: number }): QuoteResult {
   const q = norm(opts.quote);
   if (q.length < 2) return { ok: false, reason: "quote too short" };
   const after = Date.parse(opts.after);
-  const latest = [...messages].reverse().find((e) => e.kind === "human_message" && e.data.agentId === opts.agentId && Date.parse(e.ts) > after);
+  const latest = [...messages].reverse().find((e) => e.kind === "human_message" && e.data.agentId === opts.agentId && sentAt(e) > after);
   if (!latest) return { ok: false, reason: "no message from the human after the item under approval" };
   const text = norm(String(latest.data.text ?? ""));
   if (!text.includes(q)) return { ok: false, reason: "the human's latest message does not contain that quote; quote their latest answer, or ask them to confirm plainly" };
@@ -58,6 +67,9 @@ export function findHumanQuote(messages: readonly SlpEvent[], opts: { agentId: s
   if (!clauses.length || (opts.affirm && (text.includes("?") || !allClauses.every((c) => saysYes(c, extra))))) {
     return { ok: false, reason: "in the human's latest message that quote is part of a word, negated, a question, or more than a plain yes; ask them to confirm plainly, e.g. \"duyệt\"" };
   }
+  // A spec approval that names a version approves that version only (rev 5.14, H-1): "duyệt v1" typed after v2 was written is no approval of v2.
+  const other = opts.version === undefined ? [] : versionsIn(text, opts.extraWords).filter((n) => n !== opts.version);
+  if (other.length) return { ok: false, reason: `the human's message names v${other.join(", v")}, but the spec under approval is v${opts.version}; show them spec v${opts.version} and ask again` };
   return { ok: true, seq: latest.seq, messageId: String(latest.data.messageId ?? latest.seq) };
 }
 

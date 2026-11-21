@@ -189,7 +189,8 @@ export async function syncHumanMessages(ctx: Ctx, ident: Identity): Promise<void
   const store = humanStoreFeature(ident);
   if (r.replayed) appendPlugin(ctx, ident.project, store, { kind: "ops", data: { type: "human_replay_skipped", agentId: ident.agentId, count: r.replayed, summary: `skipped ${r.replayed} replayed message(s) to ${ident.role}` } });
   for (const m of r.messages) {
-    appendPlugin(ctx, ident.project, store, { kind: "human_message", data: { agentId: ident.agentId, text: m.text, messageId: m.messageId, role: ident.role } });
+    // sentAt: when the human sent it; a message recorded late (a dropped turn_started) must not read as newer than what it answers (rev 5.14, H-1).
+    appendPlugin(ctx, ident.project, store, { kind: "human_message", data: { agentId: ident.agentId, text: m.text, messageId: m.messageId, role: ident.role, ...(m.timestamp ? { sentAt: m.timestamp } : {}) } });
     if (ident.role === "peer-impl" || ident.role === "peer-review") {
       const who = ident.role === "peer-review" ? `the reviewer of ${ident.task}` : `Peer ${ident.task}`; // T21 B-6
       notify(ctx, leadAddress(ident.project, ident.feature!), `The human messaged ${who} directly: "${m.text.slice(0, 500)}". Decide whether it changes direction and record it (slp_rule or slp_challenge).`);

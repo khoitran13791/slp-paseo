@@ -94,6 +94,12 @@
     - H-1: giữ một từ chối mới, "câu duyệt nêu v1 nhưng spec đang duyệt là v2". Lý do: duyệt spec là một trong hai cổng của anh, và lệnh `setup`/`verify` của bản được duyệt sẽ do plugin chạy. Câu duyệt không nêu version thì vẫn qua như cũ; kết quả tool nói rõ bản nào vừa được duyệt. Hướng "tool nhận version do Supervisor khai" bị loại, vì đó là lời khai của model.
     - H-3: audit nêu hai hướng, từ chối accept hoặc chỉ liệt kê review bị đè trong gói ship. Chọn hướng chặn accept, vì "review sạch" là điều kiện có sẵn của `slp_accept` (D9), đây không phải cổng mới mà là sửa cổng cũ cho đúng nghĩa. Lối ra không cần commit mới: Lead ghi `slp_rule` có `dismiss_review`, ruling đó hiện trong gói ship.
     - `ship.openPr: "auto"` mà `gh pr create` lỗi sau khi push: vẫn ghi `shipped` (PR trống, kèm lỗi) và nói rõ trong kết quả, vì auto nghĩa là "mở PR nếu được". `ship.openPr: true` thì lỗi `gh` vẫn là lỗi, state dừng ở `pushed`.
+  - Sửa sau review nhánh (2026-11-21):
+    - `slp_ship` gọi lại chỉ bỏ qua bước kiểm câu duyệt khi đã có thứ ra ngoài cho gói này (event `pushed`) hoặc gói không push. Push lỗi và chưa có gì lên remote thì kiểm lại câu duyệt như lần đầu, nên một câu rút lại ("khoan, đừng ship nữa") vẫn chặn được (§6.7).
+    - Agent `closed` được giữ lại thì vai cha được báo một dòng: runtime đã đóng, tin kế tiếp sẽ mở lại, và làm gì nếu không mở lại được. Giao tin cho agent `closed` mà lỗi thì plugin retire agent đó (báo cha là đã mất) thay vì thử lại mãi. Lý do: trên Paseo 0.12, Peer chết vẫn có thể còn `persistence`, và người đóng một Peer để dừng nó thì không được mở lại trong im lặng (§7.4).
+    - Đã push mà PR chưa mở thì có lời nhắc riêng cho Supervisor ("gọi lại `slp_ship`"), hiện trong gói kiểm, không hỏi anh duyệt lại (§6.6).
+    - Câu duyệt chỉ có số version khi có tiền tố `v` hoặc số đứng ngay sau "spec", "bản", "version"; "ok 100%" không còn bị coi là "v100" (§7.6).
+    - `slp_rule.dismiss_review` chỉ nhận task của plan hiện tại đang có review fail đã chốt trên commit hiện tại; id khác là lỗi nhập, kèm danh sách id hợp lệ. Đây là kiểm đầu vào của một tham số mới, không phải cổng mới (§5.3).
 
 **Core mechanism:** mỗi ý tưởng anh mở một Supervisor → Supervisor brainstorm với anh (câu khó thì gọi Lead vào tham vấn; hai agent và anh tranh luận) → Lead viết spec từ bản ghi brainstorm (anh duyệt) và plan (Supervisor duyệt) → Lead giao từng task cho Peer-impl trong worktree riêng, trong sandbox → mọi tin nhắn, báo cáo, challenge đi qua tool MCP của plugin `slp`; plugin kiểm quyền, ghi log append-only ngoài repo, commit thay Peer, chạy verify trong sandbox, tự resume khi dính limit, mỗi 15 phút gửi Supervisor một gói kiểm → Supervisor gom ship, anh duyệt đúng commit hash → push + PR → anh merge.
 
@@ -312,7 +318,7 @@ Mỗi dòng JSONL:
   - Review "đã chốt" là review đã qua bước kiểm cuối turn của reviewer (`ops review_checked`). Mỗi reviewer tính bản review đã chốt mới nhất của nó.
   - Review "fail" là verdict `fail` hoặc có phát hiện mức `blocking`.
   - `reviewOk` đúng khi commit có ít nhất một review đã chốt, và không review đã chốt nào còn fail mà chưa bị gạt.
-  - Ba cách hết fail: Peer sửa (commit mới xoá mọi review cũ, cần review lại); chính reviewer đó nộp lại bản sạch và bản đó được chốt; hoặc Lead ghi `slp_rule` với `dismiss_review: ["T#"]`, gạt các review fail đã chốt tới lúc đó trên commit hiện tại của task. Review fail chốt sau ruling lại chặn.
+  - Ba cách hết fail: Peer sửa (commit mới xoá mọi review cũ, cần review lại); chính reviewer đó nộp lại bản sạch và bản đó được chốt; hoặc Lead ghi `slp_rule` với `dismiss_review: ["T#"]`, gạt các review fail đã chốt tới lúc đó trên commit hiện tại của task. Review fail chốt sau ruling lại chặn. `dismiss_review` nhận một id không phải task của plan, hoặc task không có review fail đã chốt trên commit hiện tại → lỗi nhập, nêu các task đang có review fail.
   - Ruling gạt review là quyết định của Lead có `cost_if_wrong`, hiện trong mục Rulings của gói ship kèm ghi chú "dismisses review of T#".
   - Spawn reviewer thứ hai trên cùng commit vẫn được; bản pass của nó không còn tự mở cổng khi bản fail kia còn đó.
   - `slp_accept` bị từ chối thì nêu reviewer nào còn bao nhiêu phát hiện chặn, và hai lối ra.
@@ -505,7 +511,7 @@ Ngoài brainstorm và 2 cổng, hệ thống không chờ anh. Khi đang chờ q
 
 Rev 5.9: vai SLP không còn Paseo tools, nên không tạo được heartbeat. Thay vào đó plugin nhắc: gói kiểm (§7.7) có dòng "Waiting on human" kèm số phút; quá `limits.humanReminderMinutes` (mặc định 30) thì Supervisor nhắc anh một dòng trong tab của mình. Paseo đánh dấu tab có tin mới.
 
-Rev 5.14: feature đã push mà PR chưa mở (§5.3) không được tính là đang chờ anh duyệt ship, nên không có lời nhắc đó.
+Rev 5.14: feature đã push mà PR chưa mở (§5.3) không được tính là đang chờ anh duyệt ship, nên không có lời nhắc đó. Thay vào đó, quá `limits.humanReminderMinutes` thì Supervisor được nhắc một lần: đã push, PR chưa mở, contract của feature còn giữ; sửa `gh` rồi gọi lại `slp_ship` (chỉ mở PR), không hỏi anh duyệt lại. Gói kiểm có mục "Waiting on you (Supervisor)" nêu đúng việc đó.
 
 Agent chờ permission của anh cũng hiện trong gói kiểm, và Supervisor báo anh. T21 có một Lead treo 75 phút ở một popup mà không ai được báo, vì timer đã dừng (§7.7). Supervisor không bao giờ tự trả lời thay anh ở cổng.
 
@@ -527,7 +533,7 @@ Agent chờ permission của anh cũng hiện trong gói kiểm, và Supervisor 
   - Thứ tự và event: ghi `human_decision approve_ship` → push → ghi `pushed` → PR (nếu có) → ghi `shipped` (`pr`, `pushed`) → nhả contract, báo feature khác.
   - Local mode ghi thẳng `shipped` với `pushed: false`; feature khác được báo là nhánh nằm tại chỗ, chưa push.
   - PR lỗi sau khi push: với `openPr: true` tool trả lỗi và state dừng ở "đã push, PR chưa mở"; với `"auto"` plugin vẫn ghi `shipped` (`pr` trống, `prError`) và kết quả nói anh mở PR bằng tay.
-  - `slp_ship` gọi lại chỉ làm phần còn thiếu: đã có `human_decision approve_ship` cho đúng commit sau gói mới nhất thì không kiểm quote và không ghi lại; đã có `pushed` cho commit đó thì không push lại; đã `shipped` thì trả "Already shipped" và không làm gì.
+  - `slp_ship` gọi lại chỉ làm phần còn thiếu: đã có `pushed` cho commit đó sau gói mới nhất (hoặc gói không push) và đã có `human_decision approve_ship` thì không kiểm quote, không ghi lại quyết định và không push lại; chưa có gì được push (push lỗi) thì câu duyệt được kiểm lại như lần đầu, để anh rút lại được, và quyết định không ghi lần hai; đã `shipped` thì trả "Already shipped" và không làm gì.
 
 ## 7. Plugin `slp`
 
@@ -620,8 +626,8 @@ Mọi cạnh khác chiều (Lead → Supervisor, Peer → Lead): chỉ queue
 - Rev 5.14, runtime bị đóng mà agent còn (M-26):
   - Paseo từ 0.14 đóng runtime của agent rảnh quá một giờ rồi phát `agent.closed`; prompt kế tiếp mở lại phiên (`agents.idleRuntimeCleanup`, mặc định bật). Trước rev 5.14 plugin coi mọi `agent.closed` là agent đã mất: retire định danh, token bị từ chối, báo cha tạo agent mới. Trạng thái hay gặp nhất của một run (Lead chờ anh duyệt spec) thành lúc agent bị coi là chết.
   - Cách phân biệt, theo type của `@getpaseo/client` 0.12.0 (`PaseoAgentHandle.refresh()` trả `{ agent: AgentSnapshotPayload } | null`): `refresh()` trả `null` là daemon không còn biết agent, tức **đã mất**. Snapshot có `status: "closed"`, `persistence` khác null (có `sessionId`) và chưa có `archivedAt` là **đóng nhưng mở lại được**. `closed` mà `persistence` null là đã mất.
-  - `agent.closed` tới: plugin hỏi lại snapshot. Mở lại được → giữ định danh và token, giữ hàng đợi router, ghi `ops agent_closed` với `resumable: true`, không báo cha (báo sẽ đánh thức cha mỗi giờ mà không có việc). Đã mất → như cũ: retire, nhả slot writer, báo cha. Không hỏi được daemon → giữ, như đối soát vẫn làm.
-  - Router giao tin cho agent `closed` còn định danh như cho agent `idle`; tin tới mở lại runtime, hook `agent.session_open` gắn lại env của vai.
+  - `agent.closed` tới: plugin hỏi lại snapshot. Mở lại được → giữ định danh và token, giữ hàng đợi router, ghi `ops agent_closed` với `resumable: true`, và báo vai cha một dòng (Lead cho Peer và reviewer, Supervisor cho Lead): runtime đã đóng, tin kế tiếp sẽ mở lại; Peer không trả lời thì `slp_release` rồi spawn lại; Lead không trả lời thì plugin retire nó khi một tin tới nó lỗi, rồi báo Supervisor tạo Lead mới. Đã mất → như cũ: retire, nhả slot writer, báo cha. Không hỏi được daemon → giữ, như đối soát vẫn làm.
+  - Router giao tin cho agent `closed` còn định danh như cho agent `idle`; tin tới mở lại runtime, hook `agent.session_open` gắn lại env của vai. Giao lỗi cho agent đang `closed` → plugin coi nó đã mất: bỏ các tin chờ gửi cho nó, retire, báo cha (như "Agent chết giữa task"). Giao lỗi cho agent không `closed` thì giữ tin và thử lại như trước.
   - Đối soát lúc khởi động làm cùng phép phân biệt; Peer-impl đóng mà mở lại được vẫn được phát lại lượt "hết turn" như Peer `idle`, để report chưa xử lý không nằm lại.
   - Gói kiểm in trạng thái này là `closed (runtime released; the next message reopens it)`.
   - **Chưa chạy live.** Phần này dựa trên type 0.12.0 và phụ lục A của audit (changelog, source ở tag v0.16.2), chỉ có unit test trên Paseo giả. Chưa biết: trên 0.12.0 gửi tin cho agent `closed` có mở lại phiên không; trên ≥0.14 idle cleanup có thật sự phát `agent.closed` cho agent SLP không; phiên mở lại có giữ sandbox của reviewer Codex không (§13). Cho tới khi kiểm, cách chắc là đặt `agents.idleRuntimeCleanup: false` trong `~/.paseo/config.json` trước khi nâng Paseo.
@@ -648,7 +654,7 @@ Rev 5.9: cổng duyệt còn spec và ship (bỏ brief). Mọi `human_message` d
 Mỗi Supervisor chỉ có một feature, nên câu duyệt gõ ở tab của feature này không khớp được cổng của feature khác. Trong một feature, các cổng thường nối tiếp nhau; khi có hai mục cùng chờ anh (ví dụ spec mới và một câu hỏi gom về tiền đề), prompt vai bắt Supervisor hỏi anh riêng từng mục trước khi ghi `human_decision`.
 
 Rev 5.14 (H-1), lời duyệt spec gắn với bản anh đã thấy:
-- `approve_spec` luôn ghi cho spec mới nhất, nên trước đây "duyệt v1" gõ sau khi Lead đã ghi v2 thành duyệt v2. Giờ nếu tin duyệt có số version (`v2`, hoặc một số đứng riêng như "duyệt 2") thì số đó phải bằng version của spec đang duyệt; khác thì từ chối và nói Supervisor trình bản mới rồi hỏi lại. Từ nằm trong tên feature không tính là số version.
+- `approve_spec` luôn ghi cho spec mới nhất, nên trước đây "duyệt v1" gõ sau khi Lead đã ghi v2 thành duyệt v2. Giờ nếu tin duyệt có số version (`v2`, hoặc một số đứng ngay sau "spec", "bản", "version", như "duyệt spec 2", "duyệt bản 2"; số đứng một mình như "ok 100%" không tính) thì số đó phải bằng version của spec đang duyệt; khác thì từ chối và nói Supervisor trình bản mới rồi hỏi lại. Từ nằm trong tên feature không tính là số version.
 - Tin duyệt không có số version vẫn qua như cũ. Kết quả tool nêu `spec v<N>` và 12 ký tự sha; khi N > 1 mà anh không nêu version, kết quả nhắc Supervisor báo anh nếu bản anh đọc là bản khác.
 - "Sau event cần duyệt" so bằng giờ gửi của tin (`sentAt`, giờ của item timeline), không còn bằng giờ plugin ghi event; tin không có `sentAt` thì dùng giờ ghi như cũ. Nhờ vậy một câu "ok" gõ trước khi spec tồn tại nhưng được đồng bộ muộn (hook `turn_started` rơi) không duyệt được spec đó. Áp cho cả cổng ship và các quyết định về premise.
 - Còn lại: câu "duyệt" trơn gõ sau khi v2 đã ghi, trong khi anh mới đọc v1, vẫn duyệt v2. Plugin không biết anh đã đọc bản nào; giảm bằng kết quả tool nêu version và prompt Supervisor trình lại khi có bản mới.

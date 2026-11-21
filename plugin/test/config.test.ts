@@ -9,7 +9,7 @@ describe("parseSlpConfig", () => {
   it("defaults the runner to the slp-verify profile and denies the state dirs to every sandbox", () => {
     const c = parseSlpConfig({});
     expect(c.sandbox.runner).toEqual(["codex", "sandbox", "-P", "slp-verify", "-C", "{worktree}", "--"]);
-    expect(c.sandbox.denyRead).toEqual(["~/.slp", "~/.paseo"]);
+    expect(c.sandbox.denyRead).toEqual(["~/.slp", "~/.paseo", "~/.npmrc", "~/.pypirc", "~/.ssh", "~/.aws", "~/.config/gh"]);
     expect(expandHome("~/.ssh")).toBe(join(homedir(), ".ssh"));
   });
   it("takes ship.openPr as true, false or \"auto\" (rev 5.14, gate E4)", () => {
@@ -21,7 +21,9 @@ describe("parseSlpConfig", () => {
     expect(c.flags).toEqual({ ask: true, evidenceCheck: true, touchSetGuard: true, crossVendorReview: true, supervisorPlanApproval: true, autoResume: true, watch: true });
     expect(c.limits).toEqual({ resumeMaxAttempts: 6, challengeAnswerMinutes: 30, noReportNudges: 1, verifyTimeoutSeconds: 900, maxCommitFiles: 500, humanReminderMinutes: 30, maxWriters: 2 });
     expect(c.sandbox.runner).toEqual(["codex", "sandbox", "-P", "slp-verify", "-C", "{worktree}", "--"]);
-    expect(c.sandbox.claudeAllowedDomains).toEqual(["registry.npmjs.org", "pypi.org", "files.pythonhosted.org"]);
+    // Rev 5.14 (M-13): no registry for the Peer unless the human opts in, and the common secret files are denied.
+    expect(c.sandbox.claudeAllowedDomains).toEqual([]);
+    expect(c.sandbox.denyRead).toEqual(["~/.slp", "~/.paseo", "~/.npmrc", "~/.pypirc", "~/.ssh", "~/.aws", "~/.config/gh"]);
     expect(c.rotation).toEqual({ contextRatio: 0.6, maxTurns: 200 });
     expect(c.watch).toEqual({ intervalMinutes: 15, packToolCalls: 10 });
     expect(c.mcp.port).toBe(47320);

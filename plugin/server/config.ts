@@ -26,9 +26,10 @@ export const SlpConfigSchema = z.object({
   models: z.object({ allowed: z.array(z.string()).default([]) }).prefault({}),
   sandbox: z.object({
     runner: z.array(z.string()).min(1).default(["codex", "sandbox", "-P", "slp-verify", "-C", "{worktree}", "--"]),
-    claudeAllowedDomains: z.array(z.string()).default(["registry.npmjs.org", "pypi.org", "files.pythonhosted.org"]),
-    /** No SLP sandbox (Claude roles, Codex reviewer, verify runner) may read these (spec §8). */
-    denyRead: z.array(z.string().min(1)).default(["~/.slp", "~/.paseo"]),
+    // Rev 5.14 (M-13): empty, so the Peer reaches no registry unless the human adds one. Dependencies come from setup, run offline in the runner.
+    claudeAllowedDomains: z.array(z.string()).default([]),
+    /** No SLP sandbox (Claude roles, Codex reviewer, verify runner) may read these (spec §8); rev 5.14 adds publish tokens, SSH keys, cloud and gh credentials. */
+    denyRead: z.array(z.string().min(1)).default(["~/.slp", "~/.paseo", "~/.npmrc", "~/.pypirc", "~/.ssh", "~/.aws", "~/.config/gh"]),
   }).prefault({}),
   rotation: z.object({
     contextRatio: z.number().gt(0).lte(1).default(0.6),

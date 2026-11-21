@@ -11,7 +11,7 @@ import type { Role, RoleSetup } from "../server/roles";
 import { initRepo, sh, tmpDir } from "./helpers";
 
 const STATE = ["/home/u/.slp", "/home/u/.paseo"];
-const DENY = [...STATE, join(homedir(), ".slp"), join(homedir(), ".paseo")];
+const DENY = [...STATE, ...[".slp", ".paseo", ".npmrc", ".pypirc", ".ssh", ".aws", ".config/gh"].map((p) => join(homedir(), p))];
 const PLUGIN_DIR = "/home/u/.claude/plugins/cache/claude-plugins-official/superpowers/6.4.1";
 const CODEX_HOME = "/home/u/.slp/codex-home";
 const ISOLATION = { additionalDirectories: [] as string[], extraArgs: { "setting-sources": "", "strict-mcp-config": null, "plugin-dir": PLUGIN_DIR }, disallowedTools: ["Agent", "Task", "AskUserQuestion"] };
@@ -116,8 +116,12 @@ describe("transformCreate", () => {
     expect((out.config.providerOptions as { additionalDirectories: unknown }).additionalDirectories).toEqual([realpathSync(wt)]);
     expect(identities.byToken(impl.token)).toMatchObject({ worktree: realpathSync(wt), branch: "slp/f/T1-1" });
   });
-  it("gives a Peer-impl registry-only network, and denies writing the .git link and reading state dirs", () => {
+  it("gives a Peer-impl no network by default and only the domains the human opts in to, and denies writing the .git link and reading state dirs (rev 5.14, M-13)", () => {
     const { d, identities, repo } = deps();
+    const wt0 = worktree(repo, "slp/f/T1-0");
+    const first = transformCreate({ config: { provider: "slp-peer-impl/claude-sonnet-5", cwd: wt0 }, env: { SLP_TOKEN: identities.mint(peerMeta).token } }, d);
+    expect((first.config.providerOptions as { sandbox: { network: unknown } }).sandbox.network).toEqual({ allowedDomains: [], allowLocalBinding: false });
+    d.config.sandbox.claudeAllowedDomains = ["registry.npmjs.org", "pypi.org", "files.pythonhosted.org"];
     const wt = worktree(repo, "slp/f/T1-1");
     const peer = identities.mint(peerMeta);
     const out = transformCreate({ config: { provider: "slp-peer-impl/claude-sonnet-5", cwd: wt }, env: { SLP_TOKEN: peer.token } }, d);

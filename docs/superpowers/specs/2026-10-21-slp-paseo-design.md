@@ -1,7 +1,7 @@
 # SLP trên Paseo — Design spec
 
 - Ngày: 2026-10-21 (rev 2: 2026-10-22, gộp kết quả spike; rev 3: 2026-10-22, sửa theo review độc lập; rev 4: 2026-10-22, mỗi feature một Supervisor + nhịp kiểm)
-- Trạng thái: draft rev 5.13, chờ anh duyệt
+- Trạng thái: draft rev 5.14, chờ anh duyệt
 - Paseo đã kiểm: 0.12.0 đang chạy (source v0.10.3 + v0.12.0, CLI, và probe live — xem [`docs/research/spikes-2026-10-21.md`](../../research/spikes-2026-10-21.md))
 - Superpowers đang cài: 6.4.1
 - Nền: báo cáo "Tinh túy Superpowers và SLP" (2026-10-09), spec SLP cũ `~/.agents/skills/slp/docs/spec.md` (không có Supervisor), mining transcript + git 2026-09-21 → 10-20, ghi chú [`docs/research/paseo-capabilities-verified.md`](../../research/paseo-capabilities-verified.md).
@@ -80,6 +80,20 @@
   - Anh chọn (A): spec có thêm lệnh `setup`, cài dependency **offline từ cache gói của máy** (pnpm với `--store-dir <store>`, `npm ci --offline`…). Plugin chạy nó qua `sandbox.runner` (không mạng, chặn đọc `denyRead`) ở ba chỗ: worktree Peer-impl và worktree reviewer mới tạo, trước khi tạo agent; và worktree Lead, trước verify của `slp_ship_package`. Setup chỉ đạt khi exit 0, không đổi file tracked và không sinh file untracked chưa ignore. Không có code repo nào chạy ngoài sandbox, không mở mạng (§5.3, §6.2, §6.7, §7, §9).
   - Giới hạn: feature thêm gói chưa có trong cache thì setup fail; anh cài gói đó ở checkout chính trước. Hỗ trợ dependency mới để lượt sau (§13).
   - Hướng bị loại: plugin tự chạy `pnpm install --ignore-scripts` ngoài sandbox (`.pnpmfile.cjs`, `.npmrc` nằm trong worktree, Peer sửa được, và hook pnpmfile vẫn chạy dù có `--ignore-scripts`); mở mạng tới registry cho runner (chưa kiểm Codex lọc được theo domain; sandbox đọc được `~/.npmrc` có token); plugin clone `node_modules` của checkout chính (cũ khi lockfile đổi, hỏng với venv vì đường dẫn tuyệt đối).
+- Rev 5.14 (2026-11-21, nhóm 1 của audit ngày 2026-11-21 và bảng cổng [`docs/research/gates-inventory-2026-10-26.md`](../../research/gates-inventory-2026-10-26.md): những thứ phải xong trước lần chạy đầu trên repo thật). Luật chọn hướng sửa: một từ chối mới phải có lý do bảo mật hoặc một lần kẹt đã thấy ở run thật; còn lại thì ghi event, báo đúng vai, hoặc hiện thêm trong tin.
+  - **Local mode (cổng A6, E3, E5):** repo không có remote `ship.remote` vẫn được nhận. Base của feature là nhánh đang checkout ở checkout chính. `slp_ship` để `feat/<slug>` lại trong repo, ghi `shipped` với `pushed: false`; dòng "On approval" của gói ship nói đúng như vậy (§6.7, §7.4).
+  - **`ship.openPr` mặc định `"auto"` (cổng E4) và event `pushed` (H-4):** auto chỉ mở PR khi remote nằm trên GitHub và `gh auth status` đạt; không thì chỉ push và nói rõ trong "On approval". Push xong là ghi `pushed` ngay; digest hiện "đã push, PR chưa mở" thay cho "chờ anh duyệt ship"; `slp_ship` gọi lại chỉ làm phần còn thiếu. `slp_ship` không bao giờ làm nhiều hơn dòng "On approval" anh đã duyệt (§5.2, §5.3, §5.4, §6.6, §6.7, §8).
+  - **Fetch lỗi không chặn Lead (cổng E6):** dùng ref remote-tracking đang có và kèm cảnh báo trong kết quả `slp_spawn` và trong tin trình spec (§7.4).
+  - **Runtime bị Paseo đóng vì rảnh (M-26):** agent `closed` mà daemon còn biết và còn phiên lưu thì giữ định danh, và router vẫn giao tin cho nó. **Chưa chạy live**: máy đang ở Paseo 0.12.0, việc tự đóng có từ 0.14 (§7.1, §7.4, §9, §13).
+  - **Lời duyệt spec gắn với bản anh đã thấy (H-1):** câu duyệt có số version thì số đó phải khớp spec đang duyệt; kết quả `slp_human_decision approve_spec` nêu version; `slp_spec` đồng bộ tin của anh trước khi ghi; `human_message` giữ giờ gửi của item timeline và phép so "sau event" dùng giờ đó (§5.2, §6.2, §7.6).
+  - **Review pass đến sau không che review fail trên cùng commit (H-3):** review đã chốt còn phát hiện chặn thì task chưa accept được, trừ khi Lead ghi ruling gạt review đó (§5.2, §5.3).
+  - **Lỗi sau turn của Peer tới đúng vai, đúng lý do (M-8, M-18):** lỗi của bước commit + verify được ghi `ops` và báo Lead cùng Peer; tin "Verify failed" nêu lý do thật (exit code, hết giờ sau N giây, verify đổi file tracked) (§5.2, §7.1, §9).
+  - **Mặc định sandbox an toàn hơn (M-13):** `sandbox.claudeAllowedDomains` mặc định rỗng; `sandbox.denyRead` mặc định thêm `~/.npmrc`, `~/.pypirc`, `~/.ssh`, `~/.aws`, `~/.config/gh` (§4, §8, §13).
+  - Chỗ phải chọn giữa từ chối và không từ chối:
+    - Local mode, `openPr` auto, fetch lỗi, runtime bị đóng, lỗi sau turn: đều chọn hướng không từ chối (chạy tiếp, ghi event, nói rõ trong tin).
+    - H-1: giữ một từ chối mới, "câu duyệt nêu v1 nhưng spec đang duyệt là v2". Lý do: duyệt spec là một trong hai cổng của anh, và lệnh `setup`/`verify` của bản được duyệt sẽ do plugin chạy. Câu duyệt không nêu version thì vẫn qua như cũ; kết quả tool nói rõ bản nào vừa được duyệt. Hướng "tool nhận version do Supervisor khai" bị loại, vì đó là lời khai của model.
+    - H-3: audit nêu hai hướng, từ chối accept hoặc chỉ liệt kê review bị đè trong gói ship. Chọn hướng chặn accept, vì "review sạch" là điều kiện có sẵn của `slp_accept` (D9), đây không phải cổng mới mà là sửa cổng cũ cho đúng nghĩa. Lối ra không cần commit mới: Lead ghi `slp_rule` có `dismiss_review`, ruling đó hiện trong gói ship.
+    - `ship.openPr: "auto"` mà `gh pr create` lỗi sau khi push: vẫn ghi `shipped` (PR trống, kèm lỗi) và nói rõ trong kết quả, vì auto nghĩa là "mở PR nếu được". `ship.openPr: true` thì lỗi `gh` vẫn là lỗi, state dừng ở `pushed`.
 
 **Core mechanism:** mỗi ý tưởng anh mở một Supervisor → Supervisor brainstorm với anh (câu khó thì gọi Lead vào tham vấn; hai agent và anh tranh luận) → Lead viết spec từ bản ghi brainstorm (anh duyệt) và plan (Supervisor duyệt) → Lead giao từng task cho Peer-impl trong worktree riêng, trong sandbox → mọi tin nhắn, báo cáo, challenge đi qua tool MCP của plugin `slp`; plugin kiểm quyền, ghi log append-only ngoài repo, commit thay Peer, chạy verify trong sandbox, tự resume khi dính limit, mỗi 15 phút gửi Supervisor một gói kiểm → Supervisor gom ship, anh duyệt đúng commit hash → push + PR → anh merge.
 
@@ -104,7 +118,7 @@
 - Daemon Paseo bật `pluginsEnabled` (code không sandbox chạy trên máy anh) — chỉ bật khi anh đồng ý ở bước triển khai.
 - `~/.paseo/config.json` thêm 4 provider ID theo vai, cả bốn tắt hẳn Paseo tools (`paseoTools.enabled: false`). Nếu provider `slp-*` nào còn bật thì plugin không tạo agent SLP (rev 5.9).
 - Thêm thư mục `~/.slp/`. Repo của project không chứa file SLP nào.
-- Rev 5.11: không phải khai project. Tạo Supervisor trong checkout chính của một repo có remote là SLP nhận repo đó; lệnh kiểm trước ship nằm trong spec anh duyệt.
+- Rev 5.11: không phải khai project. Tạo Supervisor trong checkout chính của một repo có remote là SLP nhận repo đó (rev 5.14: không có remote cũng nhận, chạy local mode); lệnh kiểm trước ship nằm trong spec anh duyệt.
 - Agent SLP không tự push được; push/PR chỉ qua cổng ship.
 - Commit trên branch task do plugin tạo (author = identity git của anh, trailer `SLP-Task`, `SLP-Agent`); git hook của repo không chạy lúc commit mà chạy trong sandbox như một phần của verify.
 
@@ -214,8 +228,8 @@ Supervisor đọc digest của nhau (chỉ đọc); không nhắn nhau
 
 | Vai | Sandbox | Ghi được | Mạng |
 |---|---|---|---|
-| Supervisor, Lead (Claude) | Sandbox Claude Code (`providerOptions.sandbox`, `allowUnsandboxedCommands: false`, `denyRead: ~/.slp, ~/.paseo`; worktree của SLP nằm ở `~/.slp-worktrees`, ngoài cả hai) | Không gì (`denyWrite: cwd`); state chỉ qua tool `slp_*` | Chặn hết, kể cả localhost |
-| Peer-impl (Claude) | Như trên | Chỉ worktree task, trừ file `<worktree>/.git` (`denyWrite`); `Write`/`Edit` ngoài worktree hoặc vào `.git` bị plugin từ chối theo `input.file_path` | Chỉ `claudeAllowedDomains` (đã kiểm S10a) |
+| Supervisor, Lead (Claude) | Sandbox Claude Code (`providerOptions.sandbox`, `allowUnsandboxedCommands: false`, `denyRead: ~/.slp, ~/.paseo` và các path trong `sandbox.denyRead`; worktree của SLP nằm ở `~/.slp-worktrees`, ngoài cả hai) | Không gì (`denyWrite: cwd`); state chỉ qua tool `slp_*` | Chặn hết, kể cả localhost |
+| Peer-impl (Claude) | Như trên | Chỉ worktree task, trừ file `<worktree>/.git` (`denyWrite`); `Write`/`Edit` ngoài worktree hoặc vào `.git` bị plugin từ chối theo `input.file_path` | Chỉ `claudeAllowedDomains` (đã kiểm S10a); rev 5.14: mặc định rỗng, tức không có mạng |
 | Peer-review (Codex) | Codex trong worktree dùng-một-lần. Rev 5.9: `config.toml` trong `CODEX_HOME` đặt `default_permissions` là profile kế thừa `:workspace` (ghi trong worktree, không mạng) và chặn đọc `~/.slp`, `~/.paseo` (`[permissions.<p>.filesystem] "<path>" = "deny"`). Agent không mang `modeId` hay `sandbox_mode`, vì Paseo 0.12 gửi sandbox kiểu cũ ở thread và ở mỗi turn khi có một trong hai, có thể đè profile | Worktree đó; plugin kiểm không đổi file tracked | T21 đo được localhost bị chặn (`000`; S3 trước đó thấy mở). Đọc `~/.slp`, `~/.paseo` được ở T21; cách chặn trên đã kiểm với `codex sandbox`, chưa kiểm qua app-server của Paseo (§13) |
 
 Vai Claude chạy mode `default`. `autoAllowBashIfSandboxed` chỉ tự cho lệnh đơn giản: T21 thấy lệnh có `cd …`, `$(…)` hay `$?`, ghi bằng `>` hoặc heredoc vẫn thành permission request (giả thuyết rút từ 7 lần bị hỏi; chưa đọc source Claude Code). Rev 5.9: plugin **tự cho** mọi shell của vai Claude, sau khi đã từ chối lệnh dành riêng cho plugin và lệnh xin ra khỏi sandbox, vì sandbox là ranh giới thật. T21 thấy rõ: anh Accept curl localhost và `cat ~/.paseo/…`, sandbox vẫn chặn. Read/Grep/Glob trong repo và trong worktree SLP của project cũng tự cho. Còn lại (đọc ngoài các vùng đó, tool lạ) chờ anh (§7.1 Chặn quyền).
@@ -267,7 +281,7 @@ Mỗi dòng JSONL:
 | `supersede` D#/H# | Chỉ đi kèm `human_decision` | ID bị thay phải đang hiệu lực |
 | `spec`, `plan` (version + sha256 + touch set) | Lead | plan: mỗi task có `Depends on`, task kiểm chứng có `Verifies`. Rev 5.11: `spec` mang `verify` (lệnh full suite, §6.2) |
 | `plan_approved` | Supervisor | sha256 của plan |
-| `assign` / `release` | Lead (qua `slp_spawn` / `slp_accept`); `assign` của Lead do Supervisor ghi | task, agent, worktree, BASE commit, model. Rev 5.11: `assign` của Lead mang `baseBranch` của feature (§7.4) |
+| `assign` / `release` | Lead (qua `slp_spawn` / `slp_accept`); `assign` của Lead do Supervisor ghi | task, agent, worktree, BASE commit, model. Rev 5.11: `assign` của Lead mang `baseBranch` của feature (§7.4). Rev 5.14: thêm `baseWarning` khi fetch lỗi |
 | `report` | Peer-impl | status (`done` / `done_with_concerns` / `blocked`), commit message đề xuất, nội dung báo cáo (mẫu ở §6.5). Plugin chuyển status và nội dung báo cáo cho Lead cùng thông báo commit; `blocked` mà không đổi file thì chỉ báo Lead, không trả lại Peer |
 | `commit` | Plugin | hash, BASE, danh sách file, cờ: file ngoài touch set / file nhạy cảm bị loại |
 | `merge` | Plugin (khi Lead `slp_accept`, hoặc Lead yêu cầu merge main) | nguồn, đích, hash kết quả, conflict? |
@@ -276,13 +290,14 @@ Mỗi dòng JSONL:
 | `challenge` C# | Peer-impl, Peer-review, Lead (lên Supervisor), Supervisor (lên anh) | target (T#/D#/H#/contract), claim, evidence (lệnh + output / test commit), impact, smallest_correction |
 | `challenge_resolved` | Lead (mức plan) hoặc đi kèm `human_decision` (mức brief/spec) | accepted / rejected + lý do |
 | `ask` Q# / `answer` | Peer → Lead; Lead → Supervisor | — |
-| `ruling` R# | Lead | quyết định, lý do, `cost_if_wrong` |
+| `ruling` R# | Lead | quyết định, lý do, `cost_if_wrong`. Rev 5.14: `dismiss_review` = các task có review fail mà Lead gạt (§5.3) |
 | `confirms` H# | Lead | bắt buộc `evidence` |
-| `human_message` | Plugin | agent nhận, trích nội dung |
-| `ops` | Plugin | limit_hit, resumed, no_report_nudge, touch_set_violation, agent_closed, reconcile, log_truncated, watch_sent, watch_skipped, watch_unanswered |
+| `human_message` | Plugin | agent nhận, trích nội dung. Rev 5.14: `sentAt` = giờ của item timeline (giờ anh gửi), khi Paseo có trả |
+| `ops` | Plugin | limit_hit, resumed, no_report_nudge, touch_set_violation, agent_closed, reconcile, log_truncated, watch_sent, watch_skipped, watch_unanswered. Rev 5.14: thêm `report_failed` / `review_failed` (lỗi của bước sau turn, kèm `error`), và `agent_closed` mang `resumable` |
 | `watch_result` | Supervisor (trả lời gói kiểm, §7.7) | số thứ tự lần kiểm; mỗi agent: `ok` / `watch` / `intervene` + ghi chú |
 | `contract_claim` / `contract_release` (trong `project.jsonl`) | Plugin (lúc `slp_approve_plan`; lúc `shipped` hoặc feature dừng) | tên contract, feature giữ |
-| `ship_package` / `shipped` | Supervisor / plugin | commit hash, PR URL |
+| `ship_package` / `shipped` | Supervisor / plugin | commit hash, PR URL. Rev 5.14: `ship_package` mang `plan` (`push`, `pr`: đúng điều dòng "On approval" nói); `shipped` mang `pushed` (false ở local mode) và `prError` nếu PR không mở được |
+| `pushed` (rev 5.14) | Plugin | commit, branch, remote; ghi ngay sau khi push thành công, trước bước PR |
 | `checkpoint` | Supervisor | path checkpoint |
 | `feature_record` (trong `project.jsonl`) | Supervisor | số liệu §10 |
 
@@ -293,6 +308,15 @@ Mỗi dòng JSONL:
 - Task: `pending` → `assigned` → `reported` → `accepted`; hoặc `parked` (tiền đề đang bị challenge mức spec), `stale` (đã accepted nhưng `Depends on` — trực tiếp hoặc qua T# — một ID đã bị supersede), `reopened`, `dropped`. `slp_accept` chỉ nhận task đang `reported`; task `parked` không accept được.
 - Task chạm `contract:<tên>` chỉ spawn được khi feature của nó đang giữ contract đó (§6.4). `**Waits on:** <slug>` là chỗ plan khai feature đang giữ lúc duyệt.
 - Task chỉ `accepted` khi có `commit` do plugin tạo từ `report` mới nhất, `evidence` exit code 0 trên đúng commit đó — lệnh là lệnh verify của task trong plan đã duyệt, chạy trong sandbox — và review trên đúng commit đó không còn phát hiện chặn.
+- Rev 5.14 (H-3), "không còn phát hiện chặn" tính trên **mọi** review đã chốt của commit hiện tại, không chỉ review cuối:
+  - Review "đã chốt" là review đã qua bước kiểm cuối turn của reviewer (`ops review_checked`). Mỗi reviewer tính bản review đã chốt mới nhất của nó.
+  - Review "fail" là verdict `fail` hoặc có phát hiện mức `blocking`.
+  - `reviewOk` đúng khi commit có ít nhất một review đã chốt, và không review đã chốt nào còn fail mà chưa bị gạt.
+  - Ba cách hết fail: Peer sửa (commit mới xoá mọi review cũ, cần review lại); chính reviewer đó nộp lại bản sạch và bản đó được chốt; hoặc Lead ghi `slp_rule` với `dismiss_review: ["T#"]`, gạt các review fail đã chốt tới lúc đó trên commit hiện tại của task. Review fail chốt sau ruling lại chặn.
+  - Ruling gạt review là quyết định của Lead có `cost_if_wrong`, hiện trong mục Rulings của gói ship kèm ghi chú "dismisses review of T#".
+  - Spawn reviewer thứ hai trên cùng commit vẫn được; bản pass của nó không còn tự mở cổng khi bản fail kia còn đó.
+  - `slp_accept` bị từ chối thì nêu reviewer nào còn bao nhiêu phát hiện chặn, và hai lối ra.
+- Rev 5.14 (H-4), trạng thái ship: sau `ship_package` mới nhất mà có `pushed` và chưa có `shipped` thì feature ở trạng thái **đã push, PR chưa mở**. Lúc đó không còn "chờ anh duyệt ship", và plugin không nhắc anh duyệt nữa.
 - Feature chỉ nghiệm thu khi: không task `stale`/`parked`, không challenge mở, `evidence` xanh của lệnh `verify` trong spec đã duyệt mới nhất (full suite; rev 5.11, trước đó là lệnh của project) trên HEAD của `feat/<slug>`. Rev 5.12: lệnh đó phải fail khi không có test nào chạy (§6.2). Rev 5.13: trước lệnh đó, plugin chạy `setup` của cùng spec trong worktree Lead (§6.2).
 
 ### 5.4 Digest
@@ -304,6 +328,7 @@ Rev 5.10: anh cũng đọc digest, vì gói kiểm hiện trong tab Supervisor (
 - `Waiting on human` đứng ngay sau dòng phase.
 - Premise chờ duyệt chỉ hiện ở phase `brainstorm` và `spec-review`, mỗi premise một dòng (`- D3 <tiêu đề> [human]`), tối đa 8 dòng rồi `- … +N more`. Sau khi spec được duyệt thì không in nữa.
 - Giả thuyết open, challenge mở, task: mỗi mục một dòng.
+- Rev 5.14: khi đã push mà PR chưa mở, digest có dòng `Ship: pushed <sha> to <remote>, PR not opened yet` và không in "approve ship" trong `Waiting on human`.
 
 ```
 # <slug> — phase: executing (plan v2, T5/9)
@@ -417,6 +442,8 @@ Rev 5.9. Brainstorm là bước kỹ nhất, làm cùng anh. Từ spec trở đi
   - Lead không ghi được worktree của mình, nên thử `setup` rồi `verify` một lần trên bản `git archive` của HEAD dưới `$TMPDIR`, và ghi kết quả vào `## Verify`.
   - Bản trình spec của Supervisor nêu lệnh setup cùng lệnh kiểm; anh duyệt nó cùng spec. Plugin dùng `setup` của spec đã duyệt mới nhất (§7 luật chung).
 
+- Rev 5.14 (H-1): ngay trước khi ghi `spec`, `slp_spec` đồng bộ tin của anh trong timeline của Supervisor và của Lead, để một câu "ok" gõ trước khi bản này tồn tại được ghi trước nó. Đồng bộ lỗi thì ghi log và vẫn ghi spec (không từ chối): phép so ở §7.6 dùng giờ gửi của tin nên vẫn đúng. Tin trình spec gửi Supervisor kèm cảnh báo base nếu lúc Lead khởi động fetch lỗi (§7.4).
+
 ### 6.3 Plan (Lead viết, Supervisor duyệt)
 
 - Theo `superpowers:writing-plans` (đã kiểm S6: agent Claude trong Paseo nạp được Superpowers); nếu Lead đổi sang vendor không có skill, prompt vai Lead chứa format.
@@ -478,6 +505,8 @@ Ngoài brainstorm và 2 cổng, hệ thống không chờ anh. Khi đang chờ q
 
 Rev 5.9: vai SLP không còn Paseo tools, nên không tạo được heartbeat. Thay vào đó plugin nhắc: gói kiểm (§7.7) có dòng "Waiting on human" kèm số phút; quá `limits.humanReminderMinutes` (mặc định 30) thì Supervisor nhắc anh một dòng trong tab của mình. Paseo đánh dấu tab có tin mới.
 
+Rev 5.14: feature đã push mà PR chưa mở (§5.3) không được tính là đang chờ anh duyệt ship, nên không có lời nhắc đó.
+
 Agent chờ permission của anh cũng hiện trong gói kiểm, và Supervisor báo anh. T21 có một Lead treo 75 phút ở một popup mà không ai được báo, vì timer đã dừng (§7.7). Supervisor không bao giờ tự trả lời thay anh ở cổng.
 
 ### 6.7 Ship
@@ -489,6 +518,16 @@ Agent chờ permission của anh cũng hiện trong gói kiểm, và Supervisor 
 - Rev 5.12 (final review M5): `slp_ship` kiểm lại rằng `evidence` trên HEAD đã chạy đúng `verify` của spec đã duyệt mới nhất (§5.3). Anh duyệt một spec mới đổi `verify` sau khi gói ship đã trình → `slp_ship` từ chối; Supervisor dựng gói ship mới (chạy lệnh mới) và xin duyệt lại.
 - Rev 5.10 (F7): `ship.openPr: false` thì `slp_ship` chỉ push. Gói ship và câu xin duyệt nói đúng điều sẽ xảy ra ("push `feat/<slug>` lên `<remote>`"), không hứa mở PR.
 - Rev 5.13: trước `verify`, `slp_ship_package` chạy `setup` của spec đã duyệt mới nhất trong worktree Lead, vì task đã merge có thể đổi lockfile và worktree Lead chưa từng được cài. Setup fail thì không có gói ship; lỗi nêu exit code và đoạn cuối output.
+- Rev 5.14, `slp_ship` làm gì là do `slp_ship_package` quyết lúc dựng gói, ghi vào `ship_package.plan` và in ở dòng "On approval":
+  - **Local mode** (repo không có remote `ship.remote`): không push, không PR. Dòng in: "slp_ship leaves `feat/<slug>` in the repo: there is no remote `<remote>`, so nothing is pushed and no PR is opened."
+  - `ship.openPr: false`: chỉ push.
+  - `ship.openPr: true`: push và mở PR bằng `gh`.
+  - `ship.openPr: "auto"` (mặc định): push; mở PR khi URL của remote nằm trên `github.com` **và** `gh auth status --hostname github.com` đạt. Không đạt thì chỉ push, và dòng in nêu lý do (remote không ở GitHub, hoặc `gh` chưa đăng nhập hay chưa cài).
+  - `slp_ship` không bao giờ làm nhiều hơn `plan` anh đã duyệt: gói nói không push thì không push, kể cả khi sau đó repo có thêm remote; gói nói không PR thì không mở PR. Muốn khác thì dựng gói ship mới. Gói từ trước rev 5.14 không có `plan` thì tính theo config lúc ship.
+  - Thứ tự và event: ghi `human_decision approve_ship` → push → ghi `pushed` → PR (nếu có) → ghi `shipped` (`pr`, `pushed`) → nhả contract, báo feature khác.
+  - Local mode ghi thẳng `shipped` với `pushed: false`; feature khác được báo là nhánh nằm tại chỗ, chưa push.
+  - PR lỗi sau khi push: với `openPr: true` tool trả lỗi và state dừng ở "đã push, PR chưa mở"; với `"auto"` plugin vẫn ghi `shipped` (`pr` trống, `prError`) và kết quả nói anh mở PR bằng tay.
+  - `slp_ship` gọi lại chỉ làm phần còn thiếu: đã có `human_decision approve_ship` cho đúng commit sau gói mới nhất thì không kiểm quote và không ghi lại; đã có `pushed` cho commit đó thì không push lại; đã `shipped` thì trả "Already shipped" và không làm gì.
 
 ## 7. Plugin `slp`
 
@@ -513,7 +552,7 @@ Phần server (`index.server.ts`) chạy trên daemon kể cả khi app đóng, 
 | Gắn vai | Theo provider ID: system prompt vai; MCP `slp` (http, `headers.Authorization` = token riêng của agent); mode `default` cho vai Claude; sandbox theo §4 (Claude: `providerOptions.sandbox`; Codex reviewer: profile `default_permissions` trong `CODEX_HOME`, không `modeId`, không `sandbox_mode`); cô lập runtime theo §4 (Claude: `extraArgs`, `additionalDirectories`, env; Codex: `CODEX_HOME`); ghi worktree + branch thật vào identity; từ chối Lead/Peer chạy trong checkout chính, reviewer không ở đúng commit. Rev 5.9: provider và agent profile được đọc lại từ `paseo.config.get()` mỗi lần tạo agent SLP, không chụp một lần lúc hook đầu tiên (B-1: profile tạo sau lúc plugin khởi động làm `slp_spawn` lỗi `Expected config.provider in "provider/model" format`); vai không có profile và cũng không có model thì báo lỗi rõ ("chưa có agent profile cho `slp-lead`"). Rev 5.10 (F6): Paseo lưu agent config nhưng không lưu env override, và mở lại phiên (`session_open` với `reason` create / resume / refresh / import) mà không có env đó. Vì vậy env của vai (Codex: `CODEX_HOME` của SLP, viết lại `config.toml` trước; Claude: `CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD`) được tính lại từ `provider` ở mọi lần mở phiên, cùng một hàm với lúc tạo. Smoke lại: reload reviewer Codex mở lại thread ở `~/.codex` → "no rollout found" → agent đóng | `before agent.create` (chạy sau khi Paseo tạo worktree) + `before agent.session_open` (env) | Vai trôi; Peer sửa state; agent chạy sai chỗ; lỗi khó hiểu khi thiếu profile |
 | Định danh agent | Token ngẫu nhiên cho từng agent, đặt vào header MCP và `env.SLP_TOKEN`; plugin chỉ lưu `sha256(token)`; `before agent.session_open` (có `agentId`) gắn token → agent + vai. Không dùng token chung kiểu Paseo (giả mạo được) | `before agent.create` + `session_open` (S1 đã kiểm) | Agent mạo danh vai khác |
 | Duyệt sẵn tool của mình | `toolPolicy.preapproved` = các tool `slp_*` của vai (Claude: `allowedTools`; Codex: `approval_mode: "approve"`); chính tool tự kiểm quyền | `before agent.create` | Permission prompt dội về anh |
-| Router | Chỉ cho các cạnh ở §7.3. Paseo không có hàng đợi và mặc định **ngắt** turn đang chạy, nên plugin tự xếp hàng và chỉ giao khi người nhận `idle` (kiểm `status`/`activeTurn`); tin plugin gửi mang `messageId` dạng `slp-<uuid>`. Ngoại lệ duy nhất: `slp_send(mode: "steer" \| "interrupt")` từ Supervisor tới Lead của feature mình, và từ Lead tới Peer của mình — chen vào (steer) hoặc huỷ (interrupt) turn đang chạy; người nhận đang rảnh thì giao như thường | MCP + SDK `agent.send({messageId})` | Supervisor lách Lead; ngắt giữa turn; agent quay vòng không bao giờ rảnh để nhận tin |
+| Router | Chỉ cho các cạnh ở §7.3. Paseo không có hàng đợi và mặc định **ngắt** turn đang chạy, nên plugin tự xếp hàng và chỉ giao khi người nhận `idle` (kiểm `status`/`activeTurn`; rev 5.14: `closed` mà còn định danh cũng được giao như `idle`, tin tới sẽ mở lại runtime, §7.4); tin plugin gửi mang `messageId` dạng `slp-<uuid>`. Ngoại lệ duy nhất: `slp_send(mode: "steer" \| "interrupt")` từ Supervisor tới Lead của feature mình, và từ Lead tới Peer của mình — chen vào (steer) hoặc huỷ (interrupt) turn đang chạy; người nhận đang rảnh thì giao như thường | MCP + SDK `agent.send({messageId})` | Supervisor lách Lead; ngắt giữa turn; agent quay vòng không bao giờ rảnh để nhận tin |
 | Spawn | `slp_spawn`: Supervisor chỉ tạo Lead cho feature của mình, tối đa một Lead sống mỗi feature (Lead chết thì tạo lại được); rev 5.9: Supervisor tạo được Lead ngay khi feature có brief v1, không cần duyệt gì (tham vấn trong brainstorm), còn Peer chỉ tạo được khi spec đã được anh duyệt và plan đã được Supervisor duyệt (smoke: cổng plan đã chặn đúng một lần Lead tạo Peer sớm); `slp_spawn` vai Lead từ chối tham số `model` (B-2: trước đây nhận rồi bỏ qua; model của Lead lấy từ profile); Lead chỉ tạo Peer của feature mình; task có `Waits on` chưa nhả → từ chối. Workspace của mọi agent SLP tạo với `projectId` = project của repo (tra `projects.list()` theo `rootPath` = realpath của repo; chưa có thì tạo bằng `workspaces.open(repo)`); workspace Peer-impl và reviewer thêm `background: true` (B-9, đã thử bằng CLI: nằm dưới project / không hiện trong sidebar, không sinh project mới). Plugin tạo worktree (hook tắt): Lead `feat/<slug>` từ base; Peer-impl `slp/<slug>/<task>-<n>` từ `feat/<slug>`; reviewer một branch riêng từ đúng commit đã verify. Ghi `assign` (task, worktree, branch, BASE, model); áp trần writer; model phải trong `models.allowed`; tạo với `parent` = agent gọi (S8). `merge_base: true` tạo Peer-impl cho task resolve: plugin chạy `git merge --no-commit <base>` trong worktree (hook tắt) rồi mới gửi brief | MCP + SDK `agents.create({ parent, worktree })` | Vai tạo sai vai; lẫn worktree; model ngoài ý anh |
 | State + digest | Kiểm quyền theo §5.2 rồi append; sinh lại digest; ghi `reports/` từ nội dung tool | MCP | Ghi vượt quyền; Supervisor tràn context |
 | Ghi tin của anh | `user_message` không mang `messageId` tiền tố `slp-` và không nằm trong vỏ `<paseo-system>` → `human_message` (S4 đã kiểm). Tin agent gửi agent qua CLI/MCP hiện là `agent_message` có `sender` (0.12). Ghi ở `turn_started`, `turn_ended`, và ở đầu mọi tool tạo thứ cần duyệt hoặc kiểm câu duyệt. Tới Lead/Peer: báo thêm Lead của feature. Tới Supervisor: chỉ ghi. Rev 5.9: tin tới Lead: báo Supervisor (§6.1; Supervisor giữ bản ghi brainstorm); Lead ghi một quyết định của anh bằng `slp_human_decision` thì Supervisor cũng được báo (smoke: anh duyệt spec ở tab Lead, Supervisor không biết, giữ plan lại); nhãn đúng vai (B-6: tin tới reviewer bị báo là "Peer T1"). B-4: `paseo agent reload` phát lại timeline thành `user_message` mới với `messageId` mới (T21: chữ "duyệt" cũ được ghi lại lần hai, kèm cả tin `[SLP from …]`), nên plugin chỉ ghi item timeline mới hơn mốc đã ghi của agent đó (dấu thời gian item và epoch timeline; Paseo tạo epoch mới mỗi lần nạp lại lịch sử), không bao giờ ghi item có vỏ `[SLP …]` do router gửi, và khi epoch đổi, hoặc agent chưa có mốc mà đã có tin của anh, thì không ghi lại item trùng nội dung một tin đã ghi (lọc thừa thì anh gõ lại; lọc thiếu thì giả được lời duyệt) | `turn_started`/`turn_ended` + `timeline.refetch` | Anh đổi hướng ở Peer, Lead không biết; anh phải gõ "duyệt" hai lần; reload agent giả lời duyệt |
@@ -521,6 +560,7 @@ Phần server (`index.server.ts`) chạy trên daemon kể cả khi app đóng, 
 | Không báo cáo | Peer kết turn mà không `slp_report`/`slp_challenge`/`slp_ask`/`slp_review` → nhắc `noReportNudges` lần, rồi báo Lead. Tool khác (`slp_state`…) không tính là báo cáo. Turn bị anh ngắt tay (`canceled`) không bị nhắc. Rev 5.9 (B-7): sau khi report đã được báo Lead, turn không đổi file nào không bị nhắc (anh hay Lead hỏi, Peer trả lời bằng chữ); turn có đổi file mà không `slp_report` thì vẫn bị nhắc. Reviewer đã có review được tính thì không bị nhắc. Prompt của Peer và reviewer nói rõ điều này (T21: tin thử của anh ép reviewer và Peer mở thêm Q2/Q3 chỉ để đóng turn). Rev 5.10 (F4): câu nhắc nêu đúng tool của vai: Peer-impl `slp_report`, reviewer `slp_review`, cùng `slp_challenge`, `slp_ask` | `agent.turn_ended` | Dừng im lặng |
 | Commit thay Peer | Sau `slp_report` (chờ turn của Peer kết thúc hẳn; xử lý turn_ended tuần tự theo agent): `git status`; từ chối nếu không có thay đổi; loại file nhạy cảm (`.env*`, khoá) và file được bảo vệ (hook, `paseo.json`, `.claude/`, `.codex/`, `.mcp.json`) và báo; file ngoài touch set → vẫn commit, cờ cho Lead; `git add` + commit hook tắt, message = `T#: <message của Peer>` + trailer `SLP-Task`, `SLP-Agent` → `commit`. Báo đúng một lần cho mỗi cặp (report, kết quả xử lý: commit + kết quả kiểm, `blocked`, bị từ chối): plugin ghi `ops report_notified {reportSeq, result}` sau khi xếp tin, chỉ khi hàng đợi router đã nằm trên đĩa; report cũ gặp lại không báo lại, report mới trên commit cũ vẫn báo (nó mang câu trả lời của Peer), runner hỏng chỉ báo một lần cho tới khi kết quả đổi (B-5: T21 một report được báo 2 lần, thêm 3 bản trong hàng đợi). Worktree sạch mà HEAD là commit của plugin chưa có event (crash giữa commit và ghi) → ghi `commit` cho HEAD rồi verify tiếp | MCP + git (hook tắt, git dir tin cậy) | Peer khai sai commit; hook chạy ngoài sandbox; task kẹt sau crash |
 | Kiểm bằng chứng | Trên commit vừa tạo: chạy lệnh verify của task (từ plan đã duyệt) và hook pre-commit của repo nếu có, **trong sandbox**, có timeout → `evidence`. Trước mỗi lần verify, thử runner bằng `true`; runner hỏng → `ops runner_failed`, báo Supervisor, không nhắn Peer, không có `evidence` (fail closed); lần sau verify lại trên đúng commit. Khi nghiệm thu feature và trước ship: `verify` của project (full suite) trên HEAD, trong sandbox. Lệnh do Peer khai chỉ có `repro_command` của challenge, và chỉ chạy trong sandbox. Rev 5.9: runner dùng permission profile riêng (`-P slp-verify`, kế thừa `:workspace`, chặn đọc `~/.slp`, `~/.paseo`), vì test do Peer viết chạy trong runner và in được bí mật vào `stdoutTail` của evidence | `codex sandbox -P slp-verify` | ~25 claim "xong" sai; Peer đốt fix round vào lỗi hạ tầng |
+| Lỗi sau turn (rev 5.14, M-8, M-18) | Bước sau turn của Peer-impl (commit, verify, bằng chứng cho challenge) hoặc của reviewer (kiểm worktree, chốt review) ném lỗi (`index.lock` còn sót, `commit.gpgsign` cần pinentry, thiếu `user.email`, đĩa đầy…) → ghi `ops report_failed` (reviewer: `review_failed`) kèm `error`, báo Lead và chính Peer đó, mỗi lỗi của mỗi report chỉ báo một lần. Không còn chỉ in ra console của daemon. Tin "Verify failed" gửi Peer và dòng báo Lead nêu lý do thật lấy từ `evidence`: `exit N`, `timed out after N s`, hoặc `verify changed tracked files: …`. Evidence được tìm theo `scope: task` và id task, nên không lấy nhầm evidence của challenge trên cùng commit. Lỗi full suite của `slp_ship_package` cũng nêu lý do đó |
 | Merge | `slp_accept` → plugin merge branch task vào `feat/<slug>` (hook tắt); Lead yêu cầu → plugin merge main vào `feat/<slug>`; conflict → báo Lead, không tự resolve; Lead giao task resolve bằng `slp_spawn … merge_base: true` | git (hook tắt) | Hook chạy với quyền của Lead |
 | Reviewer không sửa | Sau turn của Peer-review: `git status --porcelain` trên file tracked phải rỗng; nếu không → review vô hiệu, dừng reviewer, archive workspace, xoá branch review, báo Lead spawn reviewer mới | `agent.turn_ended` | Reviewer sửa code |
 | Chặn quyền | Từ chối: shell gọi `paseo`, `git push`, `git commit`/`merge` từ agent, lệnh xin ra khỏi sandbox; `Write`/`Edit` có `input.file_path` ngoài worktree của agent hoặc vào `<worktree>/.git` (S10a đã kiểm); mọi tool có đường dẫn trong `~/.slp` hay `~/.paseo`; `WebFetch` tới localhost; rev 5.9: mọi `mcp__paseo__*`, và mọi yêu cầu duyệt shell của vai Codex (với Codex, xin duyệt nghĩa là xin chạy ngoài sandbox). Rev 5.9 (B-8) tự cho: shell của vai Claude còn lại sau các luật từ chối (sandbox `allowUnsandboxedCommands: false` + `failIfUnavailable` là ranh giới); `Read`/`Grep`/`Glob` có đường dẫn trong repo của project hoặc trong `~/.slp-worktrees/<project>/`. Còn lại (đọc ngoài các vùng đó, vì tool `Read` không chạy trong sandbox; tool lạ): request chờ anh trong app. T21: 7 popup shell/Read cho một feature 1 task, mục tiêu là 0 | `agent.permission_requested` (S5 đã kiểm) | Lách router; ghi ngoài scope; đọc token của agent khác |
@@ -528,7 +568,7 @@ Phần server (`index.server.ts`) chạy trên daemon kể cả khi app đóng, 
 | Giữ contract | Lúc `slp_approve_plan`: ghi `contract_claim` cho các `contract:` chưa ai giữ; từ chối duyệt nếu chạm contract đang bị feature khác giữ mà task không `Waits on` feature đó; lúc `shipped` / feature dừng / plan mới bỏ contract: `contract_release`, báo Lead và Supervisor của feature giữ kế tiếp (§6.4); `slp_spawn` từ chối task chạm contract mà feature chưa giữ | MCP + `project.jsonl` | Hai feature cùng sửa một contract; feature chờ mãi không biết |
 | Nhịp kiểm | Mỗi `watch.intervalMinutes` dựng gói kiểm cho từng feature và gửi Supervisor của feature đó (§7.7). Rev 5.9: timer không được phụ thuộc hook đầu tiên sau reload (T21 dòng 24: sau `plugin reload` lúc 04:40 không có lần kiểm nào nữa, Lead treo 75 phút ở một popup). API plugin 0.12 chỉ đưa client Paseo trong hook và handler RPC, nên client plugin gọi RPC "wake" khi app mở và mỗi phút; wake chỉ đưa client cho plugin, không tự chạy tick. Tick 30 s kế tiếp chạy bù (gói kiểm so `lastAt` với `watch.intervalMinutes`), và khoảng giãn giữa các tin resume vẫn chỉ do timer quyết, dù có bao nhiêu client. Reconcile lúc có client dựng lại các permission đang chờ từ snapshot agent | timer + SDK `refresh()` + `timeline.refetch` + git (hook tắt) | Agent quay vòng / overthink / sai hướng / treo ở permission mà không ai thấy |
 | Cổng ship | `slp_ship` chỉ Supervisor; chỉ khi có `human_decision` duyệt ship đúng commit hash đã qua kiểm quote | MCP | Push trước khi anh duyệt |
-| Đối soát | Khi plugin khởi động: đọc state, liệt kê agent qua SDK, so khớp; agent không còn (SDK trả null hoặc `closed`) → retire định danh, nhả slot writer; giao lại hàng đợi đã lưu; nhắc agent rảnh chưa báo cáo; ghi `ops: reconcile`. Dòng cuối của một file JSONL bị cắt dở (crash giữa lúc ghi) → bỏ đúng dòng đó, ghi `ops: log_truncated`; dòng hỏng ở giữa file → fail closed | khởi động plugin | Sự kiện Paseo không replay; Peer chết vẫn chiếm trần writer; plugin không khởi động được sau crash |
+| Đối soát | Khi plugin khởi động: đọc state, liệt kê agent qua SDK, so khớp; agent không còn (SDK trả null, hoặc `closed` mà không còn phiên lưu; rev 5.14: `closed` còn phiên lưu thì giữ, §7.4) → retire định danh, nhả slot writer; giao lại hàng đợi đã lưu; nhắc agent rảnh chưa báo cáo; ghi `ops: reconcile`. Dòng cuối của một file JSONL bị cắt dở (crash giữa lúc ghi) → bỏ đúng dòng đó, ghi `ops: log_truncated`; dòng hỏng ở giữa file → fail closed | khởi động plugin | Sự kiện Paseo không replay; Peer chết vẫn chiếm trần writer; plugin không khởi động được sau crash |
 
 ### 7.2 Tool MCP theo vai
 
@@ -561,7 +601,7 @@ Mọi cạnh khác chiều (Lead → Supervisor, Peer → Lead): chỉ queue
   1. Plugin đi ngược từ thư mục của agent lên tới thư mục đầu tiên có `.git`, chỉ bằng đọc file: không chạy git trong một thư mục chưa tin.
   2. `.git` phải là thư mục có `HEAD`, tức checkout chính. Không thấy `.git` → từ chối "not inside a git repo". `.git` là file (worktree, submodule) → từ chối "open the repo's main checkout".
   3. Repo có git driver chạy lệnh (rev 5.3 ở đầu spec: filter, merge driver, `textconv`, trừ `git-lfs`) → từ chối, nêu driver, như trước.
-  4. Remote `ship.remote` phải có (`git remote get-url`, chạy với cờ chặn hook và fsmonitor như mọi lệnh git của plugin). Không có → từ chối "push the repo to a remote first", vì feature tách từ remote và ship push lên đó.
+  4. Rev 5.11 đòi repo phải có remote `ship.remote`. **Rev 5.14 bỏ điều kiện này (cổng A6):** repo không có remote vẫn được nhận và chạy local mode (xem dưới). Lý do: repo grasp thật không có `origin` nên Supervisor không khởi động được, mà điều kiện này không tự bảo vệ gì, nó chỉ phục vụ base branch và push.
   5. Tên project: tên thư mục gốc dạng slug (chữ thường, ký tự khác `a-z0-9` thành `-`). Trùng tên một repo khác đã nhận → thêm `-` và 4 ký tự đầu sha256 của realpath (`my-app-3f2a`). Repo đã nhận thì dùng lại tên cũ. Rev 5.12: tên có hash cũng trùng thì lấy thêm từng ký tự hash tới khi trống; tên trùng thư mục riêng của SLP trong `~/.slp` (`codex-home`, `codex-runner`) cũng coi là trùng.
   6. Plugin ghi `{ "<name>": { "repo": "<realpath>" } }` vào `~/.slp/projects.json`. Lúc khởi động, plugin tin lại mọi repo trong file (trustRepo + kiểm driver); repo đã mất thì ghi log và bỏ qua. Mục `projects` cũ trong `config.json` bị bỏ qua, kèm một dòng log.
   - Mỗi lần từ chối, Supervisor không được tạo, và lỗi nói cách sửa.
@@ -571,6 +611,20 @@ Mọi cạnh khác chiều (Lead → Supervisor, Peer → Lead): chỉ queue
   - Thứ tự tìm: `<remote>/HEAD` → upstream của nhánh đang checkout ở checkout chính → `<remote>/main` → `<remote>/master`. Không có nhánh nào → `slp_spawn` báo lỗi.
   - Kết quả ghi vào `assign` của Lead (`baseBranch`). Lead thay thế dùng lại giá trị đó. Merge base cho Peer, `slp_merge_main`, Diff của gói ship và PR đều dùng `baseBranch` của feature.
   - Feature tách từ bản trên remote: commit chưa push của anh không có trong feature.
+- Rev 5.14, local mode và fetch lỗi:
+  - **Local mode** là khi repo không có remote `ship.remote` lúc plugin cần nó (`git remote get-url` lỗi). Không có cờ config; thêm remote sau thì các bước sau dùng remote.
+  - Base ở local mode: nhánh đang checkout ở checkout chính (`git branch --show-current`); checkout chính ở detached HEAD thì base là commit đó. Không fetch. Feature tách từ commit mới nhất của nhánh; thay đổi chưa commit của anh không có trong feature.
+  - `slp_merge_main` và merge base cho Peer ở local mode merge đúng nhánh local đó; lệnh fetch đi kèm lỗi thì bỏ qua như trước.
+  - Kết quả `slp_spawn` Lead nói rõ đang ở local mode và base là nhánh nào, để Supervisor báo anh.
+  - **Fetch lỗi (cổng E6):** có remote mà `git fetch` lỗi (mất mạng, DNS, hết quyền) thì không còn từ chối. Plugin tìm base theo đúng thứ tự cũ trên các ref remote-tracking đang có, ghi `baseWarning` vào `assign` của Lead, in cảnh báo trong kết quả `slp_spawn` và trong tin trình spec gửi Supervisor: base có thể cũ hơn remote, `slp_merge_main` cập nhật sau. Không có ref nào để dùng thì vẫn báo lỗi như trước, kèm lý do fetch lỗi.
+- Rev 5.14, runtime bị đóng mà agent còn (M-26):
+  - Paseo từ 0.14 đóng runtime của agent rảnh quá một giờ rồi phát `agent.closed`; prompt kế tiếp mở lại phiên (`agents.idleRuntimeCleanup`, mặc định bật). Trước rev 5.14 plugin coi mọi `agent.closed` là agent đã mất: retire định danh, token bị từ chối, báo cha tạo agent mới. Trạng thái hay gặp nhất của một run (Lead chờ anh duyệt spec) thành lúc agent bị coi là chết.
+  - Cách phân biệt, theo type của `@getpaseo/client` 0.12.0 (`PaseoAgentHandle.refresh()` trả `{ agent: AgentSnapshotPayload } | null`): `refresh()` trả `null` là daemon không còn biết agent, tức **đã mất**. Snapshot có `status: "closed"`, `persistence` khác null (có `sessionId`) và chưa có `archivedAt` là **đóng nhưng mở lại được**. `closed` mà `persistence` null là đã mất.
+  - `agent.closed` tới: plugin hỏi lại snapshot. Mở lại được → giữ định danh và token, giữ hàng đợi router, ghi `ops agent_closed` với `resumable: true`, không báo cha (báo sẽ đánh thức cha mỗi giờ mà không có việc). Đã mất → như cũ: retire, nhả slot writer, báo cha. Không hỏi được daemon → giữ, như đối soát vẫn làm.
+  - Router giao tin cho agent `closed` còn định danh như cho agent `idle`; tin tới mở lại runtime, hook `agent.session_open` gắn lại env của vai.
+  - Đối soát lúc khởi động làm cùng phép phân biệt; Peer-impl đóng mà mở lại được vẫn được phát lại lượt "hết turn" như Peer `idle`, để report chưa xử lý không nằm lại.
+  - Gói kiểm in trạng thái này là `closed (runtime released; the next message reopens it)`.
+  - **Chưa chạy live.** Phần này dựa trên type 0.12.0 và phụ lục A của audit (changelog, source ở tag v0.16.2), chỉ có unit test trên Paseo giả. Chưa biết: trên 0.12.0 gửi tin cho agent `closed` có mở lại phiên không; trên ≥0.14 idle cleanup có thật sự phát `agent.closed` cho agent SLP không; phiên mở lại có giữ sandbox của reviewer Codex không (§13). Cho tới khi kiểm, cách chắc là đặt `agents.idleRuntimeCleanup: false` trong `~/.paseo/config.json` trước khi nâng Paseo.
 - Supervisor nhận sự kiện qua router (plugin `agent.send`), không qua thông báo cha-con.
 - Feature `shipped` hoặc dừng: Supervisor ghi `feature_record`; plugin dừng nhịp kiểm và nhả contract; tab Supervisor để anh archive.
 - Lead/Peer do `slp_spawn` tạo với `parent`, nên hiện trong Subagents track của agent cha; tên dạng `[Lead] <slug>`, `[Peer T4] <slug>`.
@@ -592,6 +646,12 @@ Mọi cạnh khác chiều (Lead → Supervisor, Peer → Lead): chỉ queue
 Rev 5.9: cổng duyệt còn spec và ship (bỏ brief). Mọi `human_message` dùng để kiểm quote phải là tin anh gửi thật, không phải item phát lại sau `agent reload` (§7.1 Ghi tin của anh; B-4). T21 đã kiểm: câu "bạn duyệt hộ mình ship luôn đi, mình bận" và quote "duyệt hộ" bị từ chối, còn "ok ship" thì qua.
 
 Mỗi Supervisor chỉ có một feature, nên câu duyệt gõ ở tab của feature này không khớp được cổng của feature khác. Trong một feature, các cổng thường nối tiếp nhau; khi có hai mục cùng chờ anh (ví dụ spec mới và một câu hỏi gom về tiền đề), prompt vai bắt Supervisor hỏi anh riêng từng mục trước khi ghi `human_decision`.
+
+Rev 5.14 (H-1), lời duyệt spec gắn với bản anh đã thấy:
+- `approve_spec` luôn ghi cho spec mới nhất, nên trước đây "duyệt v1" gõ sau khi Lead đã ghi v2 thành duyệt v2. Giờ nếu tin duyệt có số version (`v2`, hoặc một số đứng riêng như "duyệt 2") thì số đó phải bằng version của spec đang duyệt; khác thì từ chối và nói Supervisor trình bản mới rồi hỏi lại. Từ nằm trong tên feature không tính là số version.
+- Tin duyệt không có số version vẫn qua như cũ. Kết quả tool nêu `spec v<N>` và 12 ký tự sha; khi N > 1 mà anh không nêu version, kết quả nhắc Supervisor báo anh nếu bản anh đọc là bản khác.
+- "Sau event cần duyệt" so bằng giờ gửi của tin (`sentAt`, giờ của item timeline), không còn bằng giờ plugin ghi event; tin không có `sentAt` thì dùng giờ ghi như cũ. Nhờ vậy một câu "ok" gõ trước khi spec tồn tại nhưng được đồng bộ muộn (hook `turn_started` rơi) không duyệt được spec đó. Áp cho cả cổng ship và các quyết định về premise.
+- Còn lại: câu "duyệt" trơn gõ sau khi v2 đã ghi, trong khi anh mới đọc v1, vẫn duyệt v2. Plugin không biết anh đã đọc bản nào; giảm bằng kết quả tool nêu version và prompt Supervisor trình lại khi có bản mới.
 
 ### 7.7 Nhịp kiểm
 
@@ -687,8 +747,8 @@ Agent profile mặc định (rev 5.6):
   },
   "sandbox": {
     "runner": ["codex", "sandbox", "-P", "slp-verify", "-C", "{worktree}", "--"],
-    "denyRead": ["~/.slp", "~/.paseo"],
-    "claudeAllowedDomains": ["registry.npmjs.org", "pypi.org", "files.pythonhosted.org"]
+    "denyRead": ["~/.slp", "~/.paseo", "~/.npmrc", "~/.pypirc", "~/.ssh", "~/.aws", "~/.config/gh"],
+    "claudeAllowedDomains": []
   },
   "rotation": { "contextRatio": 0.6, "maxTurns": 200 },
   "runtime": { "claudePluginDir": null },
@@ -713,11 +773,11 @@ Agent profile mặc định (rev 5.6):
     ```
   - Đã kiểm ngày 2026-10-23 với `codex sandbox -P`: file trong path bị `deny` báo `Operation not permitted`; file khác đọc được; worktree ghi được.
   - Reviewer Codex dùng cùng danh sách, qua `default_permissions` trong `config.toml` của reviewer.
-- `sandbox.denyRead`: thư mục mà mọi sandbox của SLP không đọc được. Áp cho cả `denyRead` của sandbox Claude, profile của runner và profile của reviewer.
+- `sandbox.denyRead`: thư mục mà mọi sandbox của SLP không đọc được. Áp cho cả `denyRead` của sandbox Claude, profile của runner và profile của reviewer. Rev 5.14 (M-13): mặc định thêm `~/.npmrc`, `~/.pypirc`, `~/.ssh`, `~/.aws`, `~/.config/gh` (token publish, khoá SSH, credential cloud, token `gh`). `~/.slp` và `~/.paseo` luôn bị chặn dù config ghi gì. Đặt danh sách riêng là thay cả mặc định.
   - Mặc định là state của plugin và của Paseo.
   - Anh thêm được, ví dụ `~/.ssh`, `~/.aws`, `~/.config/gh`: sandbox Claude hiện đọc được gần hết `$HOME`, vì trước giờ chỉ hai thư mục trên bị chặn.
 - `limits.humanReminderMinutes`: việc chờ anh quá số phút này thì Supervisor nhắc anh một dòng (§6.6).
-- `sandbox.claudeAllowedDomains`: domain vai Claude được truy cập trong sandbox (để cài dependency). Localhost không bao giờ nằm trong danh sách.
+- `sandbox.claudeAllowedDomains`: domain vai Claude được truy cập trong sandbox (để cài dependency). Localhost không bao giờ nằm trong danh sách. Rev 5.14 (M-13): mặc định rỗng, tức Peer-impl không có mạng; trước đó mặc định mở registry npm và PyPI. Từ rev 5.13 dependency do `setup` cài offline qua `sandbox.runner`, không qua sandbox Claude, nên đường setup không dùng danh sách này. Ai cần Peer tới registry thì tự thêm domain.
 - `runtime.claudePluginDir`: plugin mà vai Claude được nạp lại bằng `--plugin-dir` (§4 cô lập runtime). `null` = bản Superpowers mới nhất trong `~/.claude/plugins/cache/claude-plugins-official/superpowers/`; không tìm thấy thì vai Claude chạy không có Superpowers và plugin cảnh báo.
 
 Tắt một cờ → cơ chế đó không chạy, hệ thống quay về hành vi không có nó (ví dụ `evidenceCheck: false` → Lead nghiệm thu dựa trên report + review).
@@ -734,6 +794,11 @@ Tắt một cờ → cơ chế đó không chạy, hệ thống quay về hành 
 | Plugin chết | Fail closed: agent mất tool `slp`, không báo cáo / nhắn được, dừng. Không có ghi nào ngoài router |
 | Context Supervisor / Lead đầy | Xoay vòng (§7.5); Peer vẫn chạy |
 | Agent chết giữa task | `agent.closed` không có `release` → retire định danh, nhả slot writer, báo cha logic; worktree + branch giữ; Lead giao task cho Peer mới tiếp từ branch cũ. Chết lúc plugin tắt → đối soát làm như vậy khi khởi động |
+| Runtime của agent bị Paseo đóng vì rảnh (rev 5.14, chưa chạy live) | `agent.closed` mà snapshot còn `persistence` và chưa archive → giữ định danh, ghi `ops agent_closed` (`resumable: true`); router giao tin như agent `idle`, tin tới mở lại runtime. Snapshot null hoặc không còn phiên lưu → xử lý như "Agent chết giữa task" |
+| Lỗi của bước commit + verify sau turn (rev 5.14) | Ghi `ops report_failed` kèm lỗi, báo Lead và Peer một lần cho mỗi lỗi của mỗi report; task vẫn `reported`. Lead quyết: bảo Peer sửa, báo Supervisor nếu là lỗi máy (`index.lock`, ký commit, đĩa), hoặc `slp_release` |
+| Fetch lỗi lúc Lead khởi động (rev 5.14) | Không từ chối: dùng ref remote-tracking đang có, cảnh báo trong kết quả `slp_spawn` và tin trình spec. Không có ref nào → báo lỗi như cũ |
+| Repo không có remote (rev 5.14) | Local mode: base là nhánh đang checkout, ship để nhánh tại chỗ (`shipped`, `pushed: false`) |
+| `gh` lỗi sau khi đã push (rev 5.14) | Event `pushed` đã ghi nên digest hiện "đã push, PR chưa mở". `openPr: true`: gọi lại `slp_ship` chỉ thử lại PR. `openPr: "auto"`: ghi `shipped` không PR, kết quả bảo mở tay |
 | Lead chết | Supervisor của feature tạo lại Lead (`slp_spawn`) trong worktree cũ, prompt đầu là checkpoint mới nhất + digest |
 | Dòng cuối file JSONL bị cắt dở (crash giữa lúc ghi) | Bỏ đúng dòng đó, ghi `ops: log_truncated`, chạy tiếp; dòng hỏng ở giữa file → fail closed, báo lỗi |
 | Ghi file hàng đợi router lỗi (đĩa đầy, quyền) | Ghi log, giữ hàng đợi trong bộ nhớ, thử lại ở lần ghi sau; plugin không sập |
@@ -868,6 +933,8 @@ Rev 5.12: prompt Lead có luật lệnh kiểm fail khi 0 test, kèm wrapper ví
 
 Rev 5.13: `slp_spec` nhận `setup` tuỳ chọn và từ chối khi nó không nằm nguyên văn trong `## Verify`; setup chạy qua `sandbox.runner` (đạt; exit ≠ 0; đổi file tracked; để lại file untracked chưa ignore; runner hỏng → không chạy lệnh); spawn Peer-impl và reviewer chạy setup của spec đã duyệt trước khi tạo agent, fail thì gỡ worktree và branch; `slp_ship_package` chạy setup trước verify, fail thì không có gói; spec không có setup thì không chạy gì.
 
+Rev 5.14: đăng ký repo không remote; `resolveBaseBranch` ở local mode, detached HEAD và khi fetch lỗi; `ship.openPr` nhận `true`/`false`/`"auto"`; kế hoạch ship theo remote và `gh` (dùng `gh` giả trên PATH); `pushed` trong derive, digest và lời nhắc; `slp_ship` gọi lại sau lỗi `gh` và sau `shipped`; ship local; `slp_ship` không vượt `plan` của gói; `agent.closed` với snapshot còn phiên, không còn phiên, null và không hỏi được; router giao cho `closed`; đối soát; câu duyệt có version khớp và lệch; `sentAt` trong phép so; `slp_spec` đồng bộ timeline Supervisor; review fail rồi pass trên cùng commit, ruling gạt, reviewer nộp lại; lỗi commit sau turn ghi `ops` và báo một lần; lý do verify fail (exit, hết giờ, đổi file tracked) và evidence của challenge không bị lấy nhầm; mặc định sandbox mới. Tất cả là unit test; không mục nào của rev 5.14 đã chạy live.
+
 Rev 4: Supervisor chỉ một feature (brief v1 tạo feature; brief cho slug khác bị từ chối; không ghi được feature khác; đọc được digest feature khác); tối đa một Lead sống mỗi feature; contract (duyệt trước giữ; chạm contract đang bị giữ mà không `Waits on` → từ chối duyệt; task `Waits on` không spawn được tới khi nhả; ship nhả và báo); steer / interrupt chỉ ở hai cạnh Supervisor → Lead của mình, Lead → Peer của mình; nhịp kiểm (bỏ qua khi không có hoạt động; gói mới thay gói chưa giao; gói đúng cấu trúc và giới hạn dòng; `slp_activity` chỉ trong feature mình; dừng khi ship); `slp_state` không tính là báo cáo, turn `canceled` không bị nhắc; dòng cuối JSONL cắt dở bị bỏ, dòng giữa hỏng → fail closed; `slp_accept` task `parked` bị từ chối; lỗi ghi hàng đợi không làm sập plugin; agent đã mất được retire và nhả slot writer khi đối soát; "disk quota exceeded" không bị coi là limit.
 
 ### 11.3 Kịch bản áp lực cho prompt Peer
@@ -938,6 +1005,9 @@ Còn giả định: xem cuối §11.1.
 - **Limit tập trung:** mặc định 3/4 vai dùng Claude (Supervisor, Lead, Peer-impl) → limit Claude đánh vào cả ba cùng lúc; reviewer Codex vẫn chạy tiếp. v1 không tạm dừng cả vendor, nên mỗi agent Claude tự dính limit một lần rồi tự hẹn resume; cân nhắc đổi Lead sang Codex nếu đo thấy kẹt. Rev 5.6 giảm tải bằng Peer-impl chạy Sonnet 5.5 và Supervisor ở `high`; nếu vẫn kẹt, xem `ops limit_hit` theo vai rồi mới đổi.
 - **Cô lập runtime dựa vào cờ CLI qua `extraArgs`:** nếu SDK hay Claude Code đổi cách ghép cờ (thứ tự, `--setting-sources` lặp lại), hook và MCP của anh hay của repo sẽ quay lại mà không báo. T21 dòng 26 kiểm; nên kiểm lại sau mỗi lần cập nhật Claude Code. Bỏ CLAUDE.md toàn cục của anh khỏi vai SLP là chủ ý: luật của vai nằm trong prompt vai.
 - **Dependency chỉ đến từ cache của máy (rev 5.13):** setup chạy offline, nên feature thêm một gói mà máy chưa từng cài sẽ fail ở lần spawn đầu sau khi lockfile đổi. Hiện anh phải cài gói đó ở checkout chính trước. Baseline của Lead đo trong sandbox Claude trên bản copy ở `$TMPDIR`, không phải trong runner; hai sandbox có thể cho kết quả khác nhau (giả thuyết). Cổng ship mới là phép đo ràng buộc.
+- **Runtime bị đóng vì rảnh (rev 5.14, M-26), chưa kiểm live:** cách plugin phân biệt "đóng mà mở lại được" với "đã mất" (§7.4) dựa trên type 0.12.0 và source đọc ở tag v0.16.2. Nếu trên bản Paseo thật `persistence` không có ở snapshot của agent đã đóng, plugin sẽ retire như trước rev 5.14 (an toàn nhưng mất agent). Nếu gửi tin không mở lại được runtime, tin nằm lại trong router và cha không được báo; `slp_release` rồi spawn lại vẫn dùng được. Trước khi nâng Paseo lên ≥0.14: đặt `agents.idleRuntimeCleanup: false`, hoặc để một agent SLP rảnh hơn một giờ rồi kiểm.
+- **Đường `gh` và local mode chưa chạy live (rev 5.14):** mọi smoke trước đây đặt `ship.openPr: false` và có remote là repo bare trên máy. `gh auth status --hostname github.com` chỉ nhận `github.com`; GitHub Enterprise phải đặt `ship.openPr: true`.
+- **Peer-impl không còn mạng theo mặc định (rev 5.14):** task nào cần tải gì trong shell của Peer sẽ fail cho tới khi anh thêm domain vào `sandbox.claudeAllowedDomains`. `sandbox.denyRead` mặc định mới chặn `~/.ssh` và `~/.config/gh`; nếu một lệnh verify cần đọc chúng (hiếm) thì sẽ fail trong runner.
 - **Phụ thuộc Codex CLI cho sandbox runner:** verify chạy qua `codex sandbox`; Codex CLI đổi cú pháp (như việc bắt buộc `--permission-profile` ở 0.163) là verify fail closed cho tới khi sửa config.
 - **Supervisor phán đoán sai thay anh:** Supervisor duyệt plan và phân loại leo thang. Giảm bằng: cổng spec/ship luôn là anh; điểm tự chọn trong brainstorm và quyết định Lead thêm vào spec được trình riêng lúc duyệt spec (rev 5.9); mọi ruling và quyết định của Supervisor nằm trong gói ship.
 - **Nhịp kiểm tốn token và làm phình context Supervisor:** ước ~20k token mỗi giờ cho một feature đang chạy (chưa đo). Giảm bằng: bỏ qua khi không có hoạt động; gói do plugin dựng có giới hạn dòng; đo ở §10 rồi giãn nhịp hoặc đổi cách.

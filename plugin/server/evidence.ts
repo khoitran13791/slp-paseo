@@ -13,6 +13,15 @@ export type ReportOutcome =
 
 const shQuote = (s: string) => `'${s.replaceAll("'", `'\\''`)}'`;
 
+/** Why a verify run is red, in words (rev 5.14, M-18): the stop reason is in the evidence, and the Peer and the Lead must see it. */
+export function verifyFailReason(d: Record<string, unknown>, timeoutSeconds: number): string {
+  const parts: string[] = [];
+  if (d.timedOut === true) parts.push(`timed out after ${timeoutSeconds} s`);
+  else if (d.exitCode !== 0) parts.push(`exit ${String(d.exitCode ?? "unknown")}`);
+  if (Array.isArray(d.dirty) && d.dirty.length) parts.push(`verify changed tracked files: ${d.dirty.join(", ")}`);
+  return parts.join("; ") || "evidence from another task definition";
+}
+
 /** Latest task evidence for `commit` under this task definition; null when there is none for it yet. */
 function evidenceOkFor(store: EventStore, commit: string, task: TaskState): boolean | null {
   const def = JSON.stringify(taskDef(task));
@@ -190,7 +199,7 @@ export async function runSetup(deps: PipelineDeps, feature: string, worktree: st
   return `setup \`${command}\` failed (${problem})${tailText ? `:\n${tailText}` : ""}\nIf a package is missing from this machine's cache, install the dependencies once in the main checkout, then retry.`;
 }
 
-export async function verifyFeature(deps: PipelineDeps, feature: string, leadWorktree: string, commands: readonly string[], setup?: string | null): Promise<{ commit: string; ok: boolean; stderrTail: string; runnerError?: string; setupError?: string }> {
+export async function verifyFeature(deps: PipelineDeps, feature: string, leadWorktree: string, commands: readonly string[], setup?: string | null): Promise<{ commit: string; ok: boolean; stderrTail: string; reason?: string; runnerError?: string; setupError?: string }> {
   const commit = headOf(leadWorktree);
   // Merged tasks may have changed the lockfile, and nobody ever installed into the Lead worktree (spec §6.7 rev 5.13).
   if (setup) {
@@ -199,5 +208,6 @@ export async function verifyFeature(deps: PipelineDeps, feature: string, leadWor
   }
   const r = await runEvidence(deps, feature, leadWorktree, fullSuiteCommand(commands), { scope: "feature", commit });
   if ("runnerError" in r) return { commit, ok: false, stderrTail: "", runnerError: r.runnerError };
-  return { commit, ok: r.exitCode === 0 && !r.timedOut && r.dirty.length === 0, stderrTail: r.dirty.length ? `verify changed tracked files: ${r.dirty.join(", ")}\n${r.stderrTail}` : r.stderrTail };
+  const ok = r.exitCode === 0 && !r.timedOut && r.dirty.length === 0;
+  return { commit, ok, stderrTail: r.dirty.length ? `verify changed tracked files: ${r.dirty.join(", ")}\n${r.stderrTail}` : r.stderrTail, ...(ok ? {} : { reason: verifyFailReason({ exitCode: r.exitCode, timedOut: r.timedOut, dirty: r.dirty }, deps.config.limits.verifyTimeoutSeconds) }) };
 }

@@ -388,7 +388,7 @@ export function workTools(ctx: Ctx): ToolDef[] {
         const events = ctx.stores.feature(who.project, feature).all();
         const st = deriveFeature(feature, events);
         const blockers = acceptanceBlockers(st, events, v.commit);
-        if (blockers.length) throw new ToolError(`not ready to ship:\n${blockers.map((b) => `- ${b}`).join("\n")}${v.ok ? "" : `\nFull suite stderr:\n${v.stderrTail.slice(-800)}`}`);
+        if (blockers.length) throw new ToolError(`not ready to ship:\n${blockers.map((b) => `- ${b}`).join("\n")}${v.ok ? "" : `\nFull suite failed (${v.reason ?? "red"}). stderr:\n${v.stderrTail.slice(-800)}`}`);
         const base = featureBase(ctx, who.project, feature);
         const branch = lead.branch ?? `feat/${feature}`;
         const { onApproval, ...plan } = shipPlan(ctx, repoOf(ctx, who.project), branch, () => base);

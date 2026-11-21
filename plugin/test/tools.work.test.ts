@@ -536,6 +536,14 @@ describe("ship", () => {
     expect(sh(bare, "git", ["rev-parse", "feat/cache"])).toBe(headOf(r.lead.worktree!));
     expect(r.events().at(-1)!.kind).toBe("shipped");
   });
+  it("says why the full suite is red: a timeout is not an exit code (rev 5.14, M-18)", async () => {
+    const r = await withLeadAndPlan();
+    dropAll(r);
+    const real = r.ctx.run;
+    r.ctx.run = async (runner, wt, command, t) => (command === "true" && t !== 60 ? { exitCode: null, timedOut: true, durationMs: 1, stdoutTail: "", stderrTail: "slow" } : real(runner, wt, command, t));
+    const out = await r.call(r.sup, "slp_ship_package", { feature: "cache", summary: "s" });
+    expect(out).toMatchObject({ isError: true, text: expect.stringMatching(/Full suite failed \(timed out after 900 s\)\. stderr:\nslow/) });
+  });
   it("runs the approved spec's setup before the ship verify, and builds no package when it fails (rev 5.13)", async () => {
     const r = await withLeadAndPlan();
     r.ctx.stores.feature("demo", "cache").append({ feature: "cache", kind: "ruling", by_role: "lead", by_agent: r.lead.agentId, idPrefix: "R", data: { decision: "skip", reason: "r", cost_if_wrong: "c", drop: ["T1", "T2"] } });

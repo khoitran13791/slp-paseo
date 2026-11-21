@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { appendPlugin, featuresTouching, leadAddress, notify, repoOf, supervisorAddress, syncHumanMessages, type Ctx } from "./context";
-import { processChallengeEvidence } from "./evidence";
+import { processChallengeEvidence, verifyFailReason } from "./evidence";
 import { changedFiles, trackedChanges } from "./git";
 import type { TimelineItemLike } from "./human";
 import type { Identity } from "./identity";
@@ -101,11 +101,11 @@ async function afterPeerImplTurn(ctx: Ctx, ident: Identity, calledTool: boolean)
       alertTouchingSupervisors(ctx, ident, out.commit);
       return;
     }
-    notify(ctx, leadAddress(ident.project, feature), `${ident.task} committed ${out.commit.slice(0, 7)}, verify exit ${out.evidenceOk === null ? "skipped" : out.evidenceOk ? "0 ✓" : "non-zero ✗"}.${flags}${excluded}${protectedFiles}${said}`);
-    if (out.evidenceOk === false) {
-      const ev = [...ctx.stores.feature(ident.project, feature).all()].reverse().find((e) => e.kind === "evidence" && e.data.commit === out.commit);
-      notify(ctx, addressOf(ident), `Verify failed on ${out.commit.slice(0, 7)} (exit ${String(ev?.data.exitCode)}):\n${String(ev?.data.stderrTail ?? "").slice(-1500)}\nFix it and slp_report again.`);
-    }
+    // Rev 5.14 (M-18): the task's own evidence (a challenge's repro may run on the same commit), and the real reason it is red.
+    const ev = out.evidenceOk === false ? [...ctx.stores.feature(ident.project, feature).all()].reverse().find((e) => e.kind === "evidence" && e.data.scope === "task" && e.data.task === ident.task && e.data.commit === out.commit) : undefined;
+    const reason = ev ? verifyFailReason(ev.data, ctx.config.limits.verifyTimeoutSeconds) : "no evidence found";
+    notify(ctx, leadAddress(ident.project, feature), `${ident.task} committed ${out.commit.slice(0, 7)}, ${out.evidenceOk === null ? "verify skipped" : out.evidenceOk ? "verify exit 0 ✓" : `verify failed (${reason}) ✗`}.${flags}${excluded}${protectedFiles}${said}`);
+    if (out.evidenceOk === false) notify(ctx, addressOf(ident), `Verify failed on ${out.commit.slice(0, 7)} (${reason}):\n${String(ev?.data.stderrTail ?? "").slice(-1500)}\nFix it and slp_report again.`);
     told();
     alertTouchingSupervisors(ctx, ident, out.commit);
     return;
@@ -122,6 +122,31 @@ async function afterPeerImplTurn(ctx: Ctx, ident: Identity, calledTool: boolean)
     return;
   }
   if (!calledTool) await nudgeOrEscalate(ctx, ident);
+}
+
+/**
+ * Rev 5.14 (M-8): the commit + verify after a Peer's turn (or the check of a reviewer's) threw: a leftover index.lock, commit signing that
+ * needs a pinentry, no user.email, a full disk. Record it and tell the Lead and that agent, once per report (or reviewed commit) and error.
+ */
+function failedAfterTurn(ctx: Ctx, ident: Identity, error: unknown): void {
+  const message = (error instanceof Error ? error.message : String(error)).slice(0, 1000);
+  ctx.log(`after the turn of ${ident.role} ${ident.agentId}: ${message}`, error);
+  if (!ident.feature) return;
+  try {
+    const events = ctx.stores.feature(ident.project, ident.feature).all();
+    const review = ident.role === "peer-review";
+    const type = review ? "review_failed" : "report_failed";
+    const reportSeq = review ? null : [...events].reverse().find((e) => e.kind === "report" && e.by_agent === ident.agentId)?.seq ?? null;
+    if (events.some((e) => e.kind === "ops" && e.data.type === type && e.data.agentId === ident.agentId && e.data.reportSeq === reportSeq && e.data.error === message)) return;
+    appendPlugin(ctx, ident.project, ident.feature, { kind: "ops", data: { type, task: ident.task, agentId: ident.agentId, reportSeq, ...(review ? { commit: ident.reviewCommit } : {}), error: message, summary: `${ident.task}: ${review ? "review check" : "commit/verify"} failed: ${message.slice(0, 120)}` } });
+    if (review) {
+      notify(ctx, leadAddress(ident.project, ident.feature), `The plugin could not check the review of ${ident.task} after the reviewer's turn: ${message}. The review is not counted yet. If this repeats, spawn a new reviewer, or tell the Supervisor if it is this machine.`);
+      notify(ctx, addressOf(ident), `The plugin could not check your review after your turn: ${message}. The Lead has been told; end your turn.`);
+    } else {
+      notify(ctx, leadAddress(ident.project, ident.feature), `${ident.task}: the plugin could not commit or verify the Peer's report after its turn: ${message}. The task stays reported with no new commit. If the cause is this machine (a leftover .git/index.lock, commit signing, a missing user.email, a full disk), tell the Supervisor; otherwise have the Peer fix it, or slp_release the task.`);
+      notify(ctx, addressOf(ident), `The plugin could not commit or verify your report: ${message}. Do not run git yourself; the Lead has been told. If the cause is in your worktree, fix it and slp_report again; otherwise end your turn.`);
+    }
+  } catch (inner) { ctx.log(`could not record the failure after the turn of ${ident.agentId}`, inner); }
 }
 
 async function nudgeOrEscalate(ctx: Ctx, ident: Identity): Promise<void> {
@@ -184,8 +209,10 @@ async function turnEnded(ctx: Ctx, ev: TurnEnded): Promise<void> {
   const lastCall = ctx.toolCalls.get(ev.agent.id);
   // Only report tools mark a call (m1); a turn the human canceled, or one replayed by reconcile, is not "stopped without reporting".
   const calledTool = (lastCall !== undefined && lastCall >= (ctx.turnStarts.get(ev.agent.id) ?? 0)) || ev.outcome.kind === "canceled" || ev.replay === true;
-  if (ident.role === "peer-impl") await afterPeerImplTurn(ctx, ident, calledTool);
-  if (ident.role === "peer-review") await afterReviewTurn(ctx, ident, calledTool);
+  try {
+    if (ident.role === "peer-impl") await afterPeerImplTurn(ctx, ident, calledTool);
+    if (ident.role === "peer-review") await afterReviewTurn(ctx, ident, calledTool);
+  } catch (error) { failedAfterTurn(ctx, ident, error); }
   if (ident.role === "supervisor" || ident.role === "lead") await maybeAskForCheckpoint(ctx, ident);
   await ctx.router.flush();
 }

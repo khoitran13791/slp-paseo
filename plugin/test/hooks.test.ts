@@ -445,7 +445,9 @@ describe("reconcile after a restart", () => {
     writeFileSync(join(wt2, "b.ts"), "y");
     login.append({ feature: "login", kind: "report", by_role: "peer-impl", by_agent: "peer-2", data: { task: "T1", status: "done", message: "add b" } });
     await expect(reconcile(w.ctx)).resolves.toBeUndefined();
-    expect(logs.some((m) => m.includes("reconcile of peer-impl peer-1 failed"))).toBe(true);
+    // Rev 5.14 (M-8): the replayed turn's failure is recorded and reported, not only logged.
+    expect(w.store.all().some((e) => e.kind === "ops" && e.data.type === "report_failed" && e.data.agentId === "peer-1")).toBe(true);
+    expect(logs.some((m) => m.includes("after the turn of peer-impl peer-1"))).toBe(true);
     expect(login.all().some((e) => e.kind === "commit")).toBe(true);
     expect(w.ctx.stores.project("demo").all().some((e) => e.kind === "ops" && e.data.type === "reconcile")).toBe(true);
   });
@@ -520,8 +522,61 @@ describe("messages to SLP agents go through the router", () => {
     writeFileSync(join(dir, "events.jsonl"), "not json\n"); // a corrupt sibling log makes featuresTouching throw
     reportFailingVerify(w);
     await expect(onTurnEnded(w.ctx, { agent: { id: "peer-1" }, outcome: done })).resolves.toBeUndefined();
-    expect(w.paseo.sent.some((s) => s.agentId === "lead-1" && /T1 committed [0-9a-f]{7}, verify exit non-zero/.test(s.text))).toBe(true);
+    expect(w.paseo.sent.some((s) => s.agentId === "lead-1" && /T1 committed [0-9a-f]{7}, verify failed \(exit 1\) ✗/.test(s.text))).toBe(true);
     expect(w.paseo.sent.some((s) => s.agentId === "peer-1" && s.text.includes("Verify failed"))).toBe(true);
+  });
+});
+
+describe("post-turn failures and verify reasons (rev 5.14, M-8, M-18)", () => {
+  const reportT1 = (w: ReturnType<typeof world>, file = "a.ts") => {
+    onTurnStarted(w.ctx, "peer-1");
+    writeFileSync(join(w.wt, file), "x");
+    w.store.append({ feature: "cache", kind: "report", by_role: "peer-impl", by_agent: "peer-1", data: { task: "T1", status: "done", message: "add" } });
+    w.ctx.toolCalls.set("peer-1", Date.now() + 1);
+  };
+  const to = (w: ReturnType<typeof world>, agentId: string, needle: string) => w.paseo.sent.filter((s) => s.agentId === agentId && s.text.includes(needle));
+  it("records a failed commit as ops report_failed and tells the Lead and the Peer once", async () => {
+    const w = world();
+    reportT1(w);
+    const gitDir = sh(w.wt, "git", ["rev-parse", "--absolute-git-dir"]);
+    writeFileSync(join(gitDir, "index.lock"), ""); // a git that died mid-write
+    await expect(onTurnEnded(w.ctx, { agent: { id: "peer-1" }, outcome: done })).resolves.toBeUndefined();
+    const failed = w.store.all().filter((e) => e.kind === "ops" && e.data.type === "report_failed");
+    expect(failed).toHaveLength(1);
+    expect(failed[0]!.data).toMatchObject({ task: "T1", agentId: "peer-1", error: expect.stringMatching(/index\.lock/) });
+    expect(to(w, "lead-1", "could not commit or verify the Peer's report")).toHaveLength(1);
+    expect(to(w, "peer-1", "could not commit or verify your report")).toHaveLength(1);
+    await new Promise((r) => setTimeout(r, 5));
+    onTurnStarted(w.ctx, "peer-1");
+    await onTurnEnded(w.ctx, { agent: { id: "peer-1" }, outcome: done }); // the same report fails the same way: no second notice
+    await w.ctx.router.flush();
+    expect(w.store.all().filter((e) => e.kind === "ops" && e.data.type === "report_failed")).toHaveLength(1);
+    expect(to(w, "lead-1", "could not commit or verify")).toHaveLength(1);
+    expect(to(w, "peer-1", "could not commit or verify")).toHaveLength(1);
+  });
+  it("names a timeout and tracked files the verify changed, to the Peer and the Lead", async () => {
+    const w = world({ limits: { verifyTimeoutSeconds: 42 } });
+    const real = w.ctx.run;
+    w.ctx.run = async (runner, wt, command, t) => (command.includes("test -f a.ts") ? { exitCode: null, timedOut: true, durationMs: 42_000, stdoutTail: "", stderrTail: "still running" } : real(runner, wt, command, t));
+    reportT1(w);
+    await onTurnEnded(w.ctx, { agent: { id: "peer-1" }, outcome: done });
+    expect(to(w, "peer-1", "Verify failed on")[0]!.text).toMatch(/\(timed out after 42 s\)/);
+    expect(to(w, "lead-1", "verify failed (timed out after 42 s) ✗")).toHaveLength(1);
+    const v = world();
+    const realV = v.ctx.run;
+    v.ctx.run = async (runner, wt, command, t) => { if (command.includes("test -f a.ts")) writeFileSync(join(wt, "README.md"), "rewritten by verify\n"); return realV(runner, wt, command, t); };
+    reportT1(v);
+    await onTurnEnded(v.ctx, { agent: { id: "peer-1" }, outcome: done });
+    expect(to(v, "peer-1", "Verify failed on")[0]!.text).toMatch(/\(verify changed tracked files: README\.md\)/);
+    expect(to(v, "lead-1", "verify failed (verify changed tracked files: README.md) ✗")).toHaveLength(1);
+  });
+  it("does not take a challenge's repro exit code for the task's verify on the same commit", async () => {
+    const w = world();
+    reportT1(w, "b.ts"); // verify wants a.ts: exit 1
+    w.store.append({ feature: "cache", kind: "challenge", by_role: "peer-impl", by_agent: "peer-1", idPrefix: "C", refs: ["T1"], data: { target: "T1", level: "plan", claim: "c", evidence: "e", repro_command: "exit 7", task: "T1" } });
+    await onTurnEnded(w.ctx, { agent: { id: "peer-1" }, outcome: done });
+    expect(w.store.all().some((e) => e.kind === "evidence" && e.data.scope === "challenge" && e.data.exitCode === 7)).toBe(true);
+    expect(to(w, "peer-1", "Verify failed on")[0]!.text).toMatch(/\(exit 1\)/);
   });
 });
 

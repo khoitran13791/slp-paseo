@@ -737,6 +737,32 @@ describe("ship plan, ship.openPr auto and the pushed event (rev 5.14)", () => {
     expect((await gh.run(() => r.call(r.sup, "slp_ship", { feature: "cache", quote: "ship" }))).text).toMatch(/^Already shipped [0-9a-f]{7}: https:\/\/github\.com\/o\/r\/pull\/7; nothing to do\./);
     expect(r.events().filter((e) => e.kind === "shipped")).toHaveLength(1);
   });
+  it("ends a pushed feature without a PR only with without_pr and words the human sent after the push (rev 5.15, smoke S3)", async () => {
+    const r = await withLeadAndPlan();
+    dropAll(r);
+    r.ctx.config.ship.openPr = true;
+    const gh = fakeGh(r.home);
+    writeFileSync(join(gh.dir, "fail-create"), "");
+    expect((await r.call(r.sup, "slp_ship_package", { feature: "cache", summary: "s" })).isError).toBeFalsy();
+    await r.human("ship");
+    // Before anything was pushed, without_pr is refused and pushes nothing.
+    expect(await gh.run(() => r.call(r.sup, "slp_ship", { feature: "cache", quote: "ship", without_pr: true }))).toMatchObject({ isError: true, text: expect.stringMatching(/without_pr is only for a feature whose branch was pushed/) });
+    expect(sh(r.origin, "git", ["branch", "--list", "feat/cache"])).toBe("");
+    const failed = await gh.run(() => r.call(r.sup, "slp_ship", { feature: "cache", quote: "ship" }));
+    expect(failed.text).toMatch(/gh pr create failed: GraphQL: boom[\s\S]*without_pr: true and their words/);
+    // Words from before the push do not count.
+    expect(await gh.run(() => r.call(r.sup, "slp_ship", { feature: "cache", quote: "ship", without_pr: true }))).toMatchObject({ isError: true, text: expect.stringMatching(/^ship without a PR refused: no message from the human after/) });
+    await r.human("A. Dừng ở đây, mình tự merge.");
+    const out = await gh.run(() => r.call(r.sup, "slp_ship", { feature: "cache", quote: "Dừng ở đây", without_pr: true }));
+    expect(out.text).toMatch(/^Shipped without a PR, as the human decided: feat\/cache @ [0-9a-f]{7} is on origin\./);
+    const head = headOf(r.lead.worktree!);
+    expect(r.events().slice(-2)).toMatchObject([
+      { kind: "human_decision", data: { decides: "ship_without_pr", target: head, quote: "Dừng ở đây" } },
+      { kind: "shipped", data: { commit: head, pr: null, pushed: true, withoutPr: true } },
+    ]);
+    expect(gh.log().filter((c) => c.startsWith("pr create"))).toHaveLength(1);
+    expect(deriveFeature("cache", r.events()).pushedNotShipped).toBeNull();
+  });
   it("reminds the Supervisor, not the human, when the push worked and the PR did not, and shows it in the watch pack (review fix 3)", async () => {
     const r = await withLeadAndPlan();
     dropAll(r);

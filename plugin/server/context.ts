@@ -113,8 +113,8 @@ export function routeFrom(ctx: Ctx, from: Identity, to: Address, text: string, m
   void ctx.router.flush().catch((e) => ctx.log("router flush failed", e));
 }
 
-export function notify(ctx: Ctx, to: Address, text: string): void {
-  ctx.router.enqueue(to, `[SLP plugin] ${text}`);
+export function notify(ctx: Ctx, to: Address, text: string, opts: { key?: string } = {}): void {
+  ctx.router.enqueue(to, `[SLP plugin] ${text}`, opts);
   void ctx.router.flush().catch((e) => ctx.log("router flush failed", e));
 }
 

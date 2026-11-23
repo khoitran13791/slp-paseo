@@ -10,7 +10,7 @@ import type { Identity } from "../identity";
 import type { ToolDef } from "../mcp/server";
 import { contractQueues, contractsOf, holderOf, isContract } from "../planCheck";
 import { leadKickoff, reviewBrief, taskBrief } from "../prompts";
-import { verifyShipApproval } from "../quote";
+import { findHumanQuote, messageUsed, verifyShipApproval } from "../quote";
 import { missingProfileError, normalizeModel, providerString, type Role } from "../roles";
 import { acceptanceBlockers, deriveFeature, taskDef, type FeatureState } from "../store/derive";
 import { defineTool, ToolError } from "./define";
@@ -402,9 +402,9 @@ export function workTools(ctx: Ctx): ToolDef[] {
       },
     }),
     defineTool({
-      name: "slp_ship", description: 'Do what the latest ship package\'s "On approval" line says (push the feature branch, open a PR, or leave the branch in the repo), only after the human approved that package. Called again, it does only what is still missing.',
+      name: "slp_ship", description: 'Do what the latest ship package\'s "On approval" line says (push the feature branch, open a PR, or leave the branch in the repo), only after the human approved that package. Called again, it does only what is still missing. With without_pr, after the branch was pushed and the PR could not be opened, it ends the feature without a PR, if the human said so.',
       roles: ["supervisor"],
-      input: z.object({ feature: SLUG.optional(), quote: z.string() }),
+      input: z.object({ feature: SLUG.optional(), quote: z.string(), without_pr: z.boolean().optional().describe("Only after a push whose PR failed, when the human decided to go on without a PR; quote their words") }),
       async run(who, a) {
         await syncHumanMessages(ctx, who); // the approval usually arrives in this very turn
         const feature = requireFeature(who, a.feature);
@@ -436,6 +436,18 @@ export function workTools(ctx: Ctx): ToolDef[] {
         const blockers = acceptanceBlockers(deriveFeature(feature, events), events, head);
         if (blockers.length) throw new ToolError(`ship refused, not ready any more:\n${blockers.map((b) => `- ${b}`).join("\n")}`);
         if (!plan) throw new ToolError("ship refused: no ship package"); // verifyShipApproval already says so
+        // Rev 5.15 (smoke S3): the PR cannot be opened (origin is not on GitHub, say) and the human chose to stop without one. Their words
+        // must come after the push; the decision only ends the feature, the branch is already out.
+        let withoutPr = false;
+        if (a.without_pr) {
+          const pushed = done("pushed");
+          if (!plan.pr || !pushed) throw new ToolError("without_pr is only for a feature whose branch was pushed and whose PR could not be opened; call slp_ship without it");
+          const q = findHumanQuote(humanMessagesFor(ctx, who), { agentId: who.agentId!, quote: a.quote, after: pushed.ts });
+          if (!q.ok) throw new ToolError(`ship without a PR refused: ${q.reason}`);
+          if (messageUsed(events, q.messageId, "ship_without_pr", head)) throw new ToolError("ship without a PR refused: that message already backs another decision; ask the human about the PR separately");
+          appendAs(ctx, who, feature, { kind: "human_decision", data: { decides: "ship_without_pr", target: head, quote: a.quote, messageSeq: q.seq, messageId: q.messageId } });
+          withoutPr = true;
+        }
         // Before the push: for a feature from before rev 5.11 this fetches and can fail, and then nothing may be pushed yet (final review M4).
         const prBase = plan.pr ? stripRemote(featureBase(ctx, who.project, feature), remote) : null;
         if (ok && !decided) appendAs(ctx, who, feature, { kind: "human_decision", data: { decides: "approve_ship", target: head, quote: a.quote, messageSeq: ok.seq, messageId: ok.messageId } });
@@ -445,7 +457,7 @@ export function workTools(ctx: Ctx): ToolDef[] {
         }
         let pr: string | null = null;
         let prError: string | null = null;
-        if (plan.pr) {
+        if (plan.pr && !withoutPr) {
           const title = String(events.find((e) => e.kind === "brief")?.data.title ?? feature);
           // A retry after a crash between "gh pr create" and the shipped event finds the PR instead of failing on it (review Codex 2026-10-22).
           const existing = spawnSync("gh", ["pr", "view", branch, "--json", "url,state", "--jq", 'select(.state == "OPEN") | .url'], { cwd: repo, encoding: "utf8", timeout: 120_000 });
@@ -455,11 +467,11 @@ export function workTools(ctx: Ctx): ToolDef[] {
             // A missing or hung gh has no exit status and no stderr: say why instead of throwing a TypeError.
             if (r.status !== 0) {
               prError = (r.stderr ?? "").trim() || r.error?.message || `exit ${r.status}`;
-              if (ctx.config.ship.openPr !== "auto") throw new ToolError(`pushed ${branch}, but gh pr create failed: ${prError}. Fix gh and call slp_ship again: it opens the PR only, it does not push again.`);
+              if (ctx.config.ship.openPr !== "auto") throw new ToolError(`pushed ${branch}, but gh pr create failed: ${prError}. Fix gh and call slp_ship again: it opens the PR only, it does not push again. If the PR cannot be opened here (the remote is not on GitHub) and the human decides to go on without one, call slp_ship with without_pr: true and their words.`);
             } else pr = r.stdout.trim();
           }
         }
-        appendPlugin(ctx, who.project, feature, { kind: "shipped", data: { commit: head, pr, pushed: plan.push, ...(prError ? { prError } : {}) } });
+        appendPlugin(ctx, who.project, feature, { kind: "shipped", data: { commit: head, pr, pushed: plan.push, ...(prError ? { prError } : {}), ...(withoutPr ? { withoutPr: true } : {}) } });
         releaseContracts(ctx, who.project, feature);
         const where = pr ? ` (${pr})` : plan.push ? "" : ` locally: ${branch} stays in the repo, not pushed`;
         for (const other of ctx.stores.features(who.project).filter((f) => f !== feature)) {
@@ -468,6 +480,7 @@ export function workTools(ctx: Ctx): ToolDef[] {
           if (ctx.identities.current("supervisor", who.project, other)) notify(ctx, supervisorAddress(who.project, other), `Feature ${feature} shipped${where}; your Lead will merge main after the human merges it.`);
         }
         if (pr) return `Shipped: ${pr}. The human merges.`;
+        if (withoutPr) return `Shipped without a PR, as the human decided: ${branch} @ ${head.slice(0, 7)} is on ${remote}. The human merges it.`;
         if (prError) return `Pushed ${branch} @ ${head.slice(0, 7)} to ${remote}, but gh pr create failed: ${prError}. Shipped without a PR (ship.openPr is "auto"): tell the human to open the PR by hand.`;
         if (!plan.push) return `Shipped locally: ${branch} @ ${head.slice(0, 7)} stays in the repo (no remote "${remote}"); nothing was pushed. The human merges it.`;
         return `Pushed ${branch} @ ${head.slice(0, 7)}.`;

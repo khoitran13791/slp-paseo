@@ -13,7 +13,7 @@ export interface RouterDeps {
   /** behavior: null when the recipient is idle; otherwise how to treat its running turn. */
   send(agentId: string, text: string, messageId: string, behavior: "steer" | "interrupt" | null): Promise<void>;
   now(): Date;
-  /** A send to an agent whose status is `closed` failed: its runtime did not reopen (rev 5.14 review fix). The router has dropped its messages. */
+  /** A send to an agent whose status is `closed` or `error` failed: its runtime did not reopen (rev 5.14 review fix, rev 5.15). The router has dropped its messages. */
   onClosedSendFailed?(agentId: string, error: unknown): void;
   /** The queue file could not be written; the queue stays in memory and the next save retries. */
   onError?(error: unknown): void;
@@ -60,11 +60,20 @@ export class Router {
 
   /** Removes the undelivered messages whose address matches (a retired Peer's notices must not reach the next Peer of the task). Returns how many. */
   drop(match: (to: Address) => boolean): number {
+    return this.dropWhere((d) => match(d.to));
+  }
+
+  private dropWhere(match: (d: Delivery) => boolean): number {
     const before = this.state.queue.length;
-    this.state.queue = this.state.queue.filter((d) => !match(d.to));
+    this.state.queue = this.state.queue.filter((d) => !match(d));
     const dropped = before - this.state.queue.length;
     if (dropped) this.save();
     return dropped;
+  }
+
+  /** Removes the undelivered message with this key, if any (a nudge whose report or review has since counted, rev 5.15 smoke S4). */
+  dropKey(key: string): number {
+    return this.dropWhere((d) => d.key === key);
   }
 
   isPluginMessageId(id: string | null | undefined): boolean {
@@ -92,8 +101,10 @@ export class Router {
     let delivered = 0;
     for (const [agentId, items] of groups) {
       // A closed agent that still has an identity is one whose runtime Paseo released (rev 5.14, M-26): the message reopens it.
+      // An agent in `error` is one whose runtime crashed (a killed Codex app-server): a message restarts it too (rev 5.15, smoke S1).
       const raw = await this.deps.status(agentId);
-      const status = raw === "closed" ? "idle" : raw;
+      const reopens = raw === "closed" || raw === "error";
+      const status = reopens ? "idle" : raw;
       const urgent = items.some((d) => d.mode === "interrupt") ? "interrupt" : items.some((d) => d.mode === "steer") ? "steer" : null;
       if (status !== "idle" && !(status === "running" && urgent)) continue;
       try {
@@ -102,7 +113,7 @@ export class Router {
         this.state.queue = this.state.queue.filter((d) => !ids.has(d.id));
         delivered += items.length;
       } catch (error) {
-        if (raw === "closed" && this.deps.onClosedSendFailed) {
+        if (reopens && this.deps.onClosedSendFailed) {
           // Not reopened by the message: treat it as gone rather than retry forever (on Paseo 0.12 a dead agent can still have a saved session).
           const ids = new Set(items.map((d) => d.id));
           this.state.queue = this.state.queue.filter((d) => !ids.has(d.id));

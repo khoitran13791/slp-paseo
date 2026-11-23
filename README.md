@@ -101,7 +101,7 @@ All keys are optional; defaults are in [`plugin/server/config.ts`](plugin/server
 
 | Key | Default | Meaning |
 |---|---|---|
-| `ship.openPr` | `"auto"` | `"auto"`: push `feat/<slug>`, and open a PR with `gh` only when the remote is on github.com and `gh auth status` passes; otherwise push only, and the ship package says why. `true`: always push and open a PR (a `gh` failure is an error; calling ship again only retries the PR). `false`: push only. GitHub Enterprise needs `true` |
+| `ship.openPr` | `"auto"` | `"auto"`: push `feat/<slug>`, and open a PR with `gh` only when the remote is on github.com and `gh auth status` passes; otherwise push only, and the ship package says why. `true`: always push and open a PR (a `gh` failure is an error; calling ship again only retries the PR, and if no PR can be opened you can tell the Supervisor to finish without one). `false`: push only. GitHub Enterprise needs `true` |
 | `ship.remote` | `origin` | Where `feat/<slug>` is pushed. A repo without it runs in local mode |
 | `watch.intervalMinutes` | `15` | How often the Supervisor gets a status pack |
 | `limits.humanReminderMinutes` | `30` | When the Supervisor reminds you of a decision still waiting on you |
@@ -174,7 +174,9 @@ The plugin removes Peer and reviewer worktrees when a task is accepted. The Lead
 | Verify fails with "cannot verify: …" | The Codex sandbox runner failed. Check `codex --version` and `sandbox.runner` |
 | Verify or tests use the wrong Node | The daemon's `PATH` comes from a login shell. Check that `zsh -lc 'node --version'` prints 22 |
 | An approval is not accepted | Send a new message that is only the yes word, with nothing else in it. If you named a version (`duyệt v1`) and the Lead has written a newer spec since, the Supervisor shows you the new one first |
-| The digest says `Ship: pushed … PR not opened yet` | The push worked and `gh pr create` failed. Fix `gh` (`gh auth status`) and ask the Supervisor to ship again: it opens the PR without pushing again, and does not ask you to approve again. The Supervisor is also reminded after `limits.humanReminderMinutes` |
+| The digest says `Ship: pushed … PR not opened yet` | The push worked and `gh pr create` failed. Fix `gh` (`gh auth status`) and ask the Supervisor to ship again: it opens the PR without pushing again, and does not ask you to approve again. If a PR cannot be opened here (the remote is not on GitHub), tell the Supervisor to finish without a PR; it ends the feature with the branch already pushed. The Supervisor is also reminded after `limits.humanReminderMinutes` |
+| An agent stops with `401 OAuth access token has expired` | The Claude CLI that Paseo runs is logged out. Run `claude auth login` in a terminal, then send the agent any message |
+| An agent shows an error (its process crashed) | The plugin records `turn_failed` and delivers the next message to it, which restarts it: a Peer gets a nudge, and a Lead's crash is reported to the Supervisor. If a message to it fails, the plugin retires it and tells its parent to start a new one |
 | The app shows a stale card, timer or tab | **View → Reload** in the Paseo app |
 | An agent needs a reload | ⌘K → **Reload agent** in the app. `paseo agent reload` cannot find agents in background workspaces |
 

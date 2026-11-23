@@ -721,3 +721,57 @@ describe("report notices (T21 B-5, B-7)", () => {
     expect(nudge).not.toContain("slp_report");
   });
 });
+
+describe("rev 5.15: smoke 2026-11-22 fixes", () => {
+  it("records a failed turn, tells the Supervisor when it was the Lead's, and the next message restarts the agent in error (S1)", async () => {
+    const w = world();
+    w.paseo.statuses.set("lead-1", "error");
+    await onTurnEnded(w.ctx, { agent: { id: "lead-1" }, outcome: { kind: "failed", error: { message: "Codex app-server exited with code null and signal SIGKILL" } } });
+    expect(w.store.all().at(-1)).toMatchObject({ kind: "ops", data: { type: "turn_failed", agentId: "lead-1", role: "lead", error: expect.stringContaining("SIGKILL") } });
+    await w.ctx.router.flush();
+    expect(w.paseo.sent.filter((s) => s.agentId === "sup-1" && /lead of cache stopped with an error[\s\S]*next message to it restarts it/.test(s.text))).toHaveLength(1);
+    w.ctx.router.enqueue({ role: "lead", project: "demo", feature: "cache" }, "[SLP plugin] go on");
+    await w.ctx.router.flush();
+    expect(w.paseo.sent.filter((s) => s.agentId === "lead-1").map((s) => s.text)).toEqual(["[SLP plugin] go on"]);
+  });
+  it("nudges a Peer in error after a failed turn, and the nudge reaches it (S1)", async () => {
+    const w = world();
+    w.paseo.statuses.set("peer-1", "error");
+    writeFileSync(join(w.wt, "a.ts"), "x");
+    await onTurnEnded(w.ctx, { agent: { id: "peer-1" }, outcome: { kind: "failed", error: { message: "exited" } } });
+    await w.ctx.router.flush();
+    expect(w.store.all().some((e) => e.kind === "ops" && e.data.type === "turn_failed" && e.data.agentId === "peer-1")).toBe(true);
+    expect(w.paseo.sent.filter((s) => s.agentId === "peer-1" && s.text.includes("You ended your turn without slp_report"))).toHaveLength(1);
+  });
+  it("records a close the daemon could not be asked about, but tells nobody: quitting Paseo does that to every agent (S2)", async () => {
+    const w = world();
+    w.paseo.failRefresh.add("lead-1");
+    await onAgentClosed(w.ctx, "lead-1");
+    await w.ctx.router.flush();
+    expect(w.store.all().at(-1)).toMatchObject({ kind: "ops", data: { type: "agent_closed", agentId: "lead-1", resumable: null } });
+    expect(w.ctx.identities.byAgent("lead-1")).not.toBeNull();
+    expect(w.paseo.sent.filter((s) => s.agentId === "sup-1")).toEqual([]);
+    expect(w.ctx.router.pending()).toEqual([]);
+  });
+  it("drops a Peer's queued nudge once its report is committed (S4)", async () => {
+    const w = world();
+    w.paseo.statuses.set("peer-1", "running");
+    writeFileSync(join(w.wt, "a.ts"), "x");
+    await onTurnEnded(w.ctx, { agent: { id: "peer-1" }, outcome: done });
+    expect(w.ctx.router.pending().filter((p) => p.key === "nudge:peer-1")).toHaveLength(1);
+    w.store.append({ feature: "cache", kind: "report", by_role: "peer-impl", by_agent: "peer-1", data: { task: "T1", status: "done", message: "add a" } });
+    await onTurnEnded(w.ctx, { agent: { id: "peer-1" }, outcome: done, replay: true });
+    expect(w.store.all().some((e) => e.kind === "commit" && e.data.task === "T1")).toBe(true);
+    expect(w.ctx.router.pending().filter((p) => p.key === "nudge:peer-1")).toEqual([]);
+  });
+  it("sends no reminders for a feature with no agent left, and drops its queued messages once, with an event (S5)", async () => {
+    const w = world();
+    w.store.append({ feature: "cache", kind: "challenge", by_role: "peer-impl", by_agent: "peer-1", idPrefix: "C", data: { target: "T1", level: "plan" } }, new Date(Date.now() - 10 * 24 * 3600_000));
+    for (const i of [w.sup, w.lead, w.peer]) w.ctx.identities.retire(i.tokenHash);
+    w.ctx.router.enqueue({ role: "lead", project: "demo", feature: "cache" }, "[SLP plugin] C1 has waited");
+    await tick(w.ctx); await tick(w.ctx);
+    expect(w.ctx.router.pending()).toEqual([]);
+    expect(w.paseo.sent).toEqual([]);
+    expect(w.store.all().filter((e) => e.kind === "ops" && e.data.type === "messages_dropped").map((e) => e.data.count)).toEqual([1]);
+  });
+});

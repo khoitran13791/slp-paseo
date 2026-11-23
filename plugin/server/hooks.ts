@@ -91,6 +91,7 @@ async function afterPeerImplTurn(ctx: Ctx, ident: Identity, calledTool: boolean)
   };
   if (out?.outcome === "committed") {
     ctx.nudges.reset(ident.agentId!);
+    ctx.router.dropKey(nudgeKey(ident.agentId!));
     const flags = out.flags.outsideTouchSet.length ? ` Outside touch set: ${out.flags.outsideTouchSet.join(", ")}.` : "";
     const excluded = out.flags.excludedSensitive.length ? ` Excluded sensitive files: ${out.flags.excludedSensitive.join(", ")}.` : "";
     const protectedFiles = out.flags.excludedProtected.length ? ` Not committed (git hooks, paseo.json or agent settings; a human must change these): ${out.flags.excludedProtected.join(", ")}.` : "";
@@ -149,11 +150,14 @@ function failedAfterTurn(ctx: Ctx, ident: Identity, error: unknown): void {
   } catch (inner) { ctx.log(`could not record the failure after the turn of ${ident.agentId}`, inner); }
 }
 
+/** The key of an agent's "you ended your turn without reporting" nudge: dropped once its report or review counts (rev 5.15, smoke S4). */
+export const nudgeKey = (agentId: string): string => `nudge:${agentId}`;
+
 async function nudgeOrEscalate(ctx: Ctx, ident: Identity): Promise<void> {
   if (ctx.nudges.shouldNudge(ident.agentId!, ctx.config.limits.noReportNudges)) {
     // Each role's own report tool (rev 5.10 F4): a reviewer has slp_review, not slp_report.
     const finish = ident.role === "peer-review" ? "slp_review" : "slp_report";
-    notify(ctx, addressOf(ident), `You ended your turn without ${finish}, slp_challenge or slp_ask. Finish with one of them.`);
+    notify(ctx, addressOf(ident), `You ended your turn without ${finish}, slp_challenge or slp_ask. Finish with one of them.`, { key: nudgeKey(ident.agentId!) });
   } else {
     notify(ctx, leadAddress(ident.project, ident.feature!), `${ident.role} ${ident.task} stopped without reporting.`);
   }
@@ -166,7 +170,7 @@ async function afterReviewTurn(ctx: Ctx, ident: Identity, calledTool: boolean): 
     notify(ctx, leadAddress(ident.project, ident.feature!), `The reviewer of ${ident.task} changed tracked files; its review is invalid and it was stopped. Spawn a new reviewer.`);
     return;
   }
-  finalizeReview(ctx, ident); // the review counts, and reaches the Lead, only now
+  if (finalizeReview(ctx, ident)) ctx.router.dropKey(nudgeKey(ident.agentId!)); // the review counts, and reaches the Lead, only now
   // A reviewer reviews one commit; once its review counted, a later turn (a question from the human or the Lead) needs no tool (T21 B-7).
   const counted = ctx.stores.feature(ident.project, ident.feature!).all().some((e) => e.kind === "ops" && e.data.type === "review_checked" && e.data.agentId === ident.agentId);
   if (!calledTool && !counted) await nudgeOrEscalate(ctx, ident);
@@ -204,6 +208,7 @@ async function turnEnded(ctx: Ctx, ev: TurnEnded): Promise<void> {
   const items = (page.entries ?? []).map((e) => (e.item ?? e) as TimelineItemLike);
   const lastText = [...items].reverse().find((i) => i.type === "assistant_message")?.text ?? null;
   if (isLimitTurn(ev.outcome, lastText)) { await scheduleResume(ctx, ident); return; }
+  if (ev.outcome.kind === "failed") recordFailedTurn(ctx, ident, ev.outcome.error?.message ?? "");
   ctx.resumes.clear(ev.agent.id);
   ctx.pendingPermissions.delete(ev.agent.id);
   const lastCall = ctx.toolCalls.get(ev.agent.id);
@@ -215,6 +220,20 @@ async function turnEnded(ctx: Ctx, ev: TurnEnded): Promise<void> {
   } catch (error) { failedAfterTurn(ctx, ident, error); }
   if (ident.role === "supervisor" || ident.role === "lead") await maybeAskForCheckpoint(ctx, ident);
   await ctx.router.flush();
+}
+
+/**
+ * Rev 5.15 (smoke S1): a turn that failed (the runtime crashed, e.g. a killed Codex app-server) leaves the agent in `error`. The router
+ * now delivers to it, and that message restarts it. Record the failure; a Peer gets the usual nudge, a Lead's failure reaches the Supervisor.
+ */
+function recordFailedTurn(ctx: Ctx, ident: Identity, message: string): void {
+  if (!ident.feature) return;
+  const error = message.slice(0, 500);
+  const who = `${ident.role}${ident.task ? ` ${ident.task}` : ""}`;
+  try {
+    appendPlugin(ctx, ident.project, ident.feature, { kind: "ops", data: { type: "turn_failed", agentId: ident.agentId, role: ident.role, task: ident.task, error, summary: `${who}: turn failed${error ? `: ${error.slice(0, 120)}` : ""}` } });
+  } catch (e) { ctx.log(`could not record the failed turn of ${ident.agentId}`, e); }
+  if (ident.role === "lead") notify(ctx, supervisorAddress(ident.project, ident.feature), `The lead of ${ident.feature} stopped with an error${error ? ` (${error})` : ""}. Your next message to it restarts it; if that fails, the plugin retires it and tells you.`);
 }
 
 /** `defer` means the plugin does not decide: the request stays pending in the app for the human. */
@@ -277,18 +296,21 @@ export async function onAgentClosed(ctx: Ctx, agentId: string): Promise<void> {
   const what = resumable ? "runtime released; the next message reopens it" : resumable === false ? "gone" : "the daemon could not be asked; kept";
   appendPlugin(ctx, ident.project, ident.feature, { kind: "ops", data: { type: "agent_closed", agentId, role: ident.role, task: ident.task, resumable, summary: `${ident.role}${ident.task ? ` ${ident.task}` : ""} closed: ${what}` } });
   if (presence === "gone") { retireLost(ctx, ident); return; }
+  // Rev 5.15 (smoke S2): unknown is what quitting Paseo gives every agent at once. The reconcile after the restart checks each one, so a
+  // notice now would only cost each Supervisor a turn.
+  if (presence === "unknown") return;
   // Kept: the parent hears it, because on Paseo 0.12 a crashed agent can look the same, and a human may have closed it to stop it.
   if (!ident.feature) return;
-  if (ident.role === "peer-impl" || ident.role === "peer-review") notify(ctx, leadAddress(ident.project, ident.feature), `The runtime of ${ident.role} ${ident.task} closed (${resumable ? "its session is saved" : "the daemon could not be asked"}). The next message should reopen it; if a message to it fails, the plugin retires it and tells you. If it does not answer, slp_release ${ident.task} and spawn a new Peer.`);
-  if (ident.role === "lead") notify(ctx, supervisorAddress(ident.project, ident.feature), `The runtime of the lead of ${ident.feature} closed (${resumable ? "its session is saved" : "the daemon could not be asked"}). The next message should reopen it; if a message to it fails, the plugin retires it and tells you, and you start a new Lead with slp_spawn {role: "lead"}.`);
+  if (ident.role === "peer-impl" || ident.role === "peer-review") notify(ctx, leadAddress(ident.project, ident.feature), `The runtime of ${ident.role} ${ident.task} closed (its session is saved). The next message should reopen it; if a message to it fails, the plugin retires it and tells you. If it does not answer, slp_release ${ident.task} and spawn a new Peer.`);
+  if (ident.role === "lead") notify(ctx, supervisorAddress(ident.project, ident.feature), `The runtime of the lead of ${ident.feature} closed (its session is saved). The next message should reopen it; if a message to it fails, the plugin retires it and tells you, and you start a new Lead with slp_spawn {role: "lead"}.`);
 }
 
-/** The router could not deliver to an agent whose status is `closed`: its runtime did not reopen, so it is gone (rev 5.14 review fix). */
+/** The router could not deliver to an agent whose status is `closed` or `error`: its runtime did not restart, so it is gone (rev 5.14 review fix, rev 5.15). */
 export function onClosedSendFailed(ctx: Ctx, agentId: string, error: unknown): void {
   const ident = ctx.identities.byAgent(agentId);
   if (!ident) return;
   try {
-    appendPlugin(ctx, ident.project, ident.feature, { kind: "ops", data: { type: "agent_closed", agentId, role: ident.role, task: ident.task, resumable: false, error: String(error).slice(0, 500), summary: `${ident.role}${ident.task ? ` ${ident.task}` : ""} closed and did not reopen on a message` } });
+    appendPlugin(ctx, ident.project, ident.feature, { kind: "ops", data: { type: "agent_closed", agentId, role: ident.role, task: ident.task, resumable: false, error: String(error).slice(0, 500), summary: `${ident.role}${ident.task ? ` ${ident.task}` : ""} closed or crashed and did not restart on a message` } });
   } catch (e) { ctx.log(`could not record that ${agentId} did not reopen`, e); }
   retireLost(ctx, ident);
 }
@@ -322,6 +344,13 @@ async function tickOnce(ctx: Ctx): Promise<void> {
     for (const feature of ctx.stores.features(project)) {
       // One feature's unreadable log must not stop the other features' nudges, the watch tick or the router flush.
       try {
+        // Rev 5.15 (smoke S5): no agent of the feature is left (abandoned, or every agent gone). Nobody can act on a reminder, and the
+        // queue would keep its messages forever; a Supervisor that takes the feature over reads its state instead.
+        if (!ctx.identities.active(project).some((i) => i.feature === feature && i.agentId)) {
+          const dropped = ctx.router.drop((to) => to.project === project && to.feature === feature);
+          if (dropped) appendPlugin(ctx, project, feature, { kind: "ops", data: { type: "messages_dropped", count: dropped, summary: `${dropped} message(s) dropped: no agent of ${feature} is left` } });
+          continue;
+        }
         const st = deriveFeature(feature, ctx.stores.feature(project, feature).all());
         for (const c of st.challenges.values()) {
           if (!c.open || c.byRole === "supervisor") continue;

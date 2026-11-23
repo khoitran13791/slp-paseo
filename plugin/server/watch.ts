@@ -131,7 +131,7 @@ export function supervisorWaits(ctx: Ctx, project: string, feature: string, now:
   if (st.halted || !p) return [];
   const m = minutes(Date.parse(p.ts), now);
   if (m < ctx.config.limits.humanReminderMinutes) return [];
-  return [{ key: `${project}/${feature}/pushed:${p.commit}`, what: `${p.branch} was pushed (${p.commit.slice(0, 7)}) but no PR is open, so ${feature} is not shipped and keeps its contracts: fix gh (gh auth status), then call slp_ship again; it opens the PR only. Do not ask the human to approve again`, minutes: m }];
+  return [{ key: `${project}/${feature}/pushed:${p.commit}`, what: `${p.branch} was pushed (${p.commit.slice(0, 7)}) but no PR is open, so ${feature} is not shipped and keeps its contracts: fix gh (gh auth status), then call slp_ship again; it opens the PR only. Do not ask the human to approve again. If the PR cannot be opened here (the remote is not on GitHub), ask the human whether to go on without one; if they say so, call slp_ship with without_pr: true and their words`, minutes: m }];
 }
 
 async function agentPack(ctx: Ctx, ident: Identity, now: Date): Promise<string[]> {
@@ -179,7 +179,7 @@ export async function buildPack(ctx: Ctx, project: string, feature: string, tick
   for (const a of watchedAgents(ctx, project, feature)) parts.push((await agentPack(ctx, a, now)).join("\n"));
   const events = ctx.stores.feature(project, feature).all();
   const own = deriveFeature(feature, events).pushedNotShipped;
-  if (own) parts.push(["## Waiting on you (Supervisor)", `- ${own.branch} was pushed (${own.commit.slice(0, 7)}) but no PR is open: fix gh, then call slp_ship again (it opens the PR only; do not ask the human to approve again)`].join("\n"));
+  if (own) parts.push(["## Waiting on you (Supervisor)", `- ${own.branch} was pushed (${own.commit.slice(0, 7)}) but no PR is open: fix gh, then call slp_ship again (it opens the PR only; do not ask the human to approve again), or, if the human decided to go on without a PR, call slp_ship with without_pr: true and their words`].join("\n"));
   const waiting = waitingForLead(events, feature, now);
   if (waiting.length) parts.push(["## Waiting for the Lead's decision", ...waiting].join("\n"));
   const open = openItems(events);

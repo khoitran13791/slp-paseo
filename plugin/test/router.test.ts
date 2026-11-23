@@ -73,6 +73,27 @@ describe("Router", () => {
     expect(failed).toEqual(["lead-a"]);
     expect(r.pending().map((d) => [d.text, d.attempts])).toEqual([["to an idle lead", 1]]);
   });
+  it("delivers to an agent in error like a closed one, and hands it to onClosedSendFailed when that fails (rev 5.15, smoke S1)", async () => {
+    const file = join(tmpDir(), "router.json"); const statuses = new Map([["lead-a", "error"]]); const sent: Array<[string, string, string]> = [];
+    const r = make(file, statuses, sent);
+    r.enqueue({ role: "lead", project: "p", feature: "a" }, "restart");
+    expect(await r.flush()).toBe(1);
+    expect(sent.map(([a, t]) => [a, t])).toEqual([["lead-a", "restart"]]);
+    const failed: string[] = [];
+    const r2 = new Router({ file: join(tmpDir(), "router.json"), now: () => new Date(), resolve: (to) => `${to.role}-${to.feature}`, status: async () => "error", send: async () => { throw new Error("no runtime"); }, onClosedSendFailed: (a) => { failed.push(a); } });
+    r2.enqueue({ role: "lead", project: "p", feature: "a" }, "restart");
+    expect(await r2.flush()).toBe(0);
+    expect(failed).toEqual(["lead-a"]);
+    expect(r2.pending()).toEqual([]);
+  });
+  it("dropKey removes only the undelivered message with that key (rev 5.15, smoke S4)", () => {
+    const r = make(join(tmpDir(), "router.json"), new Map(), []);
+    r.enqueue({ role: "lead", project: "p", feature: "a" }, "nudge", { key: "nudge:x" });
+    r.enqueue({ role: "lead", project: "p", feature: "a" }, "other");
+    expect(r.dropKey("nudge:x")).toBe(1);
+    expect(r.dropKey("nudge:x")).toBe(0);
+    expect(r.pending().map((d) => d.text)).toEqual(["other"]);
+  });
   it("survives a restart: the queue is persisted; plugin ids are recognised by their prefix", async () => {
     const file = join(tmpDir(), "router.json"); const sent: Array<[string, string, string]> = [];
     const r1 = make(file, new Map(), sent);

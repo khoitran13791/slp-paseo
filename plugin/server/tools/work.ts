@@ -456,7 +456,9 @@ export function workTools(ctx: Ctx): ToolDef[] {
           appendPlugin(ctx, who.project, feature, { kind: "pushed", data: { commit: head, branch, remote } });
         }
         let pr: string | null = null;
-        let prError: string | null = null;
+        // Without a PR, the shipped event keeps why the PR failed (live check 2026-11-24: the gh error was in no event).
+        const lastPrError = [...events].reverse().find((e) => e.kind === "ops" && e.data.type === "pr_failed" && e.data.commit === head)?.data.error;
+        let prError: string | null = withoutPr && typeof lastPrError === "string" ? lastPrError : null;
         if (plan.pr && !withoutPr) {
           const title = String(events.find((e) => e.kind === "brief")?.data.title ?? feature);
           // A retry after a crash between "gh pr create" and the shipped event finds the PR instead of failing on it (review Codex 2026-10-22).
@@ -467,7 +469,10 @@ export function workTools(ctx: Ctx): ToolDef[] {
             // A missing or hung gh has no exit status and no stderr: say why instead of throwing a TypeError.
             if (r.status !== 0) {
               prError = (r.stderr ?? "").trim() || r.error?.message || `exit ${r.status}`;
-              if (ctx.config.ship.openPr !== "auto") throw new ToolError(`pushed ${branch}, but gh pr create failed: ${prError}. Fix gh and call slp_ship again: it opens the PR only, it does not push again. If the PR cannot be opened here (the remote is not on GitHub) and the human decides to go on without one, call slp_ship with without_pr: true and their words.`);
+              if (ctx.config.ship.openPr !== "auto") {
+                appendPlugin(ctx, who.project, feature, { kind: "ops", data: { type: "pr_failed", commit: head, branch, error: prError, summary: `gh pr create failed for ${branch}: ${prError}` } });
+                throw new ToolError(`pushed ${branch}, but gh pr create failed: ${prError}. Fix gh and call slp_ship again: it opens the PR only, it does not push again. If the PR cannot be opened here (the remote is not on GitHub) and the human decides to go on without one, call slp_ship with without_pr: true and their words.`);
+              }
             } else pr = r.stdout.trim();
           }
         }

@@ -719,7 +719,10 @@ describe("ship plan, ship.openPr auto and the pushed event (rev 5.14)", () => {
     expect(failed).toMatchObject({ isError: true, text: expect.stringMatching(/pushed feat\/cache, but gh pr create failed: GraphQL: boom/) });
     const head = headOf(r.lead.worktree!);
     expect(sh(r.origin, "git", ["rev-parse", "feat/cache"])).toBe(head);
-    expect(r.events().at(-1)).toMatchObject({ kind: "pushed", data: { commit: head, branch: "feat/cache", remote: "origin" } });
+    expect(r.events().slice(-2)).toMatchObject([
+      { kind: "pushed", data: { commit: head, branch: "feat/cache", remote: "origin" } },
+      { kind: "ops", data: { type: "pr_failed", commit: head, error: expect.stringMatching(/GraphQL: boom/) } },
+    ]);
     const st = deriveFeature("cache", r.events());
     expect(st.waitingOnHuman.some((w) => w.startsWith("approve ship"))).toBe(false);
     expect(readFileSync(join(r.ctx.stores.featureDir("demo", "cache"), "digest.md"), "utf8")).toContain(`Ship: pushed ${head.slice(0, 7)} to origin, PR not opened yet`);
@@ -758,8 +761,9 @@ describe("ship plan, ship.openPr auto and the pushed event (rev 5.14)", () => {
     const head = headOf(r.lead.worktree!);
     expect(r.events().slice(-2)).toMatchObject([
       { kind: "human_decision", data: { decides: "ship_without_pr", target: head, quote: "Dừng ở đây" } },
-      { kind: "shipped", data: { commit: head, pr: null, pushed: true, withoutPr: true } },
+      { kind: "shipped", data: { commit: head, pr: null, pushed: true, withoutPr: true, prError: expect.stringMatching(/GraphQL: boom/) } },
     ]);
+    expect(r.events().filter((e) => e.kind === "ops" && e.data.type === "pr_failed")).toMatchObject([{ data: { commit: head, branch: "feat/cache", error: expect.stringMatching(/GraphQL: boom/) } }]);
     expect(gh.log().filter((c) => c.startsWith("pr create"))).toHaveLength(1);
     expect(deriveFeature("cache", r.events()).pushedNotShipped).toBeNull();
   });

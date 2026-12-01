@@ -26,13 +26,17 @@ export interface AgentConfigDeps {
 
 const asRecord = (v: unknown): Record<string, unknown> => (v && typeof v === "object" ? (v as Record<string, unknown>) : {});
 
-/** What a Claude Supervisor or Lead may reach beyond its cwd (spec §4 rev 5.16). `root`: the repo root (Supervisor) or the worktree (Lead). */
-export interface HostScope { root: string; domains: string[]; caches: string[]; secretFiles: string[]; protectedPaths: string[]; worktreeRoot: string }
+/**
+ * What a Claude Supervisor or Lead may reach beyond its cwd (spec §4 rev 5.16). `root`: the repo root (Supervisor) or the worktree (Lead).
+ * `secretRoots`: `root` and the registered repo's main checkout, where the human's real .env lives (final review C1).
+ */
+export interface HostScope { root: string; secretRoots: string[]; domains: string[]; caches: string[]; secretFiles: string[]; protectedPaths: string[]; worktreeRoot: string }
 
-export function hostScope(root: string, config: SlpConfig, worktreeRoot: string): HostScope {
+export function hostScope(root: string, config: SlpConfig, worktreeRoot: string, repo: string = root): HostScope {
   const files = trackedFiles(root);
   const reach = detectRegistries(files, config.sandbox.registryDomains);
-  return { root, ...reach, secretFiles: secretFilesIn(root), protectedPaths: protectedPathsIn(root, files, hooksPathOf(root)), worktreeRoot };
+  const secretRoots = [...new Set([root, repo])];
+  return { root, secretRoots, ...reach, secretFiles: [...new Set(secretRoots.flatMap(secretFilesIn))], protectedPaths: protectedPathsIn(root, files, hooksPathOf(root)), worktreeRoot };
 }
 
 export function claudeSandbox(ident: Identity, config: SlpConfig, cwd: string, stateDirs: string[], scope?: HostScope): Record<string, unknown> {
@@ -75,7 +79,7 @@ export function claudeDenyRules(scope: HostScope, hardDeny: readonly string[]): 
     ...hardDeny.flatMap((d) => [`Read(${a(d)})`, `Read(${a(d)}/**)`, `Edit(${a(d)})`, `Edit(${a(d)}/**)`]),
     `Edit(${a(scope.worktreeRoot)}/**)`,
     ...scope.secretFiles.flatMap((f) => [`Read(${a(f)})`, `Edit(${a(f)})`]),
-    ...SECRET_GLOBS.flatMap((g) => [`Read(${a(scope.root)}/**/${g})`, `Edit(${a(scope.root)}/**/${g})`]),
+    ...scope.secretRoots.flatMap((r) => SECRET_GLOBS.flatMap((g) => [`Read(${a(r)}/**/${g})`, `Edit(${a(r)}/**/${g})`])),
     // Claude Code also puts Edit deny rules into the sandbox's denyWrite, so `.git/**` would stop the Supervisor's own git
     // commit/merge in the main checkout (spec §4: allowed by mode). Only the parts of .git that run code or reach SLP worktrees.
     ...[".git/hooks", ".git/worktrees", ".git/modules"].flatMap((d) => [`Edit(${a(join(scope.root, d))})`, `Edit(${a(join(scope.root, d))}/**)`]),
@@ -219,8 +223,9 @@ export function transformCreate(req: CreateRequest, deps: AgentConfigDeps): Crea
   const base = asRecord(req.config.providerOptions);
   const hostRole = vendor === "claude" && (role === "supervisor" || role === "lead");
   // A Supervisor may start in a subfolder (spec §7.4); its host sandbox and rules use the repo root. A failing git call here fails create (closed).
-  const scopeRoot = role === "supervisor" ? deps.projects.get(ident.project)?.repo ?? cwd : cwd;
-  const scope = hostRole ? hostScope(scopeRoot, deps.config, deps.worktreeRoot) : undefined;
+  const repo = deps.projects.get(ident.project)?.repo ?? cwd;
+  const scopeRoot = role === "supervisor" ? repo : cwd;
+  const scope = hostRole ? hostScope(scopeRoot, deps.config, deps.worktreeRoot, repo) : undefined;
   const hardDeny = [...new Set([...deps.stateDirs, ...deps.config.sandbox.denyRead.map(expandHome)])];
   const settings = asRecord(base.settings);
   const perms = asRecord(settings.permissions);

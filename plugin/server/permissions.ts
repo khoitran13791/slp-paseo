@@ -264,6 +264,8 @@ function decideCore(req: PermissionLike, ident: Identity | null, opts: Permissio
     // Glob's pattern can name its own root ("/home/u/.paseo/**", "../x"); only a relative pattern without ".." stays under `path` (review Codex 2026-10-23).
     const pattern = name === "Glob" && typeof req.input?.pattern === "string" ? req.input.pattern : "";
     if (pattern && (isAbsolute(pattern) || pattern.startsWith("~") || pattern.split(/[\\/]+/).includes(".."))) return { action: "defer", reason: `Glob: pattern ${pattern.slice(0, 80)} reaches outside` };
+    // Every role (final review C1): the repo's .env and keys stay unread, also through a symlink with a harmless name. Templates pass.
+    if (targets.some((t) => isSensitivePath(t) || isSensitivePath(resolveExisting(expand(t), realpath)))) return { action: "deny", message: "SLP: secret files are off limits." };
     if (roots.length && targets.every(insideRoots)) return { action: "allow" };
     return { action: "defer", reason: `${name}: outside the project` };
   }

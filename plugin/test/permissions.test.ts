@@ -165,9 +165,20 @@ describe("decidePermission rev 5.9", () => {
   });
   it("does not allow a read that escapes the worktree through a symlink", () => {
     const root = tmpDir(); const wt = join(root, "wt"); const outside = join(root, "secret");
-    mkdirSync(wt); mkdirSync(outside); writeFileSync(join(outside, "id_rsa"), "x"); symlinkSync(outside, join(wt, "escape"));
+    mkdirSync(wt); mkdirSync(outside); writeFileSync(join(outside, "notes.txt"), "x"); symlinkSync(outside, join(wt, "escape"));
     const opts = { deniedRoots: [], vendor: "claude" as const, readRoots: [wt] };
-    expect(decidePermission({ id: "r", name: "Read", input: { file_path: join(wt, "escape", "id_rsa") } }, ident("lead", wt), opts).action).toBe("defer");
+    expect(decidePermission({ id: "r", name: "Read", input: { file_path: join(wt, "escape", "notes.txt") } }, ident("lead", wt), opts).action).toBe("defer");
+  });
+  it("denies every role's read of a secret file inside the repo, env templates still allowed (C1)", () => {
+    for (const role of ["lead", "supervisor", "peer-impl"] as const) {
+      expect(decidePermission({ id: "r", name: "Read", input: { file_path: "/repo/.env" } }, ident(role, "/wts/p/feat"), claude), role).toMatchObject({ action: "deny" });
+    }
+    expect(decidePermission({ id: "r", name: "Grep", input: { path: "/wts/p/feat/config/server.key", pattern: "x" } }, ident("lead", "/wts/p/feat"), claude)).toMatchObject({ action: "deny" });
+    expect(decidePermission({ id: "r", name: "Read", input: { file_path: "/repo/.env.example" } }, ident("lead", "/wts/p/feat"), claude)).toEqual({ action: "allow" });
+  });
+  it("denies a read that reaches a secret file through a symlink with a harmless name (C1)", () => {
+    const root = tmpDir(); writeFileSync(join(root, ".env"), "K=1\n"); symlinkSync(join(root, ".env"), join(root, "notes.txt"));
+    expect(decidePermission({ id: "r", name: "Read", input: { file_path: join(root, "notes.txt") } }, ident("lead", root), { deniedRoots: [], vendor: "claude", readRoots: [root] })).toMatchObject({ action: "deny" });
   });
 });
 

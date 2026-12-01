@@ -263,6 +263,7 @@ describe("rev 5.16 host scope", () => {
   it("keeps forcing default for the Lead and gives it registries, caches and deny rules but no write to its worktree", () => {
     const { d, repo, identities } = deps();
     writeFileSync(join(repo, "package.json"), "{}\n"); sh(repo, "git", ["add", "."]); sh(repo, "git", ["commit", "-qm", "pkg"]);
+    writeFileSync(join(repo, ".env"), "K=1\n"); // the human's real keys live in the main checkout, not the Lead's worktree (C1)
     const wt = worktree(repo, "feat/f");
     const { token } = identities.mint({ role: "lead", project: "demo", feature: "f", task: null, reviewCommit: null, parentAgentId: "sup" });
     d.projects.register(repo);
@@ -271,7 +272,9 @@ describe("rev 5.16 host scope", () => {
     const po = out.config.providerOptions as { sandbox: Record<string, any>; settings: { permissions: { deny: string[] } } };
     expect(po.sandbox.filesystem.denyWrite).toEqual(expect.arrayContaining([realpathSync(wt), ...STATE]));
     expect(po.sandbox.network).toEqual({ allowedDomains: ["registry.npmjs.org", "registry.yarnpkg.com"], allowLocalBinding: false, strictAllowlist: true });
-    expect(po.settings.permissions.deny.length).toBeGreaterThan(0);
+    const root = d.projects.get("demo")!.repo;
+    expect(po.sandbox.filesystem.denyRead).toContain(join(root, ".env"));
+    expect(po.settings.permissions.deny).toEqual(expect.arrayContaining([`Read(/${root}/**/.env)`, `Edit(/${root}/**/.env)`, `Read(/${join(root, ".env")})`, `Read(/${realpathSync(wt)}/**/.env)`, `Read(/${STATE[0]}/**)`, `Edit(//home/u/.slp-worktrees/**)`]));
   });
   it("leaves the Peer-impl sandbox as before rev 5.16", () => {
     const sb = claudeSandbox({ ...ident("peer-impl") }, parseSlpConfig({}), "/w", STATE) as Record<string, any>;

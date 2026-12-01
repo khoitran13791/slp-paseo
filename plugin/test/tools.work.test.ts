@@ -852,3 +852,30 @@ describe("slp_checkpoint", () => {
     expect(existsSync(join(r.ctx.stores.featureDir("demo", "cache"), "checkpoint-supervisor.md"))).toBe(true);
   });
 });
+
+describe("slp_host_run (rev 5.16)", () => {
+  const ok = { exitCode: 0, timedOut: false, stderrTail: "", durationMs: 5 };
+  it("is not preapproved, so Paseo asks the human (H1)", () => {
+    const t = buildTools(makeCtx().ctx).find((x) => x.name === "slp_host_run")!;
+    expect(t.roles).toEqual(["supervisor"]);
+    expect(t.preapprove).toBe(false);
+  });
+  it("runs the command in the main checkout through the host runner and records host_run", async () => {
+    const r = await ready();
+    r.ctx.hostRun = async (cwd, command) => ({ ...ok, stdoutTail: `ran ${command} in ${cwd}` });
+    r.paseo.modeOf.set("sup-1", "default");
+    const sup = r.ctx.identities.byAgent("sup-1")!;
+    const out = await r.call(sup, "slp_host_run", { command: "node scripts/real-run.mjs", why: "real run with the API key" });
+    expect(out.isError).toBeFalsy();
+    expect(out.text).toMatch(/^exit 0/);
+    expect(out.text).toContain(`ran node scripts/real-run.mjs in ${r.repo}`);
+    expect(r.events().find((e) => e.kind === "host_run")!.data).toMatchObject({ command: "node scripts/real-run.mjs", why: "real run with the API key", exitCode: 0, mode: "default" });
+  });
+  it.each(["git push origin main", "gh pr create --fill", "sh -c 'paseo ls'", "git -C /repo push"])("refuses %s before running anything", async (command) => {
+    const r = await ready();
+    let ran = false; r.ctx.hostRun = async () => { ran = true; return { ...ok, stdoutTail: "" }; };
+    const out = await r.call(r.ctx.identities.byAgent("sup-1")!, "slp_host_run", { command, why: "x" });
+    expect(out).toMatchObject({ isError: true, text: expect.stringMatching(/slp_ship/) });
+    expect(ran).toBe(false);
+  });
+});

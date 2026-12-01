@@ -26,6 +26,8 @@ export const SlpConfigSchema = z.object({
   models: z.object({ allowed: z.array(z.string()).default([]) }).prefault({}),
   sandbox: z.object({
     runner: z.array(z.string()).min(1).default(["codex", "sandbox", "-P", "slp-verify", "-C", "{worktree}", "--"]),
+    /** Rev 5.16: slp_host_run's wide sandbox; {worktree} is the main checkout. */
+    hostRunner: z.array(z.string()).min(1).default(["codex", "sandbox", "-P", "slp-host", "-C", "{worktree}", "--"]),
     // Rev 5.14 (M-13): empty, so the Peer reaches no registry unless the human adds one. Dependencies come from setup, run offline in the runner.
     claudeAllowedDomains: z.array(z.string()).default([]),
     // Rev 5.16: company registries the Supervisor and the Lead reach on every repo, next to the ones a manifest opens (spec §8).

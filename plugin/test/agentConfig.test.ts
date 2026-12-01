@@ -2,7 +2,7 @@ import { lstatSync, mkdirSync, readFileSync, readlinkSync, realpathSync, symlink
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { bindSession, claudeDenyRules, claudeSandbox, ensureCodexHome, ensureRunnerHome, findSuperpowersDir, hostScope, roleEnv, secretEnvBlanks, sessionOpen, stripCodexSandbox, transformCreate } from "../server/agentConfig";
+import { bindSession, claudeDenyRules, claudeSandbox, ensureCodexHome, ensureHostRunnerHome, ensureRunnerHome, findSuperpowersDir, hostScope, roleEnv, secretEnvBlanks, sessionOpen, stripCodexSandbox, transformCreate } from "../server/agentConfig";
 import { parseSlpConfig } from "../server/config";
 import { headOf, trustRepo } from "../server/git";
 import { IdentityRegistry, type Identity } from "../server/identity";
@@ -158,6 +158,17 @@ describe("ensureCodexHome", () => {
   it("writes a runner home with the slp-verify profile", () => {
     const dir = ensureRunnerHome(join(tmpDir(), "runner"), ["/h/.slp"]);
     expect(readFileSync(join(dir, "config.toml"), "utf8")).toContain('[permissions.slp-verify]\nextends = ":workspace"');
+  });
+  it("writes the host runner home: proxy on, every domain, loopback off, home writable, worktrees read-only, deny paths denied", () => {
+    const dir = ensureHostRunnerHome(join(tmpDir(), "host"), ["/s/.slp", "/s/state"], "/wts");
+    const toml = readFileSync(join(dir, "config.toml"), "utf8");
+    expect(toml).toContain("network_proxy = true");
+    expect(toml).toContain('"*" = "allow"');
+    expect(toml).toContain("allow_local_binding = false");
+    expect(toml).toContain(`${JSON.stringify(homedir())} = "write"`);
+    expect(toml).toContain('"/wts" = "read"');
+    for (const p of ["/s/.slp", "/s/state", ...[".slp", ".paseo", ".ssh", ".config/gh"].map((d) => join(homedir(), d))]) expect(toml).toContain(`${JSON.stringify(p)} = "deny"`);
+    expect(toml).not.toContain("auth.json");
   });
   it("adds sandbox.denyRead to the Claude sandbox's denyRead", () => {
     const cfg = parseSlpConfig({ sandbox: { denyRead: ["~/.slp", "~/.ssh"] } });

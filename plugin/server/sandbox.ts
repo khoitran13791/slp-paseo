@@ -14,7 +14,7 @@ export function runnerArgv(runner: readonly string[], worktree: string, command:
 }
 
 /** extraEnv: what the runner itself needs, such as CODEX_HOME for its permission profile (spec §8). */
-export function makeRunSandboxed(extraEnv: Record<string, string> = {}): RunFn {
+export function makeRunSandboxed(extraEnv: Record<string, string> = {}, opts: { inheritEnv?: boolean } = {}): RunFn {
   return (runner, worktree, command, timeoutSec) => {
     const argv = runnerArgv(runner, worktree, command);
     const started = Date.now();
@@ -29,7 +29,7 @@ export function makeRunSandboxed(extraEnv: Record<string, string> = {}): RunFn {
         child.stdout.destroy(); child.stderr.destroy();
         resolve({ exitCode, timedOut, stdoutTail: out, stderrTail: err, durationMs: Date.now() - started });
       };
-      const child = spawn(argv[0]!, argv.slice(1), { cwd: worktree, stdio: ["ignore", "pipe", "pipe"], detached: true, env: minimalEnv(extraEnv) });
+      const child = spawn(argv[0]!, argv.slice(1), { cwd: worktree, stdio: ["ignore", "pipe", "pipe"], detached: true, env: opts.inheritEnv ? { ...process.env, ...extraEnv } : minimalEnv(extraEnv) });
       const killGroup = (sig: NodeJS.Signals) => { try { process.kill(-child.pid!, sig); } catch { /* already gone */ } };
       after(timeoutSec * 1000, () => {
         timedOut = true; killGroup("SIGTERM");

@@ -7,7 +7,7 @@ export const EVENT_KINDS = [
   "assign", "release", "report", "commit", "merge", "evidence", "review",
   "challenge", "challenge_resolved", "ask", "answer", "ruling", "confirms",
   "human_message", "ops", "ship_package", "pushed", "shipped", "checkpoint", "feature_record",
-  "watch_result", "contract_claim", "contract_release",
+  "watch_result", "contract_claim", "contract_release", "host_commit", "host_run",
 ] as const;
 export type EventKind = (typeof EVENT_KINDS)[number];
 export type Actor = Role | "plugin";

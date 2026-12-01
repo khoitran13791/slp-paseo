@@ -11,6 +11,13 @@ describe("sandbox runner", () => {
     const r = await run(FAKE_RUNNER, tmpDir(), 'printf %s "$CODEX_HOME"', 10);
     expect(r.stdoutTail).toBe("/x/codex-runner");
   });
+  it("passes the plugin's environment only with inheritEnv (slp_host_run)", async () => {
+    process.env.SLP_PROBE_X = "probe-1";
+    try {
+      expect((await makeRunSandboxed({}, { inheritEnv: true })(FAKE_RUNNER, tmpDir(), "echo $SLP_PROBE_X", 10)).stdoutTail.trim()).toBe("probe-1");
+      expect((await makeRunSandboxed({})(FAKE_RUNNER, tmpDir(), "echo $SLP_PROBE_X", 10)).stdoutTail.trim()).toBe("");
+    } finally { delete process.env.SLP_PROBE_X; }
+  });
   it("substitutes {worktree} and appends sh -c", () => {
     expect(runnerArgv(["codex", "sandbox", "-P", ":workspace", "-C", "{worktree}", "--"], "/w", "npm test"))
       .toEqual(["codex", "sandbox", "-P", ":workspace", "-C", "/w", "--", "sh", "-c", "npm test"]);

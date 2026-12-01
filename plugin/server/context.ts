@@ -6,7 +6,7 @@ import { contractQueues, holderOf } from "./planCheck";
 import type { ProjectRegistry } from "./projects";
 import { edgeAllowed, steerAllowed, type Address, type Router, type SendMode } from "./router";
 import type { RoleSetup } from "./roles";
-import type { RunFn } from "./sandbox";
+import type { RunFn, SandboxResult } from "./sandbox";
 import { deriveFeature } from "./store/derive";
 import { renderDigest } from "./store/digest";
 import type { NewEvent, SlpEvent } from "./store/events";
@@ -63,6 +63,8 @@ export interface Ctx {
   nudges: NudgeTracker;
   paseo(): PaseoLike;
   run: RunFn;
+  /** slp_host_run's wide sandbox (rev 5.16). */
+  hostRun(cwd: string, command: string, timeoutSec: number): Promise<SandboxResult>;
   now(): Date;
   toolCalls: Map<string, number>;
   turnStarts: Map<string, number>;

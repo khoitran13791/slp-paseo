@@ -1,6 +1,6 @@
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { ensureCodexHome, ensureRunnerHome, findSuperpowersDir, sessionOpen, transformCreate, type CreateRequest, type SessionOpenRequest } from "./agentConfig";
+import { ensureCodexHome, ensureHostRunnerHome, ensureRunnerHome, findSuperpowersDir, sessionOpen, transformCreate, type CreateRequest, type SessionOpenRequest } from "./agentConfig";
 import { expandHome, loadSlpConfig, slpHome, type SlpConfig } from "./config";
 import type { Ctx, PaseoLike } from "./context";
 import { onClosedSendFailed, reconcile, tick } from "./hooks";
@@ -27,9 +27,11 @@ export function createRuntime(): Runtime {
   let paseo: PaseoLike | null = null;
   let setup: RoleSetup | null = null;
   let setupPromise: Promise<RoleSetup> | null = null;
+  const worktreeRoot = process.env.SLP_WORKTREES ?? join(homedir(), ".slp-worktrees");
   const stateDirs = [home, process.env.PASEO_HOME ?? join(homedir(), ".paseo")]; // SLP worktrees live in ~/.slp-worktrees, outside both
   const denyRead = [...new Set([...stateDirs, ...config.sandbox.denyRead.map(expandHome)])];
   const run = makeRunSandboxed({ CODEX_HOME: ensureRunnerHome(join(home, "codex-runner"), denyRead) });
+  const hostRunFn = makeRunSandboxed({ CODEX_HOME: ensureHostRunnerHome(join(home, "codex-host"), stateDirs, worktreeRoot) }, { inheritEnv: true });
   const claudePluginDir = config.runtime.claudePluginDir ?? findSuperpowersDir(process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), ".claude"));
   if (!claudePluginDir) console.error("[slp] Superpowers not found in Claude Code's plugin cache; Claude roles start without it. Set runtime.claudePluginDir in ~/.slp/config.json.");
   const identities = new IdentityRegistry(join(home, "identities.json"));
@@ -48,7 +50,7 @@ export function createRuntime(): Runtime {
     marks: new TimelineMarks(join(home, "timeline-marks.json"), (e) => console.error("[slp] could not write timeline-marks.json; keeping marks in memory", e)),
     setup: () => { if (!setup) throw new Error("SLP: role setup not loaded yet"); return setup; },
     paseo: () => { if (!paseo) throw new Error("SLP: no Paseo client captured yet"); return paseo; },
-    run, now: () => new Date(), toolCalls: new Map(), turnStarts: new Map(), flags: { checkpointAsked: new Set(), challengeNudged: new Set(), humanReminded: new Set() }, stateDirs, worktreeRoot: process.env.SLP_WORKTREES ?? join(homedir(), ".slp-worktrees"),
+    run, hostRun: (cwd, command, timeoutSec) => hostRunFn(config.sandbox.hostRunner, cwd, command, timeoutSec), now: () => new Date(), toolCalls: new Map(), turnStarts: new Map(), flags: { checkpointAsked: new Set(), challengeNudged: new Set(), humanReminded: new Set() }, stateDirs, worktreeRoot,
     pendingPermissions: new Map(), log: (message, error) => console.error(`[slp] ${message}`, error ?? ""),
     refreshSetup,
   };
@@ -90,7 +92,7 @@ export function createRuntime(): Runtime {
       return transformCreate(req, {
         identities, config, projects, setup: () => ctx.setup(), mcpUrl: () => `http://127.0.0.1:${config.mcp.port}/mcp`,
         promptFor: (ident) => promptFor(ident, { task: ident.feature && ident.task ? deriveFeature(ident.feature, ctx.stores.feature(ident.project, ident.feature).all()).tasks.get(ident.task) ?? null : null }),
-        toolNames: (role) => tools.filter((t) => t.roles.includes(role)).map((t) => t.name),
+        toolNames: (role) => tools.filter((t) => t.roles.includes(role) && t.preapprove !== false).map((t) => t.name),
         stateDirs, claudePluginDir,
         codexHome, worktreeRoot: ctx.worktreeRoot,
       });

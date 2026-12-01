@@ -141,6 +141,23 @@ export function ensureRunnerHome(dir: string, denyRead: string[]): string {
   return dir;
 }
 
+/** Known limit (spike H2): Node 22 built-in fetch ignores the proxy env vars, so it has no network in this sandbox. */
+/** The wide sandbox for slp_host_run (spec §4 rev 5.16, H2): every domain but loopback, writes under $HOME, and no ~/.slp, ~/.paseo, ~/.ssh, ~/.config/gh. Peer worktrees stay read-only (R28). */
+export function ensureHostRunnerHome(dir: string, denyRead: string[], worktreeRoot: string): string {
+  const deny = [...new Set([...denyRead, ...["~/.slp", "~/.paseo", "~/.ssh", "~/.config/gh"].map(expandHome)])];
+  const q = JSON.stringify;
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  writeFileSync(join(dir, "config.toml"), [
+    "# Written by the SLP plugin for slp_host_run.", 'default_permissions = "slp-host"', "",
+    "[features]", "network_proxy = true", "",
+    "[permissions.slp-host]", 'extends = ":workspace"', "",
+    "[permissions.slp-host.filesystem]", `${q(homedir())} = "write"`, `${q(worktreeRoot)} = "read"`, ...deny.map((p) => `${q(p)} = "deny"`), "",
+    "[permissions.slp-host.network]", "enabled = true", 'mode = "full"', "allow_local_binding = false", "",
+    "[permissions.slp-host.network.domains]", '"*" = "allow"', "",
+  ].join("\n"));
+  return dir;
+}
+
 /** Keys that would pick a legacy sandbox or another permission profile than the CODEX_HOME default (review Codex 2026-10-23). */
 const CODEX_SANDBOX_KEYS = ["sandbox_mode", "sandbox", "default_permissions", "permissions", "profile"];
 export const stripCodexSandbox = (o: Record<string, unknown>): Record<string, unknown> => Object.fromEntries(Object.entries(o).filter(([k]) => !CODEX_SANDBOX_KEYS.includes(k)));

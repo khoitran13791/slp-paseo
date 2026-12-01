@@ -4,7 +4,7 @@ import type { Identity } from "../identity";
 import type { Role } from "../roles";
 
 export interface ToolResult { text: string; isError?: boolean }
-export interface ToolDef { name: string; description: string; inputSchema: Record<string, unknown>; roles: readonly Role[]; handler(caller: Identity, args: unknown): Promise<ToolResult> }
+export interface ToolDef { name: string; description: string; inputSchema: Record<string, unknown>; roles: readonly Role[]; /** false: Paseo asks the human on each call (rev 5.16, H1); default true. */ preapprove?: boolean; handler(caller: Identity, args: unknown): Promise<ToolResult> }
 interface RpcMessage { jsonrpc?: string; id?: string | number | null; method?: string; params?: Record<string, unknown> }
 
 export async function startMcpServer(opts: {

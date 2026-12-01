@@ -252,6 +252,22 @@ describe("git helpers", () => {
   });
 });
 
+describe("plugin git and a rewritten worktree commondir (final review I1)", () => {
+  it("keeps using the trusted common dir, so config planted in a copy never runs", () => {
+    const r = repo(); const wt = worktree(r, "feat/x");
+    const evil = join(tmpDir(), "evil.git"); const marker = join(tmpDir(), "planted.log");
+    sh(r, "cp", ["-R", join(r, ".git"), evil]);
+    sh(r, "git", ["--git-dir", evil, "config", "filter.x.clean", `touch ${marker}; cat`]);
+    writeFileSync(join(evil, "info", "attributes"), "* filter=x\n");
+    writeFileSync(join(r, ".git", "worktrees", "feat-x", "commondir"), `${evil}\n`);
+    writeFileSync(join(wt, "a.txt"), "hi\n");
+    git(wt, ["add", "-A"]);
+    expect(git(wt, ["diff", "--cached", "--stat"]).stdout).toMatch(/a\.txt/);
+    expect(git(wt, ["rev-parse", "--path-format=absolute", "--git-common-dir"]).stdout.trim()).toBe(join(r, ".git"));
+    expect(existsSync(marker)).toBe(false);
+  });
+});
+
 describe("resolveBaseBranch (rev 5.11)", () => {
   function withRemote(name = "origin"): { r: string; bare: string } {
     const r = repo(); const bare = join(tmpDir(), `${name}.git`);

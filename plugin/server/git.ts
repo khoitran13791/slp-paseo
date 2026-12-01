@@ -10,9 +10,10 @@ export class UntrustedGitDirError extends Error {}
 
 const trusted = new Set<string>(); // realpath of each registered repo's common dir
 
-function spawnGit(cwd: string, args: string[], allowFail: boolean): GitResult {
+function spawnGit(cwd: string, args: string[], allowFail: boolean, commonDir?: string): GitResult {
   // maxBuffer: a big repo's `ls-files` passes Node's 1 MiB default; timeout: a hung credential helper must not stall the plugin.
-  const r = spawnSync("git", args, { cwd, encoding: "utf8", maxBuffer: 1 << 28, timeout: 300_000, env: { ...process.env, GIT_TERMINAL_PROMPT: "0", GIT_DIR: undefined, GIT_WORK_TREE: undefined } });
+  // GIT_COMMON_DIR: git ignores a worktree's own `commondir` file, which a host run could rewrite to a copy with planted config (final review I1).
+  const r = spawnSync("git", args, { cwd, encoding: "utf8", maxBuffer: 1 << 28, timeout: 300_000, env: { ...process.env, GIT_TERMINAL_PROMPT: "0", GIT_DIR: undefined, GIT_WORK_TREE: undefined, GIT_COMMON_DIR: commonDir } });
   // A spawn error (ENOBUFS, ETIMEDOUT, ENOENT) is a failed call, never a success with truncated output.
   const out = r.error
     ? { code: r.status || 1, stdout: r.stdout ?? "", stderr: String(r.error.message) }
@@ -30,16 +31,16 @@ export function trustRepo(repo: string): void {
 
 const safeReal = (p: string): string | null => { try { return realpathSync(p); } catch { return null; } };
 
-function gitDirFor(cwd: string): string {
+function gitDirFor(cwd: string): { gitDir: string; common: string } {
   const real = safeReal(cwd);
   if (real) {
     for (const common of trusted) {
-      if (real === dirname(common)) return common;
+      if (real === dirname(common)) return { gitDir: common, common };
       const admin = join(common, "worktrees");
       for (const name of existsSync(admin) ? readdirSync(admin) : []) {
         let back: string;
         try { back = readFileSync(join(admin, name, "gitdir"), "utf8").trim(); } catch { continue; }
-        if (safeReal(dirname(back)) === real) return join(admin, name);
+        if (safeReal(dirname(back)) === real) return { gitDir: join(admin, name), common };
       }
     }
   }
@@ -47,7 +48,8 @@ function gitDirFor(cwd: string): string {
 }
 
 function run(cwd: string, args: string[], allowFail: boolean, harden: string[]): GitResult {
-  return spawnGit(cwd, [...harden, `--git-dir=${gitDirFor(cwd)}`, `--work-tree=${cwd}`, ...args], allowFail);
+  const { gitDir, common } = gitDirFor(cwd);
+  return spawnGit(cwd, [...harden, `--git-dir=${gitDir}`, `--work-tree=${cwd}`, ...args], allowFail, common);
 }
 
 /** Every plugin git call: hooks and fsmonitor off, git dir pinned from the trusted common dir. */

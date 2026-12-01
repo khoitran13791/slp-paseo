@@ -163,6 +163,8 @@ describe("ensureCodexHome", () => {
     const repo = initRepo(); trustRepo(repo); mkdirSync(join(repo, ".husky")); writeFileSync(join(repo, ".husky", "pre-commit"), "x"); sh(repo, "git", ["add", ".husky"]); sh(repo, "git", ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "h"]);
     const toml = readFileSync(join(ensureHostRunnerHome(join(tmpDir(), "host"), ["/s/.slp"], "/wts", repo), "config.toml"), "utf8");
     for (const p of [join(homedir(), ".gitconfig"), join(homedir(), "Library/LaunchAgents"), join(repo, ".git/hooks"), join(repo, ".git/config"), join(repo, ".husky")]) expect(toml).toContain(`${JSON.stringify(p)} = "read"`);
+    // A rewritten worktree commondir or worktree config would reach the plugin's own git, outside every sandbox (final review I1).
+    for (const p of [".git/worktrees", ".git/modules", ".git/config.worktree", ".git/info"]) expect(toml).toContain(`${JSON.stringify(join(repo, p))} = "read"`);
     for (const d of [".slp", ".paseo", ".ssh", ".config/gh"]) expect(toml).toContain(`${JSON.stringify(join(homedir(), d))} = "deny"`);
     expect(toml.indexOf('"write"')).toBeLessThan(toml.indexOf('= "read"'));
     expect(toml.indexOf('= "read"')).toBeLessThan(toml.indexOf('= "deny"'));
@@ -249,7 +251,7 @@ describe("rev 5.16 host scope", () => {
     const po = out.config.providerOptions as { sandbox: Record<string, any>; settings: { permissions: { deny: string[] } } };
     expect(po.sandbox).toMatchObject({ autoAllowBashIfSandboxed: false, allowUnsandboxedCommands: false, network: { allowedDomains: ["registry.npmjs.org", "registry.yarnpkg.com"], allowLocalBinding: false, strictAllowlist: true } });
     expect(po.sandbox.filesystem.allowWrite).toContain(root);
-    expect(po.sandbox.filesystem.denyWrite).toEqual(expect.arrayContaining([join(root, ".git", "hooks"), join(root, ".git", "config"), join(root, ".claude"), join(root, ".mcp.json")]));
+    expect(po.sandbox.filesystem.denyWrite).toEqual(expect.arrayContaining([join(root, ".git", "hooks"), join(root, ".git", "config"), join(root, ".git", "worktrees"), join(root, ".git", "modules"), join(root, ".git", "config.worktree"), join(root, ".claude"), join(root, ".mcp.json")]));
     expect(po.sandbox.filesystem.denyRead).toEqual(expect.arrayContaining([...DENY, join(root, ".env")]));
     expect(po.settings.permissions.deny).toEqual(expect.arrayContaining([`Read(/${STATE[0]}/**)`, `Edit(/${join(root, ".git", "hooks")}/**)`, `Edit(/${join(root, ".git", "config")})`, `Edit(/${join(root, ".git", "config.worktree")})`, `Edit(/${join(root, ".git", "worktrees")}/**)`, `Edit(/${join(root, ".git", "modules")}/**)`, `Edit(/${join(root, ".claude")}/**)`, `Edit(/${join(root, ".mcp.json")})`, `Read(/${join(root, ".env")})`, "WebFetch(domain:localhost)", `Edit(//home/u/.slp-worktrees/**)`]));
     expect(po.settings.permissions.deny).not.toContain("Read(//home/u/.slp-worktrees/**)");

@@ -46,7 +46,7 @@ export function claudeSandbox(ident: Identity, config: SlpConfig, cwd: string, s
   if (scope && ident.role === "supervisor") {
     // autoAllowBashIfSandboxed false: every Bash call reaches the plugin, which decides by mode (H6).
     return { ...base, autoAllowBashIfSandboxed: false,
-      filesystem: { allowWrite: [scope.root, ...scope.caches], denyWrite: [...new Set([...hardDeny, join(scope.root, ".git", "hooks"), join(scope.root, ".git", "config"), ...scope.protectedPaths])], denyRead: [...new Set([...hardDeny, ...scope.secretFiles])] },
+      filesystem: { allowWrite: [scope.root, ...scope.caches], denyWrite: [...new Set([...hardDeny, ...GIT_RUNS_CODE.map((p) => join(scope.root, p)), ...scope.protectedPaths])], denyRead: [...new Set([...hardDeny, ...scope.secretFiles])] },
       network: { allowedDomains: scope.domains, allowLocalBinding: false, strictAllowlist: true } };
   }
   if (scope && ident.role === "lead") {
@@ -60,6 +60,8 @@ export function claudeSandbox(ident: Identity, config: SlpConfig, cwd: string, s
     network: { allowedDomains: impl ? config.sandbox.claudeAllowedDomains : [], allowLocalBinding: false } };
 }
 
+/** Parts of a main checkout's .git that run code or reach SLP worktrees (hooks, config, worktree admin dirs, submodules); the rest stays writable for the Supervisor's own git. */
+const GIT_RUNS_CODE = [".git/hooks", ".git/config", ".git/worktrees", ".git/modules", ".git/config.worktree"];
 const SECRET_GLOBS = [".env", ".env.local", ".env.*.local", ".env.development", ".env.production", ".env.staging", ".env.test", "*.pem", "*.key", "*.p12", "id_rsa*", "id_ed25519*", "id_ecdsa*", "credentials.json"];
 /** Files and folders under the home directory that run code later outside every sandbox (shell startup, git config, agent settings, login items): never editable. */
 const HOME_RUNS_CODE = {
@@ -157,7 +159,7 @@ export function ensureHostRunnerHome(dir: string, denyRead: string[], worktreeRo
   const reads = [...new Set([
     worktreeRoot,
     ...HOME_RUNS_CODE.files.map((f) => join(homedir(), f)), ...HOME_RUNS_CODE.dirs.map((d) => join(homedir(), d)),
-    join(repo, ".git", "hooks"), join(repo, ".git", "config"),
+    ...[...GIT_RUNS_CODE, ".git/info"].map((p) => join(repo, p)),
     ...protectedPathsIn(repo, trackedFiles(repo), hooksPathOf(repo)),
   ])].filter((p) => !deny.includes(p));
   mkdirSync(dir, { recursive: true, mode: 0o700 });

@@ -5,6 +5,7 @@ import { releaseContracts } from "../server/context";
 import type { Identity } from "../server/identity";
 import { headOf, resolveBaseBranch } from "../server/git";
 import { tick } from "../server/hooks";
+import { checkHostCommits } from "../server/hostCommits";
 import { buildPack, humanWaits, supervisorWaits } from "../server/watch";
 import { deriveFeature } from "../server/store/derive";
 import { buildTools } from "../server/tools";
@@ -527,9 +528,15 @@ describe("ship", () => {
     const r = await withLeadAndPlan();
     expect((await r.call(r.sup, "slp_ship_package", { feature: "cache", summary: "s" })).text).toMatch(/T1 is pending/);
     r.ctx.stores.feature("demo", "cache").append({ feature: "cache", kind: "ruling", by_role: "lead", by_agent: r.lead.agentId, idPrefix: "R", data: { decision: "skip", reason: "r", cost_if_wrong: "c", drop: ["T1", "T2"] } });
+    expect((await r.call(r.sup, "slp_ship_package", { feature: "cache", summary: "s" })).text).not.toContain("## Supervisor on the host");
+    r.ctx.stores.feature("demo", "cache").append({ feature: "cache", kind: "host_commit", by_role: "plugin", by_agent: null, data: { branch: "main", from: "a", head: "b", commits: ["b1c2d3e chore: deps"], files: ["package.json"] } });
+    r.ctx.stores.feature("demo", "cache").append({ feature: "cache", kind: "host_run", by_role: "plugin", by_agent: null, data: { command: "node scripts/run.mjs", why: "real run", mode: "auto", exitCode: 0, timedOut: false, durationMs: 9 } });
     const pkg = await r.call(r.sup, "slp_ship_package", { feature: "cache", summary: "Cache for retries." });
     expect(pkg.isError).toBeFalsy();
     expect(pkg.text).toContain("Rulings");
+    expect(pkg.text).toContain("## Supervisor on the host");
+    expect(pkg.text).toContain("b1c2d3e chore: deps");
+    expect(pkg.text).toContain("`node scripts/run.mjs` (exit 0, mode auto)");
     const bare = r.origin;
     r.ctx.config.ship.openPr = false;
     expect((await r.call(r.sup, "slp_ship", { feature: "cache", quote: "ship" })).isError).toBe(true);
@@ -888,5 +895,45 @@ describe("slp_host_run (rev 5.16)", () => {
     const out = await r.call(r.ctx.identities.byAgent("sup-1")!, "slp_host_run", { command, why: "x" });
     expect(out).toMatchObject({ isError: true, text: expect.stringMatching(/slp_ship/) });
     expect(ran).toBe(false);
+  });
+});
+
+describe("checkHostCommits (rev 5.16)", () => {
+  /** What a role was told: delivered sends to its current agent plus what still waits in the router. */
+  const told = (r: Awaited<ReturnType<typeof withLeadAndPlan>>, role: "supervisor" | "lead") => {
+    const agent = r.ctx.identities.current(role, "demo", "cache")?.agentId;
+    return [...r.paseo.sent.filter((s) => s.agentId === agent).map((s) => s.text), ...r.ctx.router.pending().filter((p) => p.to.role === role).map((p) => p.text)].join("\n");
+  };
+  it("records a silent mark first, then a host_commit when the base moves; in local mode the Lead is told to merge", async () => {
+    const r = await withLeadAndPlan(TASKS, (w) => sh(w.repo, "git", ["remote", "remove", "origin"])); // local mode: base "main"
+    const sup = r.ctx.identities.byAgent("sup-1")!;
+    checkHostCommits(r.ctx, sup);
+    expect(r.events().filter((e) => e.kind === "ops" && e.data.type === "host_base")).toHaveLength(1);
+    writeFileSync(join(r.repo, ".env.example"), "K=\n"); sh(r.repo, "git", ["add", ".env.example"]); sh(r.repo, "git", ["commit", "-qm", "chore: env example"]);
+    checkHostCommits(r.ctx, sup);
+    const hc = r.events().find((e) => e.kind === "host_commit")!;
+    expect(hc.data).toMatchObject({ branch: "main", files: [".env.example"] });
+    expect((hc.data.commits as string[])[0]).toMatch(/chore: env example/);
+    await r.ctx.router.flush();
+    expect(told(r, "supervisor")).toMatch(/Tell the human in one line/);
+    expect(told(r, "lead")).toMatch(/slp_merge_main/);
+    checkHostCommits(r.ctx, sup); // nothing new
+    expect(r.events().filter((e) => e.kind === "host_commit")).toHaveLength(1);
+  });
+  it("in remote mode records the commit but tells the Lead it is not on the remote yet (Review Focus 4)", async () => {
+    const r = await withLeadAndPlan(); // makeCtx adds origin: base "origin/main"
+    const sup = r.ctx.identities.byAgent("sup-1")!;
+    checkHostCommits(r.ctx, sup);
+    sh(r.repo, "git", ["commit", "-q", "--allow-empty", "-m", "deps"]);
+    checkHostCommits(r.ctx, sup);
+    expect(r.events().some((e) => e.kind === "host_commit")).toBe(true);
+    await r.ctx.router.flush();
+    expect(told(r, "lead")).toMatch(/not on origin/);
+    expect(told(r, "lead")).not.toMatch(/slp_merge_main/);
+  });
+  it("does nothing before the feature has a Lead", async () => {
+    const r = await ready();
+    checkHostCommits(r.ctx, r.ctx.identities.byAgent("sup-1")!);
+    expect(r.events().some((e) => e.kind === "ops" && e.data.type === "host_base")).toBe(false);
   });
 });

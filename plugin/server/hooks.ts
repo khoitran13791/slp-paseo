@@ -4,6 +4,7 @@ import { appendPlugin, featuresTouching, leadAddress, notify, repoOf, supervisor
 import { processChallengeEvidence, verifyFailReason } from "./evidence";
 import { changedFiles, trackedChanges } from "./git";
 import type { TimelineItemLike } from "./human";
+import { checkHostCommits } from "./hostCommits";
 import type { Identity } from "./identity";
 import { decidePermission, type PermissionLike } from "./permissions";
 import type { Address } from "./router";
@@ -218,6 +219,7 @@ async function turnEnded(ctx: Ctx, ev: TurnEnded): Promise<void> {
     if (ident.role === "peer-impl") await afterPeerImplTurn(ctx, ident, calledTool);
     if (ident.role === "peer-review") await afterReviewTurn(ctx, ident, calledTool);
   } catch (error) { failedAfterTurn(ctx, ident, error); }
+  if (ident.role === "supervisor") { try { checkHostCommits(ctx, ident); } catch (error) { ctx.log(`host commit check of ${ident.agentId} failed`, error); } }
   if (ident.role === "supervisor" || ident.role === "lead") await maybeAskForCheckpoint(ctx, ident);
   await ctx.router.flush();
 }

@@ -395,7 +395,14 @@ export function workTools(ctx: Ctx): ToolDef[] {
         const dismisses = (e: { data: Record<string, unknown> }) => { const d = (e.data.dismiss_review as string[] | undefined) ?? []; return d.length ? ` — dismisses the failing review of ${d.join(", ")}` : ""; };
         const rulings = events.filter((e) => e.kind === "ruling").map((e) => `- ${e.id}: ${String(e.data.decision)} (cost if wrong: ${String(e.data.cost_if_wrong)})${dismisses(e)}`);
         const openH = [...st.premises.values()].filter((p) => p.status === "open").map((p) => `- ${p.id}: ${p.title}`);
-        const hostCommits = events.filter((e) => e.kind === "host_commit").flatMap((e) => (e.data.commits as string[]).map((c) => `- commit on ${String(e.data.branch)}: ${c}`));
+        const hostCommits = events.filter((e) => e.kind === "host_commit").flatMap((e) => {
+          const commits = e.data.commits as string[]; const count = typeof e.data.commitCount === "number" ? e.data.commitCount : commits.length;
+          const flagged = (e.data.flagged as string[] | undefined) ?? []; const flaggedCount = typeof e.data.flaggedCount === "number" ? e.data.flaggedCount : flagged.length;
+          return [
+            ...commits.map((c) => `- commit on ${String(e.data.branch)}: ${c}`), ...(count > commits.length ? [`- +${count - commits.length} more commits on ${String(e.data.branch)}`] : []),
+            ...flagged.map((f) => `- protected file changed on ${String(e.data.branch)}: ${f}`), ...(flaggedCount > flagged.length ? [`- +${flaggedCount - flagged.length} more protected files on ${String(e.data.branch)}`] : []),
+          ];
+        });
         const hostRuns = events.filter((e) => e.kind === "host_run").map((e) => `- ran \`${String(e.data.command).slice(0, 120)}\` (${e.data.timedOut ? "timed out" : `exit ${String(e.data.exitCode)}`}, mode ${String(e.data.mode ?? "unknown")})`);
         const host = hostCommits.length || hostRuns.length ? `## Supervisor on the host\n${[...hostCommits, ...hostRuns].join("\n")}\n\n` : "";
         const text = `# Ship package: ${feature} @ ${v.commit.slice(0, 7)}\n\n${a.summary}\n\n## Diff\n${diffStat(lead.worktree, base, v.commit)}\n\n## Evidence\n- full suite green on ${v.commit} (sandboxed)\n\n## Rulings\n${rulings.join("\n") || "- none"}\n\n## Open hypotheses\n${openH.join("\n") || "- none"}\n\n${host}## On approval\n${onApproval}\n`;

@@ -215,6 +215,13 @@ describe("rev 5.16 decisions by role and mode", () => {
     expect(decidePermission(bash("rm -rf dist"), s, sup("bypassPermissions"))).toEqual({ action: "allow" });
     expect(decidePermission(bash("git status"), s, sup("plan")).action).toBe("defer");
   });
+  it.each(["git update-index --add --cacheinfo 100755,abc,.husky/pre-commit", "printf x | git hash-object -w --stdin", "git hash-object --stdin -w", "git read-tree abc", "git commit-tree abc -m x", "git update-ref refs/heads/main abc", "git apply --cached p.diff"])(
+    "asks before index-writing git plumbing in Accept File Edits (final review I5): %s", (c) => {
+      expect(decidePermission(bash(c), ident("supervisor", null), sup("acceptEdits")).action).toBe("defer");
+    });
+  it("still runs plain hash-object and apply without asking in Accept File Edits", () => {
+    for (const c of ["git hash-object README.md", "git apply p.diff"]) expect(decidePermission(bash(c), ident("supervisor", null), sup("acceptEdits"))).toEqual({ action: "allow" });
+  });
   it("treats an unknown or unreadable mode like Always Ask, never like Bypass", () => {
     const s = ident("supervisor", null);
     for (const m of [null, "", "yolo"]) {

@@ -36,6 +36,8 @@ const SUPERVISOR_RESERVED = [
 ];
 const ALWAYS_ASK = [
   /\bgit(\s+(-[cC]\s+\S+|--?[\w-]+(=\S+)?))*\s+(reset\s+--hard|clean\b|branch\s+(-D\b|--delete\s+--force)|checkout\s+(--(\s|$)|\.\s*$|-f\b)|restore\b|stash\s+(drop|clear)\b)/,
+  // Plumbing that writes the index or refs without touching the files the sandbox guards (final review I5).
+  /\bgit(\s+(-[cC]\s+\S+|--?[\w-]+(=\S+)?))*\s+(update-index|read-tree|commit-tree|update-ref)\b|\bgit\b[^;&|\n]*\shash-object\b[^;&|\n]*\s-w\b|\bgit\b[^;&|\n]*\sapply\b[^;&|\n]*\s--cached\b/,
   /\brm\s+(-[a-zA-Z]*[rR][a-zA-Z]*f|-[a-zA-Z]*f[a-zA-Z]*[rR]|-[rR]\s+-f|-f\s+-[rR]|--recursive\b)/,
   /\b(npm|pnpm|yarn|cargo|poetry|uv)\s+publish\b|\bgem\s+push\b|\btwine\s+upload\b/,
 ];

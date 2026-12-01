@@ -328,10 +328,11 @@ Lead và Peer-impl chạy mode `default` (rev 5.16: Supervisor chạy mode anh c
   - Luật `deny` của Claude Code có giữ ở Bypass không là H8 (đã kiểm 2026-12-01: giữ; `Read`, `Bash` vào `~/.slp`/`~/.paseo` và `WebFetch` tới localhost đều bị chặn ở Bypass). Nếu sai, plugin chuyển Supervisor từ Bypass về Auto và báo anh một dòng.
   - Luật từ chối cũ của `permissions.ts` vẫn chạy ở mọi mode còn gửi request.
 - `host_commit`: mỗi lần Supervisor kết thúc turn, plugin so HEAD của nhánh base trong checkout chính với mốc đã ghi. Có đổi thì plugin:
-  - ghi `host_commit` (các commit mới, file);
-  - báo anh một dòng trong tab Supervisor;
+  - ghi `host_commit` (các commit mới, file; giữ tối đa 10 commit và 10 file kèm "+N more", event giữ số đếm). Ở remote mode chỉ ghi commit chưa có trên `<remote>/<branch>`; nhánh base đổi chỉ vì pull thì không ghi gì, không báo ai;
+  - báo Supervisor bằng lời trung lập: base đã đổi, các commit này không đi qua SLP; nếu là của Supervisor thì báo anh một dòng;
   - báo Lead merge base vào `feat/<slug>` (`slp_merge_main`);
-  - thêm dòng "Supervisor commits on base: …" vào gói ship.
+  - thêm dòng "commit on <branch>: …" vào gói ship, mục "Supervisor on the host".
+  - File được bảo vệ (hook, `paseo.json`, cấu hình agent), file secret và repo lồng nhau trong các commit đó được ghi vào `host_commit` (`flagged`), nêu tên trong tin cho Supervisor ("báo anh: các commit này đổi file được bảo vệ: …") và cho Lead, và mỗi file một dòng trong gói ship. Plugin không chặn `slp_merge_main` vì chúng. Lệnh git ghi index hoặc ref mà không đụng file (`update-index`, `hash-object -w`, `read-tree`, `commit-tree`, `update-ref`, `apply --cached`) nằm trong nhóm luôn hỏi của Supervisor.
 
   Merge `feat/<slug>` vào base sau ship cũng được ghi như vậy.
 - Key trong env: key export ở shell của anh (`.zshrc`) đi vào env của agent, và sandbox không giấu được. Plugin xoá các biến `*_KEY`, `*_TOKEN`, `*_SECRET`, `*_PASSWORD` khỏi env của Supervisor và Lead (H4). `slp_host_run` chạy với env đầy đủ.

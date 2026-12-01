@@ -1,11 +1,18 @@
 import { appendPlugin, leadAddress, notify, repoOf, supervisorAddress, type Ctx } from "./context";
-import { git } from "./git";
+import { git, hooksDir, isProtectedPath, isSensitivePath, nestedRepos } from "./git";
 import type { Identity } from "./identity";
 import { deriveFeature } from "./store/derive";
 
+/** Commits and files kept and shown per host_commit; the event keeps the full counts (final review I4). */
+const SHOWN = 10;
+/** Flagged files kept per host_commit: each gets its own line in the ship package. */
+const FLAGGED = 50;
+const more = (shown: number, total: number, what: string) => (total > shown ? ` +${total - shown} more ${what}` : "");
+
 /**
  * Rev 5.16 (spec §4 "Supervisor làm việc host"): the plugin cannot tell host chores from feature code, so it records every move of the base
- * branch at the end of a Supervisor turn. Remote mode: the base is "<remote>/<branch>" and the Supervisor commits on the local <branch>.
+ * branch at the end of a Supervisor turn. Remote mode: the base is "<remote>/<branch>" and the Supervisor commits on the local <branch>;
+ * commits already on the remote (a pull) are not recorded (final review I4). Protected, secret and nested-repo files are named (I5).
  */
 export function checkHostCommits(ctx: Ctx, ident: Identity): void {
   if (ident.role !== "supervisor" || !ident.feature) return;
@@ -23,13 +30,26 @@ export function checkHostCommits(ctx: Ctx, ident: Identity): void {
   const prev = last ? String(last.data.head) : null;
   if (prev === null) { appendPlugin(ctx, ident.project, feature, { kind: "ops", data: { type: "host_base", branch, head } }); return; }
   if (prev === head) return;
-  const commits = git(repo, ["log", "--format=%h %s", `${prev}..${head}`], true).stdout.trim().split("\n").filter(Boolean);
-  const files = git(repo, ["diff", "--name-only", prev, head], true).stdout.trim().split("\n").filter(Boolean);
-  appendPlugin(ctx, ident.project, feature, { kind: "host_commit", data: { branch, from: prev, head, commits, files, summary: `host commits on ${branch}: ${commits.length}` } });
-  const list = commits.slice(0, 10).join("; ");
-  notify(ctx, supervisorAddress(ident.project, feature), `You changed ${branch} in the main checkout: ${list}. Tell the human in one line what you committed and why. The ship package will list it.`);
+  const range = [`${prev}..${head}`, ...(remote ? ["--not", `refs/remotes/${base}`] : [])];
+  const commits = git(repo, ["log", "--format=%h %s", ...range], true).stdout.trim().split("\n").filter(Boolean);
+  // Nothing left (a pull): move the silent mark so the next check starts here, and tell nobody.
+  if (!commits.length) { appendPlugin(ctx, ident.project, feature, { kind: "ops", data: { type: "host_base", branch, head } }); return; }
+  // --cc: a merge commit lists only what it changed itself, not what it brought in from the other parent.
+  const files = [...new Set(git(repo, ["log", "--format=", "--name-only", "--cc", ...range], true).stdout.split("\n").filter(Boolean))];
+  const hooks = hooksDir(repo);
+  const nested = new Set(nestedRepos(repo));
+  const flaggedAll = files.filter((f) => isProtectedPath(f, hooks) || isSensitivePath(f) || nested.has(f));
+  const flagged = flaggedAll.slice(0, FLAGGED);
+  appendPlugin(ctx, ident.project, feature, { kind: "host_commit", data: {
+    branch, from: prev, head, commits: commits.slice(0, SHOWN), commitCount: commits.length, files: files.slice(0, SHOWN), fileCount: files.length, flagged, flaggedCount: flaggedAll.length,
+    summary: `host commits on ${branch}: ${commits.length}${flaggedAll.length ? `, ${flaggedAll.length} protected file(s)` : ""}`,
+  } });
+  const list = `${commits.slice(0, SHOWN).join("; ")}${more(SHOWN, commits.length, "commits")}`;
+  const hits = flaggedAll.length ? `${flaggedAll.slice(0, SHOWN).join(", ")}${more(SHOWN, flaggedAll.length, "files")}` : "";
+  notify(ctx, supervisorAddress(ident.project, feature), `The base branch ${branch} moved in the main checkout with commits that did not come through SLP: ${list}. If they are yours, tell the human in one line what you committed and why. The ship package will list them.${hits ? ` Also tell the human: these commits change protected files: ${hits}.` : ""}`);
   if (!ctx.identities.current("lead", ident.project, feature)) return;
+  const leadHits = hits ? ` They change protected files: ${hits}; the human has been told.` : "";
   notify(ctx, leadAddress(ident.project, feature), remote
-    ? `The Supervisor committed on the local ${branch}: ${list}. These are not on ${ctx.config.ship.remote} yet, so merging the base branch into this feature will not bring them; they reach this feature after the human pushes ${branch}.`
-    : `The Supervisor committed on ${branch}: ${list}. Merge it into this feature with slp_merge_main before your next spawn.`);
+    ? `The base branch ${branch} moved in the main checkout with commits that did not come through SLP: ${list}. These are not on ${ctx.config.ship.remote} yet, so merging the base branch into this feature will not bring them; they reach this feature after the human pushes ${branch}.${leadHits}`
+    : `The base branch ${branch} moved in the main checkout with commits that did not come through SLP: ${list}. Merge it into this feature with slp_merge_main before your next spawn.${leadHits}`);
 }

@@ -8,6 +8,7 @@ You own exactly one task inside your worktree ${worktree}. Technical judgment in
 ## Work
 - Use superpowers:test-driven-development: a failing test, minimal code, a passing test. Run the task's verify command yourself before you report: ${verify}
 - If the repo has dependencies, the plugin installed them with the spec's setup command before you started. Do not install packages or link node_modules yourself; if one is missing, slp_ask the Lead.
+- If the plugin denies a tool (the web, a file outside your worktree, any other tool), do not try another way: ask the Lead with slp_ask. Nobody watches your tab, so the plugin never waits for the human here.
 - Stay inside your worktree, and inside the task's touch set unless the task truly needs more; explain any extra file in your report.
 - Do not commit, push or merge. The plugin commits your worktree when you report.
 - Do not edit git hooks (.husky/, .githooks/), paseo.json or agent settings (.claude/, .codex/, .mcp.json): they run outside the sandbox and the plugin never commits them. If the task needs that, say so in your report.

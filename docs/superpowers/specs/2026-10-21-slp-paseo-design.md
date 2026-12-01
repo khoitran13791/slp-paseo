@@ -109,7 +109,7 @@
     - Nạp mọi MCP của anh khi ở Bypass: server stdio chạy ngoài sandbox, server có tool ghi (github, supabase) vòng qua cổng ship.
     - Spec viết tiếng Việt: mọi vai đọc file nhiều lần, tiếng Việt tốn 1,5–2 lần token, và Lead phải dịch lại khi giao task.
   - Từ chối mới, theo luật rev 5.14: không cái nào chặn anh. Request của vai chạy nền đổi từ popup sang từ chối (lý do: popup ở tab chạy nền không ai thấy, task đứng im tới khi gói kiểm phát hiện). Server `paseo` hay `slp` trong `mcp.allow` làm tạo agent fail (lý do bảo mật, §7 luật chung). `slp_host_run` từ chối push và PR (giữ cổng ship, luật có từ đầu: agent SLP không tự push). Mọi chỗ khác là nới.
-  - **Chưa chạy live.** Giả thuyết phải chạy thử trên clone của grasp dưới `$HOME` trước khi code, kèm hướng lùi nếu sai: §11.5.
+  - **Đã chạy thử** trên clone của grasp dưới `$HOME` (spike ngày 2026-12-01 và thử trực tiếp qua Paseo 0.18.1), kết quả từng giả thuyết ở §11.5. Hướng lùi đã dùng: không (H1 và H8 đúng; H9 đúng nên bỏ qua hướng lùi gập tin). Smoke trọn feature (cuối §11.5) chưa chạy.
 - Rev 5.15 (2026-11-22, smoke rev 5.14 trên hai clone của grasp; bằng chứng ở [`docs/research/smoke-2026-11-22-rev514.md`](../../research/smoke-2026-11-22-rev514.md)). Local mode, agent `closed` sau khi tắt/mở Paseo, "đã push, PR chưa mở" và `sentAt` đều chạy đúng live. Sửa năm lỗi run đó tìm ra:
   - **Agent crash (S1):** runtime chết (ví dụ app-server Codex bị kill) để agent ở `error`, không phải `closed`. Router trước đây chỉ giao cho `idle`/`closed`, nên lời nhắc nằm mãi trong hàng đợi và feature đứng im không ai biết. Giờ router giao cho agent `error` như agent `closed`: tin tới khởi động lại runtime (đã thử live trên Paseo 0.12); giao lỗi thì retire và báo cha. Turn kết thúc `failed` được ghi `ops turn_failed`; turn lỗi của Lead báo Supervisor (§7.1, §7.4, §9).
   - **Tắt Paseo (S2):** daemon tắt thì mọi agent nhận `agent.closed` mà plugin không hỏi được daemon. Plugin vẫn ghi `ops agent_closed` (`resumable: null`) nhưng không báo vai cha nữa; đối soát lúc khởi động kiểm từng agent (§7.4).
@@ -288,7 +288,7 @@ Lead và Peer-impl chạy mode `default` (rev 5.16: Supervisor chạy mode anh c
 
   | Repo có file | Domain | Cache được ghi |
   |---|---|---|
-  | `package.json` | `registry.npmjs.org`, `registry.yarnpkg.com` | cache npm, store pnpm, cache yarn |
+  | `package.json` | `registry.npmjs.org`, `registry.yarnpkg.com` | cache npm, store pnpm và cache metadata của pnpm (`~/Library/Caches/pnpm`, `~/.cache/pnpm`), cache yarn, cache của corepack (H7) |
   | `pyproject.toml`, `requirements*.txt` | `pypi.org`, `files.pythonhosted.org` | cache pip, uv, poetry |
   | `go.mod` | `proxy.golang.org`, `sum.golang.org` | `~/go/pkg/mod` |
   | `Cargo.toml` | `crates.io`, `index.crates.io`, `static.crates.io` | `~/.cargo/registry` |
@@ -304,13 +304,16 @@ Lead và Peer-impl chạy mode `default` (rev 5.16: Supervisor chạy mode anh c
   |---|---|---|
   | Plan (`plan`) | không chạy | không chạy |
   | Always Ask (`default`) | lệnh chỉ đọc (`git log`/`status`/`diff`/`show`, `ls`, `cat`, `grep`, `rg`…) tự chạy; lệnh khác hiện popup | popup |
-  | Accept File Edits (`acceptEdits`), Auto (`auto`) | tự chạy, trừ nhóm luôn hỏi thì hiện popup: `git reset --hard`, `git clean`, `git branch -D`, `git checkout -- …` và `git restore` (mất thay đổi chưa commit), `rm -rf`, `publish` | popup; ở Auto, classifier của Claude có thể tự duyệt (H5) |
+  | Accept File Edits (`acceptEdits`), Auto (`auto`) | tự chạy, trừ nhóm luôn hỏi thì hiện popup: `git reset --hard`, `git clean`, `git branch -D`, `git checkout -- …` và `git restore` (mất thay đổi chưa commit), `rm -rf`, `publish` | popup; ở Auto, classifier của Claude có thể tự duyệt (H5: đúng, xem dưới) |
   | Bypass (`bypassPermissions`) | tự chạy; Claude không hỏi | tự chạy, không popup |
 
-  Danh sách lệnh chỉ đọc và nhóm luôn hỏi là regex trong plugin, chỉ để bắt nhầm lẫn; ranh giới thật là sandbox. Danh sách lệnh chỉ đọc phải phủ được phần lớn lệnh Supervisor chạy (H3 đếm trên 37 lệnh của P2).
+  Danh sách lệnh chỉ đọc và nhóm luôn hỏi là regex trong plugin, chỉ để bắt nhầm lẫn; ranh giới thật là sandbox. Danh sách lệnh chỉ đọc phải phủ được phần lớn lệnh Supervisor chạy (H3 đếm trên 34 lệnh Bash của P2).
+  - Ở Auto, Claude không gửi permission request cho lệnh nó tự duyệt (H5 đúng, đã thấy: `git reset --hard` không popup, không tới plugin), nên nhóm luôn hỏi chỉ là cố gắng ở Auto; classifier của Claude quyết. Giới hạn cứng không đổi vì H8 đúng.
+  - Claude Code tự cho lệnh Bash chỉ đọc đơn giản trước khi plugin thấy, kể cả với `autoAllowBashIfSandboxed: false` (H6 đúng một phần). Mọi lệnh ghi vẫn tới plugin. Không hại gì: lệnh đó chỉ đọc và nằm trong sandbox.
 - `slp_host_run(command, why)`: Supervisor gọi khi lệnh cần thứ sandbox host không có: key, domain ngoài registry, ghi ngoài repo.
   - Tool không nằm trong `toolPolicy.preapproved`, nên Claude gửi permission request và Paseo hiện popup có `command` và `why` (H1).
-  - Được cho thì plugin chạy lệnh trong checkout chính qua một sandbox rộng (H2): mọi domain trừ localhost; ghi được ngoài repo; đọc được key trong repo và trong env; chặn đọc `~/.slp`, `~/.paseo`, `~/.ssh`, `~/.config/gh`; timeout `limits.verifyTimeoutSeconds`. Kết quả trả exit code và đoạn cuối output.
+  - Được cho thì plugin chạy lệnh trong checkout chính qua một sandbox rộng (H2: đúng với profile Codex `slp-host`, `features.network_proxy`): mọi domain trừ localhost; ghi được ngoài repo; đọc được key trong repo và trong env; chặn đọc `~/.slp`, `~/.paseo`, `~/.ssh`, `~/.config/gh`; timeout `limits.verifyTimeoutSeconds`. Kết quả trả exit code và đoạn cuối output.
+  - Mạng của runner đi qua proxy bằng biến env: chương trình bỏ qua biến đó thì không có mạng. `fetch` có sẵn của Node 22 là một trường hợp (Node 24 chạy được); sandbox của Claude cũng vậy. Lệnh dùng `fetch` của Node 22 trong sandbox hay qua `slp_host_run` sẽ lỗi `fetch failed`.
   - Trước khi chạy, plugin từ chối lệnh có `git push`, `gh pr` hay gọi `paseo`: push chỉ qua `slp_ship`.
   - Event `host_run` ghi lệnh, lý do, mode lúc đó và exit code; gói ship liệt kê các lần chạy.
 - Giới hạn cứng ở mọi mode, kể cả Bypass:
@@ -319,10 +322,10 @@ Lead và Peer-impl chạy mode `default` (rev 5.16: Supervisor chạy mode anh c
     - `Read`, `Edit`, `Write` vào `~/.slp/**`, `~/.paseo/**` và path trong `sandbox.denyRead`;
     - `Edit`, `Write` vào `~/.slp-worktrees/**`. Đọc thì vẫn như trước: worktree của Lead nằm trong đó, và Supervisor đọc worktree SLP của project như rev 5.9;
     - `Read`, `Edit`, `Write` vào file secret: `.env`, `.env.*` (trừ file mẫu), `*.pem`, `*.key`… theo cùng mẫu với `git.ts`;
-    - `Edit`, `Write` vào file được bảo vệ và `.git/**`;
+    - `Edit`, `Write` vào file được bảo vệ và chỉ `.git/hooks`, `.git/config`, `.git/config.worktree`, `.git/worktrees`, `.git/modules` (không phải cả `.git`: Claude Code đưa luật `Edit(...)` vào `denyWrite` của sandbox, nên luật phủ cả `.git` chặn luôn `git commit`/`merge` của chính Supervisor trong checkout chính);
     - `WebFetch` tới localhost.
   - Lý do cần lớp thứ hai: ở Bypass, Claude không gửi permission request nên `permissions.ts` không thấy gì. Rev 5.9 đã gọi việc chuyển sang `bypassPermissions` là tắt policy của plugin. Các tool này cũng không chạy trong sandbox hệ điều hành.
-  - Luật `deny` của Claude Code có giữ ở Bypass không là H8. Nếu sai, plugin chuyển Supervisor từ Bypass về Auto và báo anh một dòng.
+  - Luật `deny` của Claude Code có giữ ở Bypass không là H8 (đã kiểm 2026-12-01: giữ; `Read`, `Bash` vào `~/.slp`/`~/.paseo` và `WebFetch` tới localhost đều bị chặn ở Bypass). Nếu sai, plugin chuyển Supervisor từ Bypass về Auto và báo anh một dòng.
   - Luật từ chối cũ của `permissions.ts` vẫn chạy ở mọi mode còn gửi request.
 - `host_commit`: mỗi lần Supervisor kết thúc turn, plugin so HEAD của nhánh base trong checkout chính với mốc đã ghi. Có đổi thì plugin:
   - ghi `host_commit` (các commit mới, file);
@@ -1116,20 +1119,20 @@ Repo giả dùng một lần. Mỗi kịch bản chạy 3 lần không có promp
 
 ### 11.5 Rev 5.16: giả thuyết chạy thử trước khi code, và smoke
 
-Chạy trên clone của grasp dưới `$HOME` (không dùng `/tmp`). Mỗi giả thuyết có hướng lùi đã chọn sẵn; hướng lùi không làm thêm việc cho anh, trừ chỗ ghi rõ.
+Chạy trên clone của grasp dưới `$HOME` (không dùng `/tmp`). Mỗi giả thuyết có hướng lùi đã chọn sẵn; hướng lùi không làm thêm việc cho anh, trừ chỗ ghi rõ. Cột "Kết quả": bằng chứng ở [`docs/research/spike-2026-12-rev516.md`](../../research/spike-2026-12-rev516.md). Hướng lùi đã dùng: không có.
 
-| H | Câu hỏi | Nếu sai thì |
-|---|---|---|
-| H1 | Tool MCP không duyệt sẵn (`slp_host_run`) có làm Paseo hiện popup kèm input không; ở Bypass có chạy không hỏi không | `slp_host_run` ghi lệnh và chờ một câu đồng ý của anh qua kiểm quote (§7.6). Anh gõ một chữ thay cho bấm popup |
-| H2 | Plugin chạy được lệnh trong sandbox mở mọi domain mà vẫn chặn đọc vài path và chặn localhost không: profile `codex sandbox`, hoặc `@anthropic-ai/sandbox-runtime` mà Claude Code dùng | Không có `slp_host_run` trong rev này; Supervisor đưa anh lệnh để tự chạy. Báo anh trước khi code |
-| H3 | Danh sách lệnh chỉ đọc phủ được bao nhiêu trong 37 lệnh Supervisor chạy ở P2 | Mở rộng danh sách tới khi phủ mọi lệnh chỉ đọc của P2 |
-| H4 | Plugin xoá được biến `*_KEY`, `*_TOKEN`, `*_SECRET`, `*_PASSWORD` khỏi env của agent không | Ghi rủi ro ở §13 (mục Lead đọc web): Supervisor dặn anh để key trong `.env` của repo (bị chặn đọc) thay vì export trong shell |
-| H5 | Ở Auto, classifier của Claude có duyệt trước khi plugin thấy request không | Nhóm luôn hỏi ở Auto chỉ là cố gắng; git reflog cứu được phần lớn; giới hạn cứng vẫn nhờ H8 |
-| H6 | Với `autoAllowBashIfSandboxed: false`, mọi lệnh Bash của Supervisor có thành permission request tới plugin không | Danh sách chỉ đọc và nhóm luôn hỏi chỉ áp được cho lệnh tới plugin; ghi rõ ở §4 |
-| H7 | Lead cài online trong bản sao ở `$TMPDIR` thì cache đầy, sandbox Claude cho ghi thư mục cache đã khai, và Peer `pnpm add --offline` chạy được (không còn `ERR_PNPM_NO_OFFLINE_META`) | Đường P2: Supervisor thêm gói trên base, thành `host_commit` |
-| H8 | `providerOptions.settings.permissions.deny` có chặn `Read`/`Edit`/`Write`/`WebFetch` ở Bypass và Auto không | Plugin thấy Supervisor ở `bypassPermissions` (đầu turn hay khi có request) thì chuyển về `auto` bằng `setAgentMode` và báo anh một dòng: Bypass không dùng được cho Supervisor. Plugin không gọi được `setAgentMode` thì ngắt turn và báo anh đổi mode |
-| H9 | Timeline transformer của client có gập được `user_message` không, và `messageId` có còn trên item không | Gập theo tiền tố `[SLP`; không gập được thì gói kiểm chỉ gửi phần đổi so với gói trước |
-| H10 | Anh đổi mode trong tab thì `runtimeInfo.modeId` plugin đọc lúc có request có đổi ngay không | Plugin đọc mode ở đầu turn; mode mới có hiệu lực từ turn sau |
+| H | Câu hỏi | Nếu sai thì | Kết quả |
+|---|---|---|---|
+| H1 | Tool MCP không duyệt sẵn (`slp_host_run`) có làm Paseo hiện popup kèm input không; ở Bypass có chạy không hỏi không | `slp_host_run` ghi lệnh và chờ một câu đồng ý của anh qua kiểm quote (§7.6). Anh gõ một chữ thay cho bấm popup | đã kiểm 2026-12-01: đúng. Always Ask hiện popup `mcp__slp__slp_host_run`; Bypass chạy không popup, exit 0. Nội dung popup (lệnh, lý do) chưa đọc được qua CLI, Task 14 kiểm trong app |
+| H2 | Plugin chạy được lệnh trong sandbox mở mọi domain mà vẫn chặn đọc vài path và chặn localhost không: profile `codex sandbox`, hoặc `@anthropic-ai/sandbox-runtime` mà Claude Code dùng | Không có `slp_host_run` trong rev này; Supervisor đưa anh lệnh để tự chạy. Báo anh trước khi code | đã kiểm 2026-12-01: đúng với profile Codex có `features.network_proxy` (mọi domain, chặn loopback và path secret, ghi ngoài repo). `srt` không mở được mọi domain. Lưu ý: `fetch` của Node 22 không có mạng trong runner (§4) |
+| H3 | Danh sách lệnh chỉ đọc phủ được bao nhiêu trong 34 lệnh Supervisor chạy ở P2 | Mở rộng danh sách tới khi phủ mọi lệnh chỉ đọc của P2 | đã kiểm 2026-12-01: P2 chạy 34 lệnh Bash, không phải 37; danh sách chỉ đọc phủ 22/34, 12 còn lại (6 `python3 -I -c`, 3 vòng `for`, 1 gán biến, 2 `sqlite3`) vẫn hiện popup |
+| H4 | Plugin xoá được biến `*_KEY`, `*_TOKEN`, `*_SECRET`, `*_PASSWORD` khỏi env của agent không | Ghi rủi ro ở §13 (mục Lead đọc web): Supervisor dặn anh để key trong `.env` của repo (bị chặn đọc) thay vì export trong shell | đã kiểm 2026-12-01: đúng. Ở Bypass, biến `*_KEY`/`*_TOKEN` của daemon rỗng; `SLP_TOKEN` và `CLAUDE_CODE_MESSAGING_TOKEN` của chính agent được giữ |
+| H5 | Ở Auto, classifier của Claude có duyệt trước khi plugin thấy request không | Nhóm luôn hỏi ở Auto chỉ là cố gắng; git reflog cứu được phần lớn; giới hạn cứng vẫn nhờ H8 | đã kiểm 2026-12-01: đúng. Ở Auto `git reset --hard` không popup, plugin không thấy request; nhóm luôn hỏi là cố gắng ở Auto (§4) |
+| H6 | Với `autoAllowBashIfSandboxed: false`, mọi lệnh Bash của Supervisor có thành permission request tới plugin không | Danh sách chỉ đọc và nhóm luôn hỏi chỉ áp được cho lệnh tới plugin; ghi rõ ở §4 | đã kiểm 2026-12-01: sai một phần. Claude Code tự cho lệnh Bash chỉ đọc đơn giản trước plugin; lệnh ghi, `$(…)` vẫn tới plugin (§4). Không cần hướng lùi |
+| H7 | Lead cài online trong bản sao ở `$TMPDIR` thì cache đầy, sandbox Claude cho ghi thư mục cache đã khai, và Peer `pnpm add --offline` chạy được (không còn `ERR_PNPM_NO_OFFLINE_META`) | Đường P2: Supervisor thêm gói trên base, thành `host_commit` | đã kiểm 2026-12-01: đúng nếu Lead ghi được cache metadata của pnpm (`~/Library/Caches/pnpm`, `~/.cache/pnpm`); không thì `pnpm add --offline` lỗi `ERR_PNPM_NO_OFFLINE_META`. Cache của corepack cũng nằm trong danh sách cache |
+| H8 | `providerOptions.settings.permissions.deny` có chặn `Read`/`Edit`/`Write`/`WebFetch` ở Bypass và Auto không | Plugin thấy Supervisor ở `bypassPermissions` (đầu turn hay khi có request) thì chuyển về `auto` bằng `setAgentMode` và báo anh một dòng: Bypass không dùng được cho Supervisor. Plugin không gọi được `setAgentMode` thì ngắt turn và báo anh đổi mode | đã kiểm 2026-12-01: đúng ở Bypass (`Read`, `Bash`, `WebFetch` bị chặn). Không dùng hướng lùi |
+| H9 | Timeline transformer của client có gập được `user_message` không, và `messageId` có còn trên item không | Gập theo tiền tố `[SLP`; không gập được thì gói kiểm chỉ gửi phần đổi so với gói trước | đã kiểm 2026-12-01: đúng. Tin `[SLP …]` gập thành một dòng; bỏ qua hướng lùi (Task 11) |
+| H10 | Anh đổi mode trong tab thì `runtimeInfo.modeId` plugin đọc lúc có request có đổi ngay không | Plugin đọc mode ở đầu turn; mode mới có hiệu lực từ turn sau | đã kiểm 2026-12-01: đúng. Đổi mode bằng `paseo agent mode` có hiệu lực ngay, lệnh sau không popup |
 
 **Smoke sau khi code:** một feature nhỏ trên clone grasp, có thêm một gói mới, ship ở local mode rồi merge. Đo:
 - anh mở terminal 0 lần;
@@ -1209,7 +1212,7 @@ Còn giả định: xem cuối §11.1 và §11.5.
 - **Limit tập trung:** mặc định 3/4 vai dùng Claude (Supervisor, Lead, Peer-impl) → limit Claude đánh vào cả ba cùng lúc; reviewer Codex vẫn chạy tiếp. v1 không tạm dừng cả vendor, nên mỗi agent Claude tự dính limit một lần rồi tự hẹn resume; cân nhắc đổi Lead sang Codex nếu đo thấy kẹt. Rev 5.6 giảm tải bằng Peer-impl chạy Sonnet 5.5 và Supervisor ở `high`; nếu vẫn kẹt, xem `ops limit_hit` theo vai rồi mới đổi.
 - **Cô lập runtime dựa vào cờ CLI qua `extraArgs`:** nếu SDK hay Claude Code đổi cách ghép cờ (thứ tự, `--setting-sources` lặp lại), hook và MCP của anh hay của repo sẽ quay lại mà không báo. T21 dòng 26 kiểm; nên kiểm lại sau mỗi lần cập nhật Claude Code. Bỏ CLAUDE.md toàn cục của anh khỏi vai SLP là chủ ý: luật của vai nằm trong prompt vai.
 - **Dependency chỉ đến từ cache của máy (rev 5.13):** setup vẫn chạy offline. Rev 5.16 bỏ phần "anh phải cài gói ở checkout chính trước": Lead làm đầy cache trong `$TMPDIR` (§6.2), hướng lùi là `host_commit` của Supervisor (H7). Baseline của Lead đo trong sandbox Claude trên bản copy ở `$TMPDIR`, không phải trong runner; hai sandbox có thể cho kết quả khác nhau (giả thuyết). Cổng ship mới là phép đo ràng buộc.
-- **Supervisor ở Bypass trước rev 5.16 (đã thấy ở run P2):** plugin không thấy request nào của Supervisor, nên `Read` vào `~/.slp`, `~/.paseo` và `WebFetch` tới localhost không bị plugin chặn; Bash vẫn bị sandbox chặn. Chưa kiểm run P2 có tool call nào như vậy không. Rev 5.16 vá bằng `permissions.deny` (H8); cho tới khi bản vá chạy, đừng đặt Supervisor ở Bypass.
+- **Supervisor ở Bypass trước rev 5.16 (đã thấy ở run P2):** plugin không thấy request nào của Supervisor, nên `Read` vào `~/.slp`, `~/.paseo` và `WebFetch` tới localhost không bị plugin chặn; Bash vẫn bị sandbox chặn. Chưa kiểm run P2 có tool call nào như vậy không. Rev 5.16 vá bằng `permissions.deny` (H8); đã kiểm live 2026-12-01 trên Paseo 0.18.1 rằng Bypass giữ các luật đó, nên không còn lý do tránh Bypass vì chuyện này.
 - **Supervisor làm việc host (rev 5.16):**
   - Ranh giới "việc host" và "code của feature" nằm ở prompt; plugin chỉ ghi lại (`host_commit`, `host_run`) và hiện trong gói ship. Supervisor trôi sang sửa code thì anh thấy ở tab và ở gói ship, không bị chặn trước.
   - Ở Bypass, Supervisor chạy `slp_host_run` không hỏi: lệnh đó có mạng mọi domain và đọc được key. Regex từ chối push và PR bắt nhầm lẫn, không bắt được một script cố ý push qua credential helper của git (keychain). Mọi lần chạy nằm trong `host_run` và gói ship.

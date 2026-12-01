@@ -91,7 +91,7 @@ Everything above is done once per machine. There is no per-project step: open th
 - The project is named after the repo's folder, as a lowercase slug (`My App` → `my-app`). A second repo with the same folder name gets a suffix from a hash of its path (`api-3f2a`), longer if that name is taken too. So does a repo named like one of SLP's own folders in `~/.slp` (`codex-home`, `codex-runner`). A repo keeps its name once registered.
 - With a remote, each feature starts from the remote's default branch, fetched when its Lead starts (`origin/HEAD`, else the upstream of the checked-out branch, else `origin/main`, else `origin/master`). Commits you have not pushed are not included. If the fetch fails (no network), the Lead still starts from the remote branch already in your repo, and the Supervisor tells you the base may be stale; `slp_merge_main` brings it up to date later.
 - The Lead finds the command that runs the repo's whole test suite (the one CI runs, else `package.json`, a Makefile and so on), runs it once, and writes it with the result in the spec's `## Verify` section. You approve it with the spec, and the feature ships only when that command passes. In a repo with no tests yet, the feature's first tasks set up what it runs. If the runner passes when it finds no tests (for example `node --test`), the Lead records a command that also fails when no test runs, so a feature that deletes every test cannot ship.
-- SLP worktrees start without dependencies, and the sandboxes that run your code have no network. In a repo with dependencies the Lead also records a **setup** command in `## Verify` that installs them offline from this machine's package cache (for pnpm: `corepack pnpm install --frozen-lockfile --offline --store-dir ~/Library/pnpm/store`). You approve it with the spec; the plugin runs it in the sandbox in every new Peer and reviewer worktree and before the ship verify. Install the repo once in its main checkout so the cache has every package. A feature that adds a package the cache lacks stops at setup with a message saying so.
+- SLP worktrees start without dependencies, and the sandboxes that run your code have no network. In a repo with dependencies the Lead also records a **setup** command in `## Verify` that installs them offline from this machine's package cache (for pnpm: `corepack pnpm install --frozen-lockfile --offline --store-dir ~/Library/pnpm/store`). You approve it with the spec; the plugin runs it in the sandbox in every new Peer and reviewer worktree and before the ship verify. Install the repo once in its main checkout so the cache has every package. A feature that needs a new package needs nothing from you: the Lead fills the cache (`corepack pnpm …` in a temp copy, online), the Peer adds the package offline, and the lockfile change goes through verify and review like any other code. If `pnpm` is not on the agents' `PATH`, `corepack pnpm` still works.
 
 SLP adds no files to the repo. Its records live in `~/.slp/<project>/`, the list of repos it has taken on in `~/.slp/projects.json`, its worktrees in `~/.slp-worktrees/<project>/`, and only the feature's code reaches the repo, on `feat/<slug>`.
 
@@ -110,6 +110,9 @@ All keys are optional; defaults are in [`plugin/server/config.ts`](plugin/server
 | `models.allowed` | `[]` (any) | Models a plan may assign to a task |
 | `sandbox.denyRead` | `["~/.slp", "~/.paseo", "~/.npmrc", "~/.pypirc", "~/.ssh", "~/.aws", "~/.config/gh"]` | Paths no SLP sandbox may read. Setting it replaces the list (`~/.slp` and `~/.paseo` are always denied), so copy the defaults you keep. npm and pnpm only warn when `~/.npmrc` is denied, but settings you keep there do not reach `setup` or `verify` |
 | `sandbox.claudeAllowedDomains` | `[]` | The only network domains the Peer impl's shell may reach; none by default. Dependencies come from the spec's offline `setup`, which does not use this list. Add registries here only if a Peer must download something itself |
+| `sandbox.registryDomains` | `[]` | Extra registry domains (for example your company's npm registry) for the Supervisor's sandbox and the Lead's, in every repo. The public registries come from the repo's manifests. Not applied to Peers. `localhost` is dropped |
+| `mcp.allow` | `{ "lead": {}, "supervisor": {} }` | MCP servers added for the Lead and the Supervisor, each as name → definition (same shape as Claude Code's `mcpServers`). See "Rev 5.16" below |
+| `sandbox.hostRunner` | `["codex", "sandbox", "-P", "slp-host", "-C", "{worktree}", "--"]` | The wide sandbox that `slp_host_run` uses. Change it only if your Codex CLI needs another form |
 | `flags.supervisorPlanApproval` | `true` | The Supervisor checks and approves the Lead's plan. If `false`, plans are approved automatically |
 
 ## 2. Run a feature
@@ -179,6 +182,37 @@ The plugin removes Peer and reviewer worktrees when a task is accepted. The Lead
 | An agent shows an error (its process crashed) | The plugin records `turn_failed` and delivers the next message to it, which restarts it: a Peer gets a nudge, and a Lead's crash is reported to the Supervisor. If a message to it fails, the plugin retires it and tells its parent to start a new one |
 | The app shows a stale card, timer or tab | **View → Reload** in the Paseo app |
 | An agent needs a reload | ⌘K → **Reload agent** in the app. `paseo agent reload` cannot find agents in background workspaces |
+
+## Rev 5.16: less work for you
+
+The Supervisor now does the host work in your checkout, so you rarely need a terminal: installing packages, editing config templates (`.env.example`), local commits and merges, running the real thing.
+
+**The mode you pick on the Supervisor tab decides how often it asks you.** You can change it at any time; it applies from the next request.
+
+| Mode | Command inside the Supervisor's sandbox | Command that needs to leave it (`slp_host_run`) |
+|---|---|---|
+| Plan | does not run | does not run |
+| Always Ask | read-only commands (`git log`/`status`/`diff`/`show`, `ls`, `cat`, `grep`, `rg`…) run; others show a popup | popup |
+| Accept File Edits, Auto | runs, except an always-ask group that shows a popup: `git reset --hard`, `git clean`, `git branch -D`, `git checkout -- …`, `git restore`, `rm -rf`, `publish` | popup; in Auto, Claude's own classifier may approve it |
+| Bypass | runs | runs, no popup |
+
+- In Auto, Claude does not send a request for what its classifier approves, so the always-ask group is best effort there. Claude Code also runs simple read-only Bash on its own in every mode. Neither changes the hard limits below.
+- **Hard limits in every mode, Bypass included:** the Supervisor's shell is sandboxed (it can write the main checkout, the package caches and the temp dir; it cannot read your secrets, `~/.slp` or `~/.paseo`, and it has no `localhost`), and Claude Code's deny rules block `Read`, `Write`, `Edit` and `WebFetch` on the same things. The Supervisor can write `.git` in the main checkout (commits, merges) except `.git/hooks`, `.git/config` and the other config and worktree entries.
+- **`slp_host_run(command, why)`:** for a command that needs what that sandbox lacks (an API key, a domain outside the registries, a write outside the repo). Paseo shows a popup with the command and the reason (none in Bypass), then the plugin runs it in a wide sandbox: any domain but `localhost`, writes outside the repo, your keys from the repo's `.env` and your environment; still no `~/.slp`, `~/.paseo`, `~/.ssh`, `~/.config/gh`. Each run is logged as a `host_run` event and listed in the ship package. **Push and PR stay with `slp_ship`:** `slp_host_run` refuses `git push`, `gh pr` and `paseo`. Node 22's built-in `fetch` has no network in that sandbox (it ignores the proxy settings); Node 24 works.
+- **Supervisor commits on the base branch** are recorded (`host_commit`), shown to you in one line, passed to the Lead to merge, and listed in the ship package. The Supervisor does host work only; feature code still goes Lead → Peer → verify → review.
+- **API keys:** keep them in the repo's `.env`, not exported in your shell. The plugin blanks `*_KEY`, `*_TOKEN`, `*_SECRET` and `*_PASSWORD` in the Supervisor's and Lead's environment, but `slp_host_run` runs with the full environment.
+- **The Lead can read the web** (`WebFetch`, `WebSearch`) and the package registries, in every mode, without asking you. The cost: a hostile page could steer the Lead into putting repo code into a URL. The Lead cannot write files or read secrets, so it cannot damage anything or take a key.
+- **Peers and reviewers never show a popup.** A request that used to wait for you is refused at once, and the Peer is told to ask the Lead.
+- **`mcp.allow`:** MCP servers for the Lead (`lead`) and the Supervisor (`supervisor`), empty by default. Example:
+
+  ```json
+  { "mcp": { "allow": { "lead": { "context7": { "type": "http", "url": "https://mcp.context7.com/mcp" } } } } }
+  ```
+
+  Warning: declare remote, read-only docs servers only (context7, nia). The plugin cannot tell which tools only read, and it allows all of them. A stdio server runs on your machine outside the sandbox. A server with write tools (GitHub, Supabase) goes around the ship gate. The names `paseo` and `slp` are refused, and Peers and reviewers never get these servers.
+- **Language:** the Supervisor and the Lead write to each other in your language. Everything else stays English: Lead ↔ Peer messages, task briefs, reports, and the brief, spec and plan files.
+- **Collapsed messages:** each message the plugin routes between agents shows as one line in the timeline (`Lead → Supervisor · <slug>`, `Watch #12 · <slug>`, `Plugin · …`); click it to read the full text. What you type is never collapsed.
+- **Approvals:** pronouns (`tao`, `tôi`…) count as filler words, and a one-letter reply (`B`) is accepted when it is the whole message.
 
 ## Paseo 0.14 and later
 

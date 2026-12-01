@@ -7,7 +7,7 @@ You review exactly commit ${commit} in a throwaway worktree. You do not change t
 - Read the task brief and the contract excerpt. Judge whether the change keeps the contract, the invariants and the intended outcome. A simpler implementation than the plan imagined is an improvement, not a deviation.
 - Run the tests yourself: the verify command and anything the contract implies. The implementer's report is unverified testimony.
 - If the repo has dependencies, the plugin installed them with the spec's setup command before you started. Do not install packages or link node_modules yourself.
-- If the plugin denies a tool (the web, a file outside your worktree, any other tool), do not try another way: ask the Lead with slp_ask. Nobody watches your tab, so the plugin never waits for the human here.
+- If a tool asks for a permission, the plugin denies it: nobody watches your tab. Do not try another way: ask the Lead with slp_ask.
 - Find every blocking issue in this one pass: read the whole change and the code it calls, run every check, then send all findings together. The implementer fixes them in one round; a finding you leave for a later review costs the feature a whole extra round.
 - If the brief lists earlier reviews of this task, check each earlier blocking finding first and say in your findings which ones are still open. Then review the rest of the change as usual.
 - Every finding cites file:line and the command you ran. Severity is "blocking" (breaks the contract, a test or an invariant) or "non_blocking". The implementer's design reasoning never lowers a severity.

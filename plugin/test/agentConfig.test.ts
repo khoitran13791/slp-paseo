@@ -275,6 +275,14 @@ describe("code the plugin runs outside every sandbox (final review I2)", () => {
     const { bin } = fakePath();
     expect(codeThePluginRuns(parseSlpConfig({ sandbox: { runner: ["git"], hostRunner: ["git"] } }), bin, "/p")).toEqual(["/p", join(bin, "git")]);
   });
+  it("protects both the PATH entry and the real file of a symlinked node, and ignores relative PATH entries", () => {
+    const { bin } = fakePath();
+    const real = join(tmpDir(), "node-real"); writeFileSync(real, "#!/bin/sh\n"); chmodSync(real, 0o755);
+    const nbin = join(tmpDir(), "nbin"); mkdirSync(nbin); symlinkSync(real, join(nbin, "node"));
+    const out = codeThePluginRuns(parseSlpConfig({}), ["relative-dir", nbin, bin].join(":"), "/p");
+    expect(out).toEqual(expect.arrayContaining([join(nbin, "node"), realpathSync(real)]));
+    expect(out.every((p) => p.startsWith("/"))).toBe(true);
+  });
   it("puts them in the Supervisor's and the Lead's Edit deny rules, and in the host profile as read", () => {
     const { d, repo } = deps();
     const deny = (transformCreate({ config: { provider: "slp-supervisor", cwd: repo } }, d).config.providerOptions as { settings: { permissions: { deny: string[] } } }).settings.permissions.deny;

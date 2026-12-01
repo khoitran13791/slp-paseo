@@ -1,6 +1,6 @@
 import { closeSync, existsSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readlinkSync, readSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { delimiter, dirname, join } from "node:path";
+import { delimiter, dirname, isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { denyReadPaths, expandHome, type SlpConfig } from "./config";
 import { currentBranch, gitCommonDir, headOf, hooksPathOf, protectedPathsIn, secretFilesIn, trackedFiles } from "./git";
@@ -54,7 +54,7 @@ export function pluginRoot(paseoHome = process.env.PASEO_HOME ?? join(homedir(),
 }
 /** `cmd` as spawn finds it: a name with a slash as it is, otherwise the first executable file on PATH. */
 function onPath(cmd: string, pathEnv: string): string | null {
-  for (const c of cmd.includes("/") ? [cmd] : pathEnv.split(delimiter).filter(Boolean).map((d) => join(d, cmd))) {
+  for (const c of cmd.includes("/") ? [cmd] : pathEnv.split(delimiter).filter((d) => isAbsolute(d)).map((d) => join(d, cmd))) {
     try { const st = statSync(c); if (st.isFile() && st.mode & 0o111) return c; } catch { /* next */ }
   }
   return null;
@@ -82,7 +82,7 @@ export function codeThePluginRuns(config: SlpConfig, pathEnv = process.env.PATH 
     out.add(found); out.add(real);
     const pkg = /^(.*?\/node_modules\/(?:@[^/]+\/)?[^/]+)\//.exec(real)?.[1];
     if (pkg) out.add(pkg);
-    if (envNodeScript(real)) { const node = onPath("node", pathEnv); if (node) { try { out.add(realpathSync(node)); } catch { /* skipped */ } } }
+    if (envNodeScript(real)) { const node = onPath("node", pathEnv); if (node) { out.add(node); try { out.add(realpathSync(node)); } catch { /* skipped */ } } }
   }
   return [...out];
 }

@@ -1,4 +1,5 @@
 import { existsSync, lstatSync, mkdirSync, readdirSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import { expandHome, type SlpConfig } from "./config";
 import { currentBranch, gitCommonDir, headOf, hooksPathOf, protectedPathsIn, secretFilesIn, trackedFiles } from "./git";
@@ -41,12 +42,12 @@ export function claudeSandbox(ident: Identity, config: SlpConfig, cwd: string, s
   if (scope && ident.role === "supervisor") {
     // autoAllowBashIfSandboxed false: every Bash call reaches the plugin, which decides by mode (H6).
     return { ...base, autoAllowBashIfSandboxed: false,
-      filesystem: { allowWrite: [scope.root, ...scope.caches], denyWrite: [join(scope.root, ".git", "hooks"), join(scope.root, ".git", "config"), ...scope.protectedPaths], denyRead: [...new Set([...hardDeny, ...scope.secretFiles])] },
+      filesystem: { allowWrite: [scope.root, ...scope.caches], denyWrite: [...new Set([...hardDeny, join(scope.root, ".git", "hooks"), join(scope.root, ".git", "config"), ...scope.protectedPaths])], denyRead: [...new Set([...hardDeny, ...scope.secretFiles])] },
       network: { allowedDomains: scope.domains, allowLocalBinding: false, strictAllowlist: true } };
   }
   if (scope && ident.role === "lead") {
     return { ...base, autoAllowBashIfSandboxed: true,
-      filesystem: { allowWrite: scope.caches, denyWrite: [cwd], denyRead: [...new Set([...hardDeny, ...scope.secretFiles])] },
+      filesystem: { allowWrite: scope.caches, denyWrite: [...new Set([cwd, ...hardDeny])], denyRead: [...new Set([...hardDeny, ...scope.secretFiles])] },
       network: { allowedDomains: scope.domains, allowLocalBinding: false, strictAllowlist: true } };
   }
   const impl = ident.role === "peer-impl";
@@ -56,6 +57,11 @@ export function claudeSandbox(ident: Identity, config: SlpConfig, cwd: string, s
 }
 
 const SECRET_GLOBS = [".env", ".env.local", ".env.*.local", ".env.development", ".env.production", ".env.staging", ".env.test", "*.pem", "*.key", "*.p12", "id_rsa*", "id_ed25519*", "id_ecdsa*", "credentials.json"];
+/** Files and folders under the home directory that run code later outside every sandbox (shell startup, git config, agent settings, login items): never editable. */
+const HOME_RUNS_CODE = {
+  files: [".gitconfig", ".claude.json", ".zshrc", ".zshenv", ".zprofile", ".zlogin", ".bashrc", ".bash_profile", ".profile"],
+  dirs: [".config/git", ".claude", ".codex", ".config/fish", "Library/LaunchAgents", ".config/autostart"],
+};
 const LOOPBACK_HOSTS = ["localhost", "127.0.0.1", "0.0.0.0", "[::1]"];
 /**
  * Claude Code permission rules ("//" starts an absolute path). They hold where the plugin sees no request (Bypass), and Read, Write,
@@ -72,6 +78,8 @@ export function claudeDenyRules(scope: HostScope, hardDeny: readonly string[]): 
     ...SECRET_GLOBS.flatMap((g) => [`Read(${a(scope.root)}/**/${g})`, `Edit(${a(scope.root)}/**/${g})`]),
     `Edit(${a(scope.root)}/.git/**)`,
     ...scope.protectedPaths.flatMap((p) => [`Edit(${a(p)})`, `Edit(${a(p)}/**)`]),
+    ...HOME_RUNS_CODE.files.map((f) => `Edit(${a(join(homedir(), f))})`),
+    ...HOME_RUNS_CODE.dirs.flatMap((d) => [`Edit(${a(join(homedir(), d))})`, `Edit(${a(join(homedir(), d))}/**)`]),
     ...LOOPBACK_HOSTS.map((h) => `WebFetch(domain:${h})`),
   ])];
 }

@@ -233,6 +233,10 @@ describe("rev 5.16 host scope", () => {
     expect(po.sandbox.filesystem.denyRead).toEqual(expect.arrayContaining([...DENY, join(root, ".env")]));
     expect(po.settings.permissions.deny).toEqual(expect.arrayContaining([`Read(/${STATE[0]}/**)`, `Edit(/${root}/.git/**)`, `Edit(/${join(root, ".claude")}/**)`, `Edit(/${join(root, ".mcp.json")})`, `Read(/${join(root, ".env")})`, "WebFetch(domain:localhost)", `Edit(//home/u/.slp-worktrees/**)`]));
     expect(po.settings.permissions.deny).not.toContain("Read(//home/u/.slp-worktrees/**)");
+    expect(po.sandbox.filesystem.denyWrite).toEqual(expect.arrayContaining(STATE));
+    const home = homedir();
+    expect(po.settings.permissions.deny).toEqual(expect.arrayContaining([`Edit(/${join(home, ".gitconfig")})`, `Edit(/${join(home, ".claude")}/**)`, `Edit(/${join(home, "Library/LaunchAgents")}/**)`]));
+    expect(po.settings.permissions.deny).not.toContain(`Read(/${join(home, ".gitconfig")})`);
   });
   it("keeps forcing default for the Lead and gives it registries, caches and deny rules but no write to its worktree", () => {
     const { d, repo, identities } = deps();
@@ -243,7 +247,7 @@ describe("rev 5.16 host scope", () => {
     const out = transformCreate({ config: { provider: "slp-lead", cwd: wt, modeId: "bypassPermissions" }, env: { SLP_TOKEN: token } }, d);
     expect(out.config.modeId).toBe("default");
     const po = out.config.providerOptions as { sandbox: Record<string, any>; settings: { permissions: { deny: string[] } } };
-    expect(po.sandbox.filesystem.denyWrite).toEqual([realpathSync(wt)]);
+    expect(po.sandbox.filesystem.denyWrite).toEqual(expect.arrayContaining([realpathSync(wt), ...STATE]));
     expect(po.sandbox.network).toEqual({ allowedDomains: ["registry.npmjs.org", "registry.yarnpkg.com"], allowLocalBinding: false, strictAllowlist: true });
     expect(po.settings.permissions.deny.length).toBeGreaterThan(0);
   });

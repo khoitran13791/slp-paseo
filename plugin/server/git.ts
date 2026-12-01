@@ -1,5 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { type Dirent, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync } from "node:fs";
+import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, posix } from "node:path";
 import { matchTouch } from "./touch";
 
@@ -149,6 +150,8 @@ export function protectedPathsIn(root: string, files: readonly string[], hookDir
 export function hooksPathOf(root: string): string | null {
   const v = run(root, ["config", "--get", "core.hooksPath"], true, ["-c", "core.fsmonitor=false"]).stdout.trim();
   if (!v) return null;
+  // git expands a leading ~ to the home directory; an unexpanded value would be joined under the repo root.
+  if (v === "~" || v.startsWith("~/")) return posix.normalize(join(homedir(), v.slice(1)));
   return isAbsolute(v) ? posix.normalize(v) : posix.normalize(v).replace(/\/$/, "") || ".";
 }
 

@@ -1,4 +1,5 @@
 import { chmodSync, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { addWorktree, changedFiles, commitAll, commitTrailer, currentBranch, filesOutside, git, headOf, hookFile, hooksDir, hooksPathOf, isProtectedPath, isSensitivePath, mergeNoHooks, nestedRepos, NoChangesError, protectedPathsIn, removeWorktree, resolveBaseBranch, secretFilesIn, startMerge, trackedChanges, trustRepo, unsafeGitDrivers, UntrustedGitDirError } from "../server/git";
@@ -357,5 +358,7 @@ describe("rev 5.16: secrets and protected paths", () => {
     expect(hooksPathOf(r)).toBe("/abs/hooks");
     sh(r, "git", ["config", "core.hooksPath", ".husky/_"]);
     expect(hooksPathOf(r)).toBe(".husky/_");
+    sh(r, "git", ["config", "core.hooksPath", "~/hooks"]);
+    expect(hooksPathOf(r)).toBe(join(homedir(), "hooks"));
   });
 });

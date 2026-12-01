@@ -72,7 +72,7 @@ $PASEO reload --json
 
 `reload` should list `agents.providers`, `daemon.agentProfiles` and `pluginsEnabled` under `appliedPaths`. The Paseo tools stay off for every SLP role: they talk only through the plugin.
 
-The `slp-qa` provider (added in rev 5.17) is the JSON entry `"slp-qa": { "extends": "claude", "label": "SLP QA", "paseoTools": { "enabled": false } }`. Without it the other roles start as before, but `slp_qa` refuses and names this entry, and with `flags.qa` on (the default) a feature cannot ship. A QA agent profile is optional: without one, QA runs `claude-opus-5-5` with thinking `high`.
+The `slp-qa` provider (added in rev 5.17) is the JSON entry `"slp-qa": { "extends": "claude", "label": "SLP QA", "paseoTools": { "enabled": false } }`. Without it the other roles start as before, but `slp_qa` refuses and names this entry, and with `flags.qa` on (the default) a feature cannot ship. A QA agent profile is optional while `slp-qa` extends `claude`: without one, QA runs `claude-opus-5-5` with thinking `high`. If you point `slp-qa` at `codex`, add a QA profile with a model.
 
 `~/.slp/config.json` is optional; create it only to change a setting below (example: [`docs/examples/slp-config.example.json`](docs/examples/slp-config.example.json)).
 
@@ -113,7 +113,7 @@ All keys are optional; defaults are in [`plugin/server/config.ts`](plugin/server
 | `limits.verifyTimeoutSeconds` | `900` | Longest a single verify run may take |
 | `limits.maxWriters` | `2` | Peer-impls running at once in one project |
 | `models.allowed` | `[]` (any) | Models a plan may assign to a task |
-| `mcp.allow` | `{ "lead": {}, "supervisor": {} }` | MCP servers added for the Lead and the Supervisor, each as name → definition (same shape as Claude Code's `mcpServers`). See "Rev 5.16" below |
+| `mcp.allow` | `{ "lead": {}, "supervisor": {} }` | MCP servers added for the Lead and the Supervisor, each as name → definition (same shape as Claude Code's `mcpServers`). See "Supervisor host work" below |
 | `flags.supervisorPlanApproval` | `true` | The Supervisor checks and approves the Lead's plan. If `false`, plans are approved automatically |
 | `flags.qa` | `true` | Run QA before the ship package (see "QA" below). If `false`, `slp_qa` says "QA is off" and the ship package does not need a QA result |
 | `limits.qaRounds` | `2` | QA rounds in a row that still find a `fail` before the Supervisor asks you: fix more, or ship with those points |
@@ -162,7 +162,7 @@ The plugin accepts an approval only if your **latest** message to that agent is 
 - Talk to the **Supervisor**. You may also write to the Lead in its tab.
 - Leave Peers and reviewers alone: they take instructions from the Lead.
 - To change your mind midway, tell the Supervisor. If the goal itself changes, the feature is halted and the Supervisor brainstorms the new goal with you.
-- Only the Supervisor shows permission popups, and how often depends on the mode you pick on its tab (see "Supervisor host work" below). The other roles run in Bypass and never ask. Approve a popup only if you understand the request.
+- The Supervisor shows permission popups, and how often depends on the mode you pick on its tab (see "Supervisor host work" below). The Lead runs in Bypass and rarely asks: only if you change the mode on its tab. Peers, reviewers and QA never ask. Approve a popup only if you understand the request.
 
 ## 3. Where things are
 
@@ -207,6 +207,12 @@ What stays: the quote check on your approvals, one worktree per role, the commit
 Recommended:
 - Turn on **branch protection** for the base branch on the remote, so a push there needs a PR.
 - Keep **production keys out of repos** SLP works on. Keys exported in your shell reach every agent.
+
+### Upgrading to rev 5.17
+
+- **Start new SLP agents** (Supervisor, Lead) after the upgrade. An agent created before it keeps the config Paseo saved for it: the old sandbox, and the old prompt that still mentions `slp_host_run`.
+- **A Codex Supervisor:** finish its in-flight features before you upgrade. Its rollouts live in `~/.slp/codex-home`; after the upgrade a Codex Supervisor opens with `~/.slp/codex-home-supervisor` (the plugin sets the home each time Paseo opens the session), so it cannot find them.
+- **An in-flight feature whose spec was approved before rev 5.17** has no `## Examples` table, so `slp_qa` refuses it and it cannot ship with `flags.qa` on. Have the Lead write a new spec version with the table (you approve it again), or set `flags.qa: false` in `~/.slp/config.json` for that run (then `$PASEO plugin reload slp`).
 
 Before rev 5.17, SLP ran each role in a sandbox with deny lists, network allow lists, offline dependency installs and a `slp_host_run` tool for commands that needed to leave the Supervisor's sandbox. All of that is gone.
 

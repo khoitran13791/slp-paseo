@@ -50,7 +50,25 @@ const strip = (s: string): string => s.replace(/["'\\]/g, "");
  * Per-head option allowlists (rev 5.16 fix round 2, ruling R25): a head that can write or run code through an option is read-only
  * only with the options listed here. `raw` is the segment as typed, `tokens` the quote- and backslash-stripped words after the head.
  */
-function headOk(head: string, raw: string, tokens: string[]): boolean {
+/** Shell words with quotes and backslashes removed after splitting: a quoted or escaped space stays inside its word, an empty quoted word becomes "_". */
+function splitWords(seg: string): string[] {
+  const words: string[] = [];
+  let w = "";
+  let inWord = false;
+  let q: string | null = null;
+  const end = () => { if (inWord) words.push(w === "" ? "_" : w); w = ""; inWord = false; };
+  for (let i = 0; i < seg.length; i++) {
+    const ch = seg[i]!;
+    if (q) { if (ch === q) q = null; else if (ch === "\\" && q === '"' && i + 1 < seg.length) { w += seg[++i]!; } else w += ch; continue; }
+    if (ch === "'" || ch === '"') { q = ch; inWord = true; continue; }
+    if (ch === "\\") { inWord = true; if (i + 1 < seg.length) w += seg[++i]!; continue; }
+    if (/\s/.test(ch)) { end(); continue; }
+    inWord = true; w += ch;
+  }
+  end();
+  return words;
+}
+function headOk(head: string, raw: string, tokens: string[], text: string): boolean {
   switch (head) {
     case "sort": {
       for (let i = 0; i < tokens.length; i++) {
@@ -85,11 +103,11 @@ function headOk(head: string, raw: string, tokens: string[]): boolean {
         if (/^-F./.test(t)) continue;
         return false;
       }
-      return !/\||system|getline|>|@include/.test(["awk", ...tokens].join(" "));
+      return !/\||system|getline|>|@/.test(text);
     }
     case "git": return !tokens.some((t) => /^--out(p(u(t)?)?)?(=|$)/.test(t));
     case "rg": return !tokens.some((t) => /^--pre(-glob)?(=|$)/.test(t));
-    case "file": return !tokens.some((t) => /^-[a-zA-Z]*C/.test(t));
+    case "file": return !tokens.some((t) => /^-[a-zA-Z]*C|^--co/.test(t));
     default: return true;
   }
 }
@@ -97,8 +115,8 @@ const segmentOk = (seg: string): boolean => {
   if (!READ_ONLY_HEADS.test(seg)) return false;
   const stripped = strip(seg);
   if (WRITES.test(stripped)) return false;
-  const [head, ...tokens] = stripped.split(/\s+/).filter(Boolean);
-  return headOk(head!, seg, tokens);
+  const [head, ...tokens] = splitWords(seg);
+  return head !== undefined && headOk(head, seg, tokens, stripped);
 };
 /** Quoted text is literal, so `grep -E 'a|b'` keeps its bar: the contents of balanced quotes are blanked before splitting. Null when quotes are unbalanced or escaped. */
 function blankQuoted(c: string): string | null {
@@ -115,6 +133,9 @@ function blankQuoted(c: string): string | null {
 }
 /** Always Ask runs these without a popup: every segment starts with a reading command and nothing writes or substitutes. */
 export function isReadOnlyCommand(command: string): boolean {
+  try { return readOnly(command); } catch { return false; }
+}
+function readOnly(command: string): boolean {
   const c = command.replace(/\s*(2>&1|[12]?>\s*\/dev\/null)/g, "");
   if (WRITES.test(c) || WRITES.test(strip(c))) return false;
   const blank = blankQuoted(c);

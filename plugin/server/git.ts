@@ -74,6 +74,9 @@ function porcelain(worktree: string, untracked: "all" | "no"): string[] {
 export const changedFiles = (worktree: string): string[] => porcelain(worktree, "all");
 export const trackedChanges = (worktree: string): string[] => porcelain(worktree, "no");
 
+/** Repo-relative paths of tracked files (rev 5.16: which manifests a repo has). */
+export const trackedFiles = (root: string): string[] => git(root, ["ls-files", "-z"]).stdout.split("\0").filter(Boolean);
+
 /** Nested repositories: gitlinks in the index, or new directories with their own .git. Git would run their own config (filters, fsmonitor) outside the sandbox, so the plugin never stages them. */
 export function nestedRepos(worktree: string): string[] {
   const linked = git(worktree, ["ls-files", "-s", "-z"]).stdout.split("\0").filter((l) => l.startsWith("160000 ")).map((l) => l.slice(l.indexOf("\t") + 1));

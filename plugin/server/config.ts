@@ -28,6 +28,8 @@ export const SlpConfigSchema = z.object({
     runner: z.array(z.string()).min(1).default(["codex", "sandbox", "-P", "slp-verify", "-C", "{worktree}", "--"]),
     // Rev 5.14 (M-13): empty, so the Peer reaches no registry unless the human adds one. Dependencies come from setup, run offline in the runner.
     claudeAllowedDomains: z.array(z.string()).default([]),
+    // Rev 5.16: company registries the Supervisor and the Lead reach on every repo, next to the ones a manifest opens (spec §8).
+    registryDomains: z.array(z.string().min(1)).default([]),
     /** No SLP sandbox (Claude roles, Codex reviewer, verify runner) may read these (spec §8); rev 5.14 adds publish tokens, SSH keys, cloud and gh credentials. */
     denyRead: z.array(z.string().min(1)).default(["~/.slp", "~/.paseo", "~/.npmrc", "~/.pypirc", "~/.ssh", "~/.aws", "~/.config/gh"]),
   }).prefault({}),
@@ -39,7 +41,14 @@ export const SlpConfigSchema = z.object({
     intervalMinutes: z.number().positive().default(15),
     packToolCalls: z.number().int().positive().max(50).default(10),
   }).prefault({}),
-  mcp: z.object({ port: z.number().int().min(0).max(65535).default(47320) }).prefault({}),
+  mcp: z.object({
+    port: z.number().int().min(0).max(65535).default(47320),
+    // Rev 5.16: MCP servers the human opts in for the Lead and the Supervisor (spec §4 "MCP do anh cho phép"); Peers never get any.
+    allow: z.object({
+      lead: z.record(z.string(), z.record(z.string(), z.unknown())).default({}),
+      supervisor: z.record(z.string(), z.record(z.string(), z.unknown())).default({}),
+    }).prefault({}),
+  }).prefault({}),
   // openPr "auto" (rev 5.14, gate E4): a PR only when the remote is on GitHub and `gh auth status` passes; otherwise push only.
   ship: z.object({ remote: z.string().default("origin"), openPr: z.union([z.boolean(), z.literal("auto")]).default("auto") }).prefault({}),
   // null: the newest Superpowers in Claude Code's plugin cache (T16 findSuperpowersDir).

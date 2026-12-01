@@ -54,3 +54,13 @@ describe("loadSlpConfig (rev 5.11)", () => {
     expect(logs).toEqual([expect.stringMatching(/projects in .*config\.json is no longer used.*maxWriters of demo is ignored too: .*limits\.maxWriters/)]);
   });
 });
+
+it("defaults registryDomains and mcp.allow to empty, and parses an mcp.allow entry (rev 5.16)", () => {
+  const d = parseSlpConfig({});
+  expect(d.sandbox.registryDomains).toEqual([]);
+  expect(d.mcp.allow).toEqual({ lead: {}, supervisor: {} });
+  expect(d.mcp.port).toBe(47320);
+  const c = parseSlpConfig({ mcp: { allow: { lead: { context7: { type: "http", url: "https://mcp.context7.com/mcp" } } } } });
+  expect(c.mcp.allow.lead.context7).toEqual({ type: "http", url: "https://mcp.context7.com/mcp" });
+  expect(c.mcp.allow.supervisor).toEqual({});
+});

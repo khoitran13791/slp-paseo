@@ -337,6 +337,8 @@ describe("rev 5.16: secrets and protected paths", () => {
   it("treats .env templates as committable and every other .env file as secret", () => {
     for (const p of [".env.example", "web/.env.sample", ".env.template"]) expect(isSensitivePath(p)).toBe(false);
     for (const p of [".env", ".env.local", "web/.env.production", "key.pem", "id_ed25519"]) expect(isSensitivePath(p)).toBe(true);
+    for (const p of [".envrc", "web/.netrc", ".pgpass", "certs/site.PFX", "android/release.jks"]) expect(isSensitivePath(p)).toBe(true); // final review I3
+    expect(isSensitivePath(".npmrc")).toBe(false); // R38: a repo .npmrc holds registry settings, not a token
   });
   it("finds secret files whether tracked, untracked or ignored, without walking ignored folders", () => {
     const repo = initRepo(); trustRepo(repo);

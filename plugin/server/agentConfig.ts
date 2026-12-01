@@ -2,7 +2,7 @@ import { closeSync, existsSync, lstatSync, mkdirSync, openSync, readdirSync, rea
 import { homedir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { expandHome, type SlpConfig } from "./config";
+import { denyReadPaths, expandHome, type SlpConfig } from "./config";
 import { currentBranch, gitCommonDir, headOf, hooksPathOf, protectedPathsIn, secretFilesIn, trackedFiles } from "./git";
 import type { Identity, IdentityRegistry } from "./identity";
 import type { ProjectRegistry } from "./projects";
@@ -80,7 +80,7 @@ export function codeThePluginRuns(config: SlpConfig, pathEnv = process.env.PATH 
 }
 
 export function claudeSandbox(ident: Identity, config: SlpConfig, cwd: string, stateDirs: string[], scope?: HostScope): Record<string, unknown> {
-  const hardDeny = [...new Set([...stateDirs, ...config.sandbox.denyRead.map(expandHome)])];
+  const hardDeny = [...new Set([...stateDirs, ...denyReadPaths(config)])];
   const base = { enabled: true, failIfUnavailable: true, allowUnsandboxedCommands: false };
   // strictAllowlist: an unlisted host is refused, not asked about (Bypass and Auto would approve the ask; spike 2026-12).
   if (scope && ident.role === "supervisor") {
@@ -102,7 +102,7 @@ export function claudeSandbox(ident: Identity, config: SlpConfig, cwd: string, s
 
 /** Parts of a main checkout's .git that run code or reach SLP worktrees (hooks, config, worktree admin dirs, submodules); the rest stays writable for the Supervisor's own git. */
 const GIT_RUNS_CODE = [".git/hooks", ".git/config", ".git/worktrees", ".git/modules", ".git/config.worktree"];
-const SECRET_GLOBS = [".env", ".env.local", ".env.*.local", ".env.development", ".env.production", ".env.staging", ".env.test", "*.pem", "*.key", "*.p12", "id_rsa*", "id_ed25519*", "id_ecdsa*", "credentials.json"];
+const SECRET_GLOBS = [".env", ".env.local", ".env.*.local", ".env.development", ".env.production", ".env.staging", ".env.test", ".envrc", ".netrc", ".pgpass", "*.pem", "*.key", "*.p12", "*.pfx", "*.jks", "id_rsa*", "id_ed25519*", "id_ecdsa*", "credentials.json"];
 /** Files and folders under the home directory that run code later outside every sandbox (shell startup, git config, agent settings, login items): never editable. */
 const HOME_RUNS_CODE = {
   files: [".gitconfig", ".claude.json", ".zshrc", ".zshenv", ".zprofile", ".zlogin", ".bashrc", ".bash_profile", ".profile"],
@@ -269,7 +269,7 @@ export function transformCreate(req: CreateRequest, deps: AgentConfigDeps): Crea
   const repo = deps.projects.get(ident.project)?.repo ?? cwd;
   const scopeRoot = role === "supervisor" ? repo : cwd;
   const scope = hostRole ? hostScope(scopeRoot, deps.config, deps.worktreeRoot, repo) : undefined;
-  const hardDeny = [...new Set([...deps.stateDirs, ...deps.config.sandbox.denyRead.map(expandHome)])];
+  const hardDeny = [...new Set([...deps.stateDirs, ...denyReadPaths(deps.config)])];
   const settings = asRecord(base.settings);
   const perms = asRecord(settings.permissions);
   const allowed = hostRole ? deps.config.mcp.allow[role as "supervisor" | "lead"] : {};

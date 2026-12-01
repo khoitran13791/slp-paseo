@@ -37,7 +37,7 @@ const SUPERVISOR_RESERVED = [
 const ALWAYS_ASK = [
   /\bgit(\s+(-[cC]\s+\S+|--?[\w-]+(=\S+)?))*\s+(reset\s+--hard|clean\b|branch\s+(-D\b|--delete\s+--force)|checkout\s+(--(\s|$)|\.\s*$|-f\b)|restore\b|stash\s+(drop|clear)\b)/,
   /\brm\s+(-[a-zA-Z]*[rR][a-zA-Z]*f|-[a-zA-Z]*f[a-zA-Z]*[rR]|-[rR]\s+-f|-f\s+-[rR]|--recursive\b)/,
-  /\b(npm|pnpm|yarn|cargo|gem|twine|poetry|uv)\s+publish\b/,
+  /\b(npm|pnpm|yarn|cargo|poetry|uv)\s+publish\b|\bgem\s+push\b|\btwine\s+upload\b/,
 ];
 export const alwaysAsks = (command: string): boolean => readings(command).some((c) => ALWAYS_ASK.some((re) => re.test(c)));
 

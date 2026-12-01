@@ -12,7 +12,8 @@ import type { Role, RoleSetup } from "../server/roles";
 import { initRepo, sh, tmpDir } from "./helpers";
 
 const STATE = ["/home/u/.slp", "/home/u/.paseo"];
-const DENY = [...STATE, ...[".slp", ".paseo", ".npmrc", ".pypirc", ".ssh", ".aws", ".config/gh"].map((p) => join(homedir(), p))];
+const CREDS = [".cargo/credentials", ".cargo/credentials.toml", ".gem/credentials", ".git-credentials", ".netrc", ".docker/config.json", ".kube", ".config/gcloud", ".azure"];
+const DENY = [...STATE, ...[".slp", ".paseo", ".npmrc", ".pypirc", ".ssh", ".aws", ".config/gh", ...CREDS].map((p) => join(homedir(), p))];
 const PLUGIN_DIR = "/home/u/.claude/plugins/cache/claude-plugins-official/superpowers/6.4.1";
 const CODEX_HOME = "/home/u/.slp/codex-home";
 const ISOLATION = { additionalDirectories: [] as string[], extraArgs: { "setting-sources": "", "strict-mcp-config": null, "plugin-dir": PLUGIN_DIR }, disallowedTools: ["Agent", "Task", "AskUserQuestion"] };
@@ -182,10 +183,21 @@ describe("ensureCodexHome", () => {
     for (const p of ["/s/.slp", "/s/state", ...[".slp", ".paseo", ".ssh", ".config/gh"].map((d) => join(homedir(), d))]) expect(toml).toContain(`${JSON.stringify(p)} = "deny"`);
     expect(toml).not.toContain("auth.json");
   });
-  it("adds sandbox.denyRead to the Claude sandbox's denyRead", () => {
-    const cfg = parseSlpConfig({ sandbox: { denyRead: ["~/.slp", "~/.ssh"] } });
+  it("adds sandbox.denyRead and the built-in credential paths to the Claude sandbox's denyRead", () => {
+    const cfg = parseSlpConfig({ sandbox: { denyRead: ["~/.slp", "~/.ssh"] } }); // a config.json written before the credential list
     const sb = claudeSandbox(ident("lead"), cfg, "/w", ["/state/.slp"]) as { filesystem: { denyRead: string[] } };
-    expect(sb.filesystem.denyRead).toEqual(["/state/.slp", join(homedir(), ".slp"), join(homedir(), ".ssh")]);
+    expect(sb.filesystem.denyRead).toEqual(["/state/.slp", ...[".slp", ".ssh", ...CREDS].map((p) => join(homedir(), p))]);
+  });
+  it("denies the credential paths and the new secret names to the Lead's file tools too (final review I3)", () => {
+    const { d, repo, identities } = deps();
+    const wt = worktree(repo, "feat/f");
+    const { token } = identities.mint({ role: "lead", project: "demo", feature: "f", task: null, reviewCommit: null, parentAgentId: "sup" });
+    d.projects.register(repo);
+    const po = transformCreate({ config: { provider: "slp-lead", cwd: wt }, env: { SLP_TOKEN: token } }, d).config.providerOptions as { sandbox: Record<string, any>; settings: { permissions: { deny: string[] } } };
+    const root = d.projects.get("demo")!.repo; const h = homedir();
+    expect(po.sandbox.filesystem.denyRead).toEqual(expect.arrayContaining(CREDS.map((p) => join(h, p))));
+    expect(po.settings.permissions.deny).toEqual(expect.arrayContaining([`Read(/${join(h, ".kube")}/**)`, `Read(/${join(h, ".cargo/credentials.toml")})`, ...[".envrc", ".netrc", ".pgpass", "*.pfx", "*.jks"].map((g) => `Read(/${root}/**/${g})`)]));
+    expect(po.settings.permissions.deny).not.toContain(`Read(/${root}/**/.npmrc)`);
   });
   it("shares only auth.json, rewrites config.toml on every call, and fails without a Codex login", () => {
     const source = tmpDir(); writeFileSync(join(source, "auth.json"), "{}"); writeFileSync(join(source, "config.toml"), "[mcp_servers.cua_repl]\ncommand = \"x\"\n");

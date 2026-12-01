@@ -60,6 +60,11 @@ export type SlpConfig = z.infer<typeof SlpConfigSchema>;
 
 export const expandHome = (p: string): string => (p === "~" || p.startsWith("~/") ? join(homedir(), p.slice(1)) : p);
 
+/** Credential files every SLP sandbox denies on top of sandbox.denyRead, so a config.json written before them gets them too (final review I3, ruling R38). */
+export const CREDENTIAL_PATHS = ["~/.cargo/credentials", "~/.cargo/credentials.toml", "~/.gem/credentials", "~/.git-credentials", "~/.netrc", "~/.docker/config.json", "~/.kube", "~/.config/gcloud", "~/.azure"];
+/** sandbox.denyRead plus CREDENTIAL_PATHS, home expanded. */
+export const denyReadPaths = (config: SlpConfig): string[] => [...new Set([...config.sandbox.denyRead, ...CREDENTIAL_PATHS].map(expandHome))];
+
 export function slpHome(): string {
   return process.env.SLP_HOME ?? join(homedir(), ".slp");
 }

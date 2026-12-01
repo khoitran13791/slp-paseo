@@ -270,7 +270,7 @@ describe("isReadOnlyCommand / alwaysAsks", () => {
     "awk 'BEGIN{print 1 >/dev/null; print 2}'", // the /dev/null strip runs on unquoted text only
     "sort *", "sort ''* a", "tree *", "rg foo *", "find *", "git log *", "sed -n 1p *", "file *", "awk '{print}' ?", "sort ^x", // a glob can expand to a file named -o, --pre=x, -delete
     "grep x \"$HOME\"/f", "ls !(x)", "cat <a", "ls\u2028rm x"])("not read-only: %s", (c) => expect(isReadOnlyCommand(c)).toBe(false));
-  it.each(["git reset --hard", "git clean -fdx", "git branch -D old", "git checkout -- .", "git restore src/a.ts", "rm -rf node_modules", "rm -fr x", "npm publish", "pnpm publish --access public", "git stash drop"])("always asks: %s", (c) => expect(alwaysAsks(c)).toBe(true));
+  it.each(["git reset --hard", "git clean -fdx", "git branch -D old", "git checkout -- .", "git restore src/a.ts", "rm -rf node_modules", "rm -fr x", "npm publish", "pnpm publish --access public", "git stash drop", "gem push pkg-1.0.gem", "twine upload dist/*", "cargo publish --allow-dirty"])("always asks: %s", (c) => expect(alwaysAsks(c)).toBe(true));
   it.each(["git commit -m x", "git merge feat/x", "pnpm add zod", "rm file.txt", "git branch -d merged"])("does not always ask: %s", (c) => expect(alwaysAsks(c)).toBe(false));
   it("covers most commands the P2 Supervisor ran (H3)", () => {
     const { commands } = JSON.parse(readFileSync(new URL("./fixtures/p2-supervisor-commands.json", import.meta.url), "utf8")) as { commands: string[] };

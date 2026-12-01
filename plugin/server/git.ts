@@ -88,7 +88,8 @@ export function nestedRepos(worktree: string): string[] {
 }
 
 // Case-insensitive: macOS and Windows filesystems match `.ENV` and `Key.PEM` to the same files.
-const SENSITIVE = [/^\.env(\..*)?$/i, /\.pem$/i, /\.key$/i, /^id_(rsa|ed25519|ecdsa)(\.pub)?$/i, /\.p12$/i, /^credentials\.json$/i];
+// Not .npmrc (ruling R38): a repo's .npmrc holds registry settings the Peers' installs need.
+const SENSITIVE = [/^\.env(\..*)?$/i, /^\.(envrc|netrc|pgpass)$/i, /\.pem$/i, /\.key$/i, /^id_(rsa|ed25519|ecdsa)(\.pub)?$/i, /\.(p12|pfx|jks)$/i, /^credentials\.json$/i];
 /** Rev 5.16: env templates hold no secret and are host chores the human wants committed. */
 const ENV_TEMPLATE = /^\.env\.(example|sample|template)$/i;
 export const isSensitivePath = (p: string): boolean => {

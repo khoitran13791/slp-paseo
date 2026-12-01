@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { codeThePluginRuns, ensureCodexHome, ensureHostRunnerHome, ensureRunnerHome, findSuperpowersDir, sessionOpen, transformCreate, type CreateRequest, type SessionOpenRequest } from "./agentConfig";
-import { expandHome, loadSlpConfig, slpHome, type SlpConfig } from "./config";
+import { denyReadPaths, loadSlpConfig, slpHome, type SlpConfig } from "./config";
 import type { Ctx, PaseoLike } from "./context";
 import { onClosedSendFailed, reconcile, tick } from "./hooks";
 import { SeenIds, TimelineMarks } from "./human";
@@ -30,7 +30,7 @@ export function createRuntime(): Runtime {
   let setupPromise: Promise<RoleSetup> | null = null;
   const worktreeRoot = process.env.SLP_WORKTREES ?? join(homedir(), ".slp-worktrees");
   const stateDirs = [home, process.env.PASEO_HOME ?? join(homedir(), ".paseo")]; // SLP worktrees live in ~/.slp-worktrees, outside both
-  const denyRead = [...new Set([...stateDirs, ...config.sandbox.denyRead.map(expandHome)])];
+  const denyRead = [...new Set([...stateDirs, ...denyReadPaths(config)])];
   const run = makeRunSandboxed({ CODEX_HOME: ensureRunnerHome(join(home, "codex-runner"), denyRead) });
   const claudePluginDir = config.runtime.claudePluginDir ?? findSuperpowersDir(process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), ".claude"));
   if (!claudePluginDir) console.error("[slp] Superpowers not found in Claude Code's plugin cache; Claude roles start without it. Set runtime.claudePluginDir in ~/.slp/config.json.");

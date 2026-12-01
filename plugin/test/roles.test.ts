@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { missingProfileError, normalizeModel, providerString, resolveRoleSetup, roleOfProvider } from "../server/roles";
+import { missingProfileError, missingProviderError, normalizeModel, providerString, resolveRoleSetup, roleOfProvider } from "../server/roles";
 
 const off = { enabled: false };
 const providers = {
@@ -18,9 +18,20 @@ describe("roles", () => {
   // (paseo 0.12 daemon-config-store.ts:210, protocol messages.ts:174-210).
   it("reads vendors and profiles from the daemon config", () => {
     const s = resolveRoleSetup({ providers, agentProfiles: [{ id: "p", name: "Lead", provider: "slp-lead", model: "claude-opus-5-5", thinkingOptionId: "high" }] }, { crossVendorReview: true });
-    expect(s.vendor).toEqual({ supervisor: "claude", lead: "claude", "peer-impl": "claude", "peer-review": "codex" });
+    expect(s.vendor).toEqual({ supervisor: "claude", lead: "claude", "peer-impl": "claude", "peer-review": "codex", qa: "claude" });
     expect(s.profile.lead).toEqual({ model: "claude-opus-5-5", thinkingOptionId: "high", featureValues: undefined });
     expect(s.profile.supervisor).toBeUndefined();
+  });
+  it("starts without an slp-qa provider, marks qa missing, and gives QA the default profile when it has none (rev 5.17)", () => {
+    const providers = { "slp-supervisor": { extends: "claude", paseoTools: { enabled: false } }, "slp-lead": { extends: "claude", paseoTools: { enabled: false } }, "slp-peer-impl": { extends: "claude", paseoTools: { enabled: false } }, "slp-peer-review": { extends: "codex", paseoTools: { enabled: false } } };
+    const a = resolveRoleSetup({ providers }, { crossVendorReview: true });
+    expect(a.missing).toEqual(["qa"]);
+    const b = resolveRoleSetup({ providers: { ...providers, "slp-qa": { extends: "claude", paseoTools: { enabled: false } } } }, { crossVendorReview: true });
+    expect(b.missing).toEqual([]);
+    expect(b.vendor.qa).toBe("claude");
+    expect(b.profile.qa).toEqual({ model: "claude-opus-5-5", thinkingOptionId: "high" });
+    expect(() => resolveRoleSetup({ providers: { ...providers, "slp-qa": { extends: "claude" } } }, { crossVendorReview: true })).toThrow(/slp-qa must set paseoTools\.enabled to false/);
+    expect(missingProviderError("qa")).toMatch(/"slp-qa": \{ "extends": "claude", "label": "SLP QA", "paseoTools": \{ "enabled": false \} \}/);
   });
   it("does not read the file-shaped agents.providers key", () => {
     expect(() => resolveRoleSetup({ agents: { providers } }, { crossVendorReview: true })).toThrow(/slp-supervisor/);

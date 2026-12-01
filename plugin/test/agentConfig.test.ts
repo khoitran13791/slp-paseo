@@ -17,7 +17,7 @@ function deps() {
   const config = parseSlpConfig({});
   const projects = new ProjectRegistry(join(tmpDir(), "projects.json"));
   const identities = new IdentityRegistry(join(tmpDir(), "ids.json"));
-  const setup: RoleSetup = { vendor: { supervisor: "claude", lead: "claude", "peer-impl": "claude", "peer-review": "codex" }, profile: {} };
+  const setup: RoleSetup = { vendor: { supervisor: "claude", lead: "claude", "peer-impl": "claude", "peer-review": "codex", qa: "claude" }, profile: {}, missing: [] };
   const d = { identities, config, projects, setup: () => setup, mcpUrl: () => "http://127.0.0.1:47320/mcp", promptFor: (i: { role: string }) => `PROMPT ${i.role}`, toolNames: (r: Role) => ["slp_state", `slp_${r}`], claudePluginDir: PLUGIN_DIR as string | null, codexHome: () => CODEX_HOME };
   return { repo, config, identities, d };
 }
@@ -219,7 +219,7 @@ describe("rev 5.17 trust model at create", () => {
   });
   it("keeps the human's mode on a Codex Supervisor and gives every other Codex role full access", () => {
     const { d, repo } = deps();
-    const codexSetup: RoleSetup = { vendor: { supervisor: "codex", lead: "codex", "peer-impl": "codex", "peer-review": "codex" }, profile: {} };
+    const codexSetup: RoleSetup = { vendor: { supervisor: "codex", lead: "codex", "peer-impl": "codex", "peer-review": "codex", qa: "claude" }, profile: {}, missing: [] };
     const dx = { ...d, setup: () => codexSetup };
     const sup = transformCreate({ config: { provider: "slp-supervisor", cwd: repo, modeId: "auto" } }, dx);
     expect(sup.config.modeId).toBe("auto");
@@ -242,10 +242,12 @@ describe("rev 5.17 trust model at create", () => {
     expect(out.env).toMatchObject({ CODEX_HOME, SLP_TOKEN: m.token });
     expect(out.env).not.toHaveProperty("CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD");
   });
-  it("refuses a reviewer whose worktree is not at the review commit", () => {
+  it("refuses a reviewer or QA whose worktree is not at the commit it checks", () => {
     const { d, identities, repo } = deps();
     const stale = identities.mint({ ...peerMeta, role: "peer-review", reviewCommit: "0".repeat(40) });
-    expect(() => transformCreate({ config: { provider: "slp-peer-review", cwd: worktree(repo, "slp/f/review-T1-2") }, env: { SLP_TOKEN: stale.token } }, d)).toThrow(/not at the review commit/);
+    expect(() => transformCreate({ config: { provider: "slp-peer-review", cwd: worktree(repo, "slp/f/review-T1-2") }, env: { SLP_TOKEN: stale.token } }, d)).toThrow(/peer-review worktree .* is not at the commit it checks/);
+    const qa = identities.mint({ ...peerMeta, role: "qa", task: null, reviewCommit: "0".repeat(40) });
+    expect(() => transformCreate({ config: { provider: "slp-qa", cwd: worktree(repo, "slp/f/qa-1-0000aaaa") }, env: { SLP_TOKEN: qa.token } }, d)).toThrow(/qa worktree .* is not at the commit it checks/);
   });
   it("keeps the human's secret env vars: no blanks", () => {
     expect(roleEnv("claude", () => CODEX_HOME)).toEqual({ CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD: "1" });

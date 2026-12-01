@@ -286,6 +286,15 @@ describe("permissions, archive, tick", () => {
     await w.ctx.router.flush();
     expect(w.paseo.sent.some((s) => s.agentId === "sup-1" && s.text.includes("lead of cache is gone"))).toBe(true);
   });
+  it("tells the Supervisor when its QA is lost before it submitted (rev 5.17)", async () => {
+    const w = world();
+    bound(w.ctx, { role: "qa", project: "demo", feature: "cache", task: null, worktree: w.repo, reviewCommit: "abc", parentAgentId: "sup-1" }, "qa-1");
+    w.paseo.gone.add("qa-1");
+    await reconcile(w.ctx);
+    expect(w.ctx.identities.byAgent("qa-1")).toBeNull();
+    await w.ctx.router.flush();
+    expect(w.paseo.sent.some((s) => s.agentId === "sup-1" && s.text.includes("QA of cache is gone") && s.text.includes("Call slp_qa again"))).toBe(true);
+  });
   it("keeps an agent whose runtime Paseo closed with a saved session, tells its parent in one line, and still delivers to it (rev 5.14, M-26)", async () => {
     const w = world();
     w.paseo.statuses.set("lead-1", "closed");

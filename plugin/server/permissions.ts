@@ -16,7 +16,7 @@ const readings = (command: string): string[] => [
   command.replace(/'([^']*)'|"([^"]*)"/g, (_m, a: string | undefined, b: string | undefined) => (a ?? b ?? "").replace(/\s+/g, "_") || "_"),
 ];
 /** Roles nobody watches (spec §7.1 Chặn quyền), and who they ask instead. Task 9 adds `qa` (asks the Supervisor). */
-const BACKGROUND: Partial<Record<Role, string>> = { "peer-impl": "the Lead", "peer-review": "the Lead" };
+const BACKGROUND: Partial<Record<Role, string>> = { "peer-impl": "the Lead", "peer-review": "the Lead", qa: "the Supervisor" };
 
 /** Rev 5.17: only mistakes are caught here; Bypass roles rarely send a request at all. `defer` leaves it to the human in the app. */
 export function decidePermission(req: PermissionLike, ident: Identity | null, opts: PermissionOptions = {}): PermissionDecision {

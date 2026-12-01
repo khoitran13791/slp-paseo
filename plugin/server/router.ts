@@ -21,19 +21,20 @@ export interface RouterDeps {
 interface RouterState { queue: Delivery[] }
 const PLUGIN_ID_PREFIX = "slp-";
 
-/** Every edge stays inside one feature: a Supervisor talks only to its own Lead (spec §7.3). */
+/** Every edge stays inside one feature: a Supervisor talks only to its own Lead and QA (spec §7.3, §6.8). */
 export function edgeAllowed(from: Identity, to: Address): boolean {
   if (from.project !== to.project || from.feature === null || to.feature !== from.feature) return false;
   switch (from.role) {
-    case "supervisor": return to.role === "lead";
+    case "supervisor": return to.role === "lead" || to.role === "qa";
     case "lead": return to.role === "supervisor" || to.role === "peer-impl" || to.role === "peer-review";
     case "peer-impl": case "peer-review": return to.role === "lead";
+    case "qa": return to.role === "supervisor";
   }
 }
 
-/** Only a Supervisor to its Lead, and a Lead to its own Peers, may cut into a running turn. */
+/** Only a Supervisor to its Lead or QA, and a Lead to its own Peers, may cut into a running turn. */
 export function steerAllowed(from: Identity, to: Address): boolean {
-  return edgeAllowed(from, to) && ((from.role === "supervisor" && to.role === "lead") || (from.role === "lead" && (to.role === "peer-impl" || to.role === "peer-review")));
+  return edgeAllowed(from, to) && ((from.role === "supervisor" && (to.role === "lead" || to.role === "qa")) || (from.role === "lead" && (to.role === "peer-impl" || to.role === "peer-review")));
 }
 
 export class Router {

@@ -266,6 +266,7 @@ function retireLost(ctx: Ctx, ident: Identity): void {
   if (!ident.feature) return;
   if (ident.role === "peer-impl" || ident.role === "peer-review") notify(ctx, leadAddress(ident.project, ident.feature), `${ident.role} ${ident.task} is gone (closed or lost by the daemon). Its worktree and branch are kept; spawn a new Peer to continue.`);
   if (ident.role === "lead") notify(ctx, supervisorAddress(ident.project, ident.feature), `The lead of ${ident.feature} is gone (closed or lost by the daemon). Start a new one with slp_spawn {role: "lead"}; it resumes in the same worktree.`);
+  if (ident.role === "qa") notify(ctx, supervisorAddress(ident.project, ident.feature), `QA of ${ident.feature} is gone (closed or lost by the daemon) before it submitted. Call slp_qa again.`);
 }
 
 /**

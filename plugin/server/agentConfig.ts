@@ -98,7 +98,7 @@ export function findSuperpowersDir(claudeHome: string): string | null {
 function recordPlacement(ident: Identity, cwd: string, identities: IdentityRegistry): void {
   if (ident.role === "supervisor") return;
   if (gitCommonDir(cwd) === join(cwd, ".git")) throw new Error(`SLP: Paseo did not create a worktree for ${ident.role} (cwd is the main checkout ${cwd}).`);
-  if (ident.role === "peer-review" && headOf(cwd) !== ident.reviewCommit) throw new Error(`SLP: reviewer worktree ${cwd} is not at the review commit ${ident.reviewCommit}.`);
+  if ((ident.role === "peer-review" || ident.role === "qa") && headOf(cwd) !== ident.reviewCommit) throw new Error(`SLP: ${ident.role} worktree ${cwd} is not at the commit it checks (${ident.reviewCommit}).`);
   const branch = currentBranch(cwd);
   identities.place(ident.tokenHash, { worktree: cwd, workspaceId: ident.workspaceId, branch });
   Object.assign(ident, { worktree: cwd, branch });

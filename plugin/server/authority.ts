@@ -17,7 +17,7 @@ const WRITERS: Record<EventKind, readonly Actor[]> = {
   review: ["peer-review"],
   challenge: ["peer-impl", "peer-review", "lead", "supervisor"],
   challenge_resolved: ["lead", "supervisor"],
-  ask: ["peer-impl", "peer-review", "lead"],
+  ask: ["peer-impl", "peer-review", "lead", "qa"],
   answer: ["lead", "supervisor"],
   ruling: ["lead"],
   confirms: ["lead"],
@@ -33,6 +33,8 @@ const WRITERS: Record<EventKind, readonly Actor[]> = {
   watch_result: ["supervisor"],
   contract_claim: ["plugin"],
   contract_release: ["plugin"],
+  qa: ["supervisor"],
+  qa_result: ["plugin"],
 };
 
 export class AuthorityError extends Error {}

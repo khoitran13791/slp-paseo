@@ -1,4 +1,4 @@
-export const ROLES = ["supervisor", "lead", "peer-impl", "peer-review"] as const;
+export const ROLES = ["supervisor", "lead", "peer-impl", "peer-review", "qa"] as const;
 export type Role = (typeof ROLES)[number];
 export type Vendor = "claude" | "codex";
 
@@ -7,7 +7,11 @@ export const ROLE_PROVIDER: Record<Role, string> = {
   lead: "slp-lead",
   "peer-impl": "slp-peer-impl",
   "peer-review": "slp-peer-review",
+  qa: "slp-qa",
 };
+
+/** Rev 5.17: roles an older ~/.paseo/config.json lacks; the others still start, and only the tool that needs the role refuses. */
+const OPTIONAL: readonly Role[] = ["qa"];
 
 export function roleOfProvider(provider: string): Role | null {
   const id = provider.split("/")[0];
@@ -15,7 +19,9 @@ export function roleOfProvider(provider: string): Role | null {
 }
 
 export interface RoleProfile { model?: string; thinkingOptionId?: string; featureValues?: Record<string, unknown> }
-export interface RoleSetup { vendor: Record<Role, Vendor>; profile: Partial<Record<Role, RoleProfile>> }
+export interface RoleSetup { vendor: Record<Role, Vendor>; profile: Partial<Record<Role, RoleProfile>>; missing: Role[] }
+/** Spec §8: the QA profile when the human made none. */
+export const QA_DEFAULT_PROFILE: RoleProfile = { model: "claude-opus-5-5", thinkingOptionId: "high" };
 
 interface ProfileLike { provider?: string; model?: string; thinkingOptionId?: string; featureValues?: Record<string, unknown> }
 /** `paseo.config.get().config`: providers and agentProfiles are top-level (not `agents.providers`). */
@@ -27,8 +33,10 @@ interface DaemonConfigLike {
 export function resolveRoleSetup(raw: unknown, opts: { crossVendorReview: boolean }): RoleSetup {
   const cfg = (raw ?? {}) as DaemonConfigLike;
   const vendor = {} as Record<Role, Vendor>;
+  const missing: Role[] = [];
   for (const role of ROLES) {
     const p = cfg.providers?.[ROLE_PROVIDER[role]];
+    if (p === undefined && OPTIONAL.includes(role)) { missing.push(role); vendor[role] = "claude"; continue; }
     const base = p?.extends;
     if (base !== "claude" && base !== "codex") {
       throw new Error(`SLP: provider ${ROLE_PROVIDER[role]} must exist in ~/.paseo/config.json and extend "claude" or "codex" (found ${base ?? "nothing"})`);
@@ -46,7 +54,13 @@ export function resolveRoleSetup(raw: unknown, opts: { crossVendorReview: boolea
     const p = profiles.find((x) => x.provider === ROLE_PROVIDER[role]);
     if (p) profile[role] = { model: p.model, thinkingOptionId: p.thinkingOptionId, featureValues: p.featureValues };
   }
-  return { vendor, profile };
+  if (!profile.qa && !missing.includes("qa")) profile.qa = QA_DEFAULT_PROFILE;
+  return { vendor, profile, missing };
+}
+
+export function missingProviderError(role: Role): string {
+  const label = role === "qa" ? "SLP QA" : `SLP ${role}`;
+  return `SLP: ${ROLE_PROVIDER[role]} is not in ~/.paseo/config.json. Add "${ROLE_PROVIDER[role]}": { "extends": "claude", "label": "${label}", "paseoTools": { "enabled": false } } next to the other slp-* providers (README "Setup"), then retry.`;
 }
 
 export function missingProfileError(role: Role): string {

@@ -3,11 +3,13 @@ import type { TaskState } from "../store/derive";
 import { leadPrompt } from "./lead";
 import { peerImplPrompt } from "./peerImpl";
 import { peerReviewPrompt } from "./peerReview";
+import { qaPrompt } from "./qa";
 import { supervisorPrompt } from "./supervisor";
 
 export { leadKickoff } from "./lead";
 export { taskBrief } from "./peerImpl";
 export { reviewBrief, type EarlierReview } from "./peerReview";
+export { qaBrief } from "./qa";
 
 export function promptFor(ident: Identity, info: { task?: TaskState | null }): string {
   switch (ident.role) {
@@ -15,5 +17,6 @@ export function promptFor(ident: Identity, info: { task?: TaskState | null }): s
     case "lead": return leadPrompt(ident.feature ?? "?");
     case "peer-impl": return peerImplPrompt(ident.feature ?? "?", ident.task ?? "?", ident.worktree ?? "?", info.task?.verify ?? "(see task brief)");
     case "peer-review": return peerReviewPrompt(ident.feature ?? "?", ident.task ?? "?", ident.reviewCommit ?? "?");
+    case "qa": return qaPrompt(ident.feature ?? "?", ident.reviewCommit ?? "?");
   }
 }

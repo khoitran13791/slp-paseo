@@ -12,7 +12,7 @@ import { contractQueues, contractsOf, holderOf, isContract } from "../planCheck"
 import { leadKickoff, reviewBrief, taskBrief, type EarlierReview } from "../prompts";
 import type { SlpEvent } from "../store/events";
 import { findHumanQuote, messageUsed, verifyShipApproval } from "../quote";
-import { missingProfileError, normalizeModel, providerString, type Role } from "../roles";
+import { missingProfileError, missingProviderError, normalizeModel, providerString, type Role } from "../roles";
 import { acceptanceBlockers, deriveFeature, taskDef, type FeatureState } from "../store/derive";
 import { defineTool, ToolError } from "./define";
 
@@ -69,7 +69,7 @@ type Placement =
   | { kind: "dir"; cwd: string };                        // the Supervisor's project directory
 
 /** Where an SLP worktree for `branch` lives: outside ~/.paseo/worktrees, so Paseo never runs setup or teardown for it (T9). */
-const worktreePath = (ctx: Ctx, project: string, branch: string): string => join(ctx.worktreeRoot, project, branch.replaceAll("/", "-"));
+export const worktreePath = (ctx: Ctx, project: string, branch: string): string => join(ctx.worktreeRoot, project, branch.replaceAll("/", "-"));
 
 /** The Paseo project of the repo, so SLP workspaces sit under it instead of becoming projects of their own (T21 B-9). */
 async function projectIdOf(ctx: Ctx, repo: string): Promise<string | null> {
@@ -91,8 +91,9 @@ async function projectIdOf(ctx: Ctx, repo: string): Promise<string | null> {
   }
 }
 
-async function createAgent(ctx: Ctx, role: Role, o: { project: string; feature: string | null; task: string | null; placement: Placement; reviewCommit?: string | null; parent: string | null; title: string; prompt: string; model?: string; deferPrompt?: boolean; setup?: string | null }): Promise<{ agentId: string; ident: Identity }> {
+export async function createAgent(ctx: Ctx, role: Role, o: { project: string; feature: string | null; task: string | null; placement: Placement; reviewCommit?: string | null; parent: string | null; title: string; prompt: string; model?: string; deferPrompt?: boolean; setup?: string | null }): Promise<{ agentId: string; ident: Identity }> {
   try { await ctx.refreshSetup(); } catch (error) { throw new ToolError(error instanceof Error ? error.message : String(error)); }
+  if (ctx.setup().missing.includes(role)) throw new ToolError(missingProviderError(role));
   const profile = ctx.setup().profile[role] ?? {};
   const model = o.model ?? profile.model;
   if (!model) throw new ToolError(missingProfileError(role));
@@ -123,7 +124,7 @@ async function createAgent(ctx: Ctx, role: Role, o: { project: string; feature: 
       }
       const projectId = await projectIdOf(ctx, repo);
       if (!projectId) ctx.log(`no Paseo project for ${repo}; ${o.title} gets a project of its own`);
-      const background = role === "peer-impl" || role === "peer-review";
+      const background = role === "peer-impl" || role === "peer-review" || role === "qa";
       const ws = await ctx.paseo().workspaces.create({ source: { kind: "directory", path, ...(projectId ? { projectId } : {}) }, title: o.title, ...(background ? { background: true } : {}) });
       const a = await ws.agents.create(opts);
       agent = { id: a.id, workspaceId: a.workspaceId ?? ws.id };
@@ -146,20 +147,25 @@ function activeWriters(ctx: Ctx, project: string): Identity[] {
   return ctx.identities.active(project).filter((i) => i.role === "peer-impl" && i.agentId);
 }
 
-/** Retires the identity and archives the agent's workspace (Paseo removes the worktree, keeps the branch). */
-/** Retires the identity, archives the agent and its directory workspace, and removes a Peer's or reviewer's SLP worktree (the branch stays). */
+/** Retires the identity, archives the agent and its directory workspace, and removes a Peer's, reviewer's or QA's SLP worktree (a Peer's branch stays). */
 export async function retireAgent(ctx: Ctx, i: Identity, repo: string): Promise<void> {
   ctx.identities.retire(i.tokenHash);
   if (i.agentId) ctx.resumes.clear(i.agentId);
   // Messages are addressed by role: a "Verify failed" left for this Peer would reach the next Peer of the same task.
-  if (i.role === "peer-impl" || i.role === "peer-review") ctx.router.drop((to) => to.role === i.role && to.project === i.project && to.feature === i.feature && (to.task ?? null) === (i.task ?? null));
+  if (i.role === "peer-impl" || i.role === "peer-review" || i.role === "qa") ctx.router.drop((to) => to.role === i.role && to.project === i.project && to.feature === i.feature && (to.task ?? null) === (i.task ?? null));
   const stopped = i.agentId ? await ctx.paseo().agents.ref(i.agentId).archive().then(() => true, () => false) : true;
   if (i.workspaceId) await ctx.paseo().workspaces.ref(i.workspaceId).archive().catch(() => undefined); // a directory workspace: Paseo only drops the record
-  if (i.worktree && (i.role === "peer-impl" || i.role === "peer-review")) {
+  if (i.worktree && (i.role === "peer-impl" || i.role === "peer-review" || i.role === "qa")) {
     if (stopped) { if (!removeWorktree(repo, i.worktree)) ctx.log(`git did not remove ${i.worktree}; left in place`); }
     else ctx.log(`kept ${i.worktree}: could not stop agent ${i.agentId}`);
   }
-  if (i.role === "peer-review" && i.branch) deleteBranch(repo, i.branch);
+  if ((i.role === "peer-review" || i.role === "qa") && i.branch) deleteBranch(repo, i.branch);
+  // QA's base worktrees (slp_qa_base) go with it (spec §6.8).
+  if (i.role === "qa" && i.feature && i.agentId) {
+    for (const e of ctx.stores.feature(i.project, i.feature).all()) {
+      if (e.kind === "ops" && e.data.type === "qa_base" && e.data.agentId === i.agentId && removeWorktree(repo, String(e.data.worktree))) deleteBranch(repo, String(e.data.branch));
+    }
+  }
 }
 
 async function retireTaskAgents(ctx: Ctx, project: string, feature: string, task: string): Promise<void> {

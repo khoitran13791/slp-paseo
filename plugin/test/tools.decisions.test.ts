@@ -432,6 +432,19 @@ describe("challenges, questions, messages", () => {
     expect(w.ctx.router.pending().at(-1)).toMatchObject({ to: { role: "lead", feature: "cache" } });
     expect(w.events().filter((e) => e.kind === "challenge_resolved")).toHaveLength(1);
   });
+  it("lets QA read its feature, ask its Supervisor and be answered by it; the Supervisor sends to qa, the Lead cannot (rev 5.17)", async () => {
+    const w = world();
+    const qa = bound(w.ctx, { role: "qa", project: "demo", feature: "cache", task: null, worktree: "/q", reviewCommit: "abc", parentAgentId: "sup-1" }, "qa-1");
+    expect((await w.call(qa, "slp_state", {})).isError).toBeFalsy();
+    expect((await w.call(qa, "slp_ask", { question: "Which test account?" })).isError).toBeFalsy();
+    expect(w.ctx.router.pending().at(-1)).toMatchObject({ to: { role: "supervisor", feature: "cache" }, text: expect.stringContaining("[SLP from qa · cache] Question Q1") });
+    expect((await w.call(w.lead, "slp_answer", { question: "Q1", answer: "x" })).text).toMatch(/Q1 was raised by qa; only its parent role/);
+    expect((await w.call(w.sup, "slp_answer", { feature: "cache", question: "Q1", answer: "demo@x.dev" })).isError).toBeFalsy();
+    expect(w.ctx.router.pending().at(-1)).toMatchObject({ to: { role: "qa", feature: "cache" } });
+    expect((await w.call(w.sup, "slp_send", { to: "qa", feature: "cache", text: "also try logout", mode: "steer" })).isError).toBeFalsy();
+    expect(w.ctx.router.pending().at(-1)).toMatchObject({ to: { role: "qa", feature: "cache" }, mode: "steer" });
+    expect((await w.call(w.lead, "slp_send", { to: "qa", text: "x" })).isError).toBe(true);
+  });
   it("hides slp_ask when the ask flag is off", () => {
     const w = makeCtx({ flags: { ask: false } });
     expect(decisionTools(w.ctx).find((t) => t.name === "slp_ask")!.roles).toEqual([]);

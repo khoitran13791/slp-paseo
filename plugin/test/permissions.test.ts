@@ -11,7 +11,7 @@ describe("decidePermission (rev 5.17)", () => {
     expect(decidePermission(bash("ls"), null)).toEqual({ action: "ignore" });
   });
   it("denies the paseo CLI and Paseo's MCP tools to every role, quoting tricks included", () => {
-    for (const role of ["supervisor", "lead", "peer-impl", "peer-review"] as const) {
+    for (const role of ["supervisor", "lead", "peer-impl", "peer-review", "qa"] as const) {
       for (const c of ["paseo ls", 'pa""seo send x hi', "cd x && /usr/local/bin/paseo run", "p\\aseo ls"]) expect(decidePermission(bash(c), who(role)).action).toBe("deny");
       expect(decidePermission({ id: "r", name: "mcp__paseo__create_agent" }, who(role)).action).toBe("deny");
     }
@@ -25,6 +25,9 @@ describe("decidePermission (rev 5.17)", () => {
   it("never leaves a background role waiting: Peers are sent to the Lead", () => {
     expect(decidePermission(bash("git push"), who("peer-impl"))).toMatchObject({ action: "deny", message: expect.stringMatching(/ask the Lead with slp_ask/) });
     expect(decidePermission({ id: "r", name: "WebFetch", input: { url: "https://x.dev" } }, who("peer-review"))).toMatchObject({ action: "deny", message: expect.stringMatching(/ask the Lead with slp_ask/) });
+  });
+  it("never leaves QA waiting: it is sent to the Supervisor (rev 5.17)", () => {
+    expect(decidePermission(bash("git push"), who("qa"))).toMatchObject({ action: "deny", message: expect.stringMatching(/ask the Supervisor with slp_ask/) });
   });
   it("leaves everything else to the human: push, PRs, edits, localhost, reads outside the repo", () => {
     for (const req of [bash("git push origin main"), bash("gh pr create"), { id: "r", name: "Write", input: { file_path: "/etc/x" } }, { id: "r", name: "WebFetch", input: { url: "http://127.0.0.1:6767" } }, { id: "r", name: "Read", input: { file_path: "/home/u/.slp/config.json" } }]) {

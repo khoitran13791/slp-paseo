@@ -4,6 +4,7 @@ import { leadKickoff, promptFor, reviewBrief, taskBrief } from "../server/prompt
 import { leadPrompt } from "../server/prompts/lead";
 import { peerImplPrompt } from "../server/prompts/peerImpl";
 import { peerReviewPrompt } from "../server/prompts/peerReview";
+import { qaBrief, qaPrompt } from "../server/prompts/qa";
 import { earlierReviews } from "../server/tools/work";
 import { supervisorPrompt } from "../server/prompts/supervisor";
 import type { PremiseState, TaskState } from "../server/store/derive";
@@ -17,6 +18,13 @@ const premises = new Map<string, PremiseState>([
 ]);
 
 describe("role prompts", () => {
+  it("gives QA its role prompt and a brief with the spec's tables and the points to recheck (rev 5.17)", () => {
+    const p = qaPrompt("login", "abc1234");
+    expect(p).toMatch(/end to end/); expect(p).toMatch(/slp_qa_result/); expect(p).toMatch(/slp_qa_base/); expect(p).toMatch(/not evidence/);
+    const b = qaBrief({ feature: "login", round: 2, commit: "abc1234", specPath: "/s.md", examples: "| E1 | a | b |", run: null, evidenceDir: "/e", recheck: ["E1: no error shown"] });
+    expect(b).toMatch(/^\[SLP\] QA round 2/); expect(b).toContain("| E1 | a | b |"); expect(b).toContain("- E1: no error shown"); expect(b).toMatch(/## Run[\s\S]*Not given/);
+    expect(promptFor(ident("qa", { feature: "login", reviewCommit: "abc1234" }), {})).toBe(p);
+  });
   it("has the Lead find the whole-suite command, run it once and record it in ## Verify (rev 5.11)", () => {
     const p = promptFor(ident("lead"), {});
     expect(p).toContain('"## Verify" section');

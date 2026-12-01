@@ -3,13 +3,14 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { releaseContracts } from "../server/context";
 import type { Identity } from "../server/identity";
-import { headOf, resolveBaseBranch } from "../server/git";
+import { addWorktree, headOf, resolveBaseBranch } from "../server/git";
 import { tick } from "../server/hooks";
 import { checkHostCommits } from "../server/hostCommits";
 import { buildPack, humanWaits, supervisorWaits } from "../server/watch";
 import { deriveFeature } from "../server/store/derive";
 import { buildTools } from "../server/tools";
-import { featureBase, finalizeReview, processReportFor, retireAgent } from "../server/tools/work";
+import { createAgent, featureBase, finalizeReview, processReportFor, retireAgent, worktreePath } from "../server/tools/work";
+import { missingProviderError, resolveRoleSetup } from "../server/roles";
 import { bound, EXAMPLES, humanSays, makeCtx, sh, specArgs, TEST_SETUP } from "./helpers";
 
 async function ready(over: Record<string, unknown> = {}) {
@@ -49,6 +50,42 @@ async function approveSetup(r: Awaited<ReturnType<typeof withLeadAndPlan>>, setu
   await r.human("duyệt v2");
   expect((await r.call(r.sup, "slp_human_decision", { feature: "cache", decides: "approve_spec", quote: "duyệt v2" })).isError).toBeFalsy();
 }
+
+const OFF = { enabled: false };
+const FOUR = { "slp-supervisor": { extends: "claude", paseoTools: OFF }, "slp-lead": { extends: "claude", paseoTools: OFF }, "slp-peer-impl": { extends: "claude", paseoTools: OFF }, "slp-peer-review": { extends: "codex", paseoTools: OFF } };
+const PROFILES = [{ provider: "slp-lead", model: "claude-opus-5-5" }, { provider: "slp-peer-impl", model: "claude-sonnet-5" }, { provider: "slp-peer-review", model: "gpt-6-astra" }];
+const useSetup = (r: Awaited<ReturnType<typeof ready>>, providers: Record<string, unknown>) => {
+  const s = resolveRoleSetup({ providers, agentProfiles: PROFILES }, { crossVendorReview: true });
+  r.ctx.setup = () => s; r.ctx.refreshSetup = async () => s;
+};
+const qaOn = (r: Awaited<ReturnType<typeof withLeadAndPlan>>, commit: string) =>
+  createAgent(r.ctx, "qa", { project: "demo", feature: "cache", task: null, placement: { kind: "worktree", branch: "slp/cache/qa-1-0000aaaa", base: commit }, reviewCommit: commit, parent: r.sup.agentId, title: "QA 1 · cache", prompt: "check" });
+
+describe("the QA role (rev 5.17)", () => {
+  it("starts the Supervisor, Lead and Peers without an slp-qa provider, and refuses QA with the JSON to add", async () => {
+    const r = await withLeadAndPlan(TASKS, (x) => useSetup(x, FOUR));
+    expect((await r.call(r.lead, "slp_spawn", { role: "peer-impl", task: "T1", prompt: "x" })).isError).toBeFalsy();
+    const made = r.paseo.created.length;
+    await expect(qaOn(r, headOf(r.lead.worktree!))).rejects.toThrow(missingProviderError("qa"));
+    expect(r.paseo.created.length).toBe(made);
+    expect(sh(r.repo, "git", ["branch", "--list", "slp/cache/qa-*"])).toBe("");
+  });
+  it("starts QA on the default profile in a background worktree, and its retirement takes its worktrees and branches", async () => {
+    const r = await withLeadAndPlan(TASKS, (x) => useSetup(x, { ...FOUR, "slp-qa": { extends: "claude", paseoTools: OFF } }));
+    const commit = headOf(r.lead.worktree!);
+    const { ident } = await qaOn(r, commit);
+    expect(r.paseo.created.at(-1)).toMatchObject({ config: { provider: "slp-qa/claude-opus-5-5", thinkingOptionId: "high" } });
+    expect(r.paseo.createdWorkspaces.at(-1)!.background).toBe(true);
+    expect(ident).toMatchObject({ role: "qa", reviewCommit: commit, branch: "slp/cache/qa-1-0000aaaa" });
+    const base = worktreePath(r.ctx, "demo", "slp/cache/qa-base-1-0000bbbb");
+    addWorktree(r.repo, base, "slp/cache/qa-base-1-0000bbbb", commit);
+    r.ctx.stores.feature("demo", "cache").append({ feature: "cache", kind: "ops", by_role: "plugin", by_agent: null, data: { type: "qa_base", agentId: ident.agentId, worktree: base, branch: "slp/cache/qa-base-1-0000bbbb" } }, new Date());
+    await retireAgent(r.ctx, ident, r.repo);
+    expect(existsSync(ident.worktree!)).toBe(false);
+    expect(existsSync(base)).toBe(false);
+    expect(sh(r.repo, "git", ["branch", "--list", "slp/cache/qa-*"])).toBe("");
+  });
+});
 
 describe("slp_spawn", () => {
   it("runs the approved setup in a new Peer worktree before the Peer exists (rev 5.13)", async () => {

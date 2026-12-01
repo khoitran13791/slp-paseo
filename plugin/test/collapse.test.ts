@@ -2,6 +2,10 @@ import { describe, expect, it } from "vitest";
 import { collapseRouterMessage } from "../shared/collapse";
 
 describe("collapseRouterMessage", () => {
+  it("collapses the QA result and QA's own messages (rev 5.17)", () => {
+    expect(collapseRouterMessage({ type: "user_message", text: "[SLP qa #2 · login] QA round 2 …" })?.label).toBe("QA #2 · login");
+    expect(collapseRouterMessage({ type: "user_message", text: "[SLP from qa · login] Question Q3: …" })?.label).toBe("QA · login");
+  });
   it("labels a Lead message to the Supervisor", () => {
     expect(collapseRouterMessage({ type: "user_message", messageId: "slp-1", text: "[SLP from lead · p2-fetch-article] Spec v2 is ready" })).toEqual({ label: "Lead · p2-fetch-article", text: "[SLP from lead · p2-fetch-article] Spec v2 is ready" });
   });

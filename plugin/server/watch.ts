@@ -99,7 +99,7 @@ function activitySeq(events: readonly SlpEvent[]): number {
   return 0;
 }
 
-const label = (i: Identity) => (i.role === "lead" ? "lead" : i.role === "peer-review" ? `review ${i.task}` : String(i.task));
+const label = (i: Identity) => (i.role === "lead" ? "lead" : i.role === "qa" ? "qa" : i.role === "peer-review" ? `review ${i.task}` : String(i.task));
 const watchedAgents = (ctx: Ctx, project: string, feature: string) => ctx.identities.active(project).filter((i) => i.feature === feature && i.role !== "supervisor" && i.agentId);
 
 /** What has waited on the human longer than limits.humanReminderMinutes, keyed so each wait is reminded once. */

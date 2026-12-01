@@ -59,11 +59,12 @@ function otherFeatures(ctx: Ctx, project: string, feature: string) {
 }
 
 /** Who answers an item raised by `role`: resolving and answering go down the tree, never up. */
-const parentRoleOf = (role: Role): Role | null => (role === "peer-impl" || role === "peer-review" ? "lead" : role === "lead" ? "supervisor" : null);
+const parentRoleOf = (role: Role): Role | null => (role === "peer-impl" || role === "peer-review" ? "lead" : role === "lead" || role === "qa" ? "supervisor" : null);
 
 function parentAddress(ident: Identity): Address | null {
   if (ident.role === "peer-impl" || ident.role === "peer-review") return leadAddress(ident.project, ident.feature!);
   if (ident.role === "lead") return supervisorAddress(ident.project, ident.feature!);
+  if (ident.role === "qa") return supervisorAddress(ident.project, ident.feature!);
   return null;
 }
 
@@ -72,7 +73,7 @@ export function decisionTools(ctx: Ctx): ToolDef[] {
   return [
     defineTool({
       name: "slp_state", description: "Read your feature's digest (and optionally a document). A Supervisor may also read another feature (feature) or every feature (all: true), read-only.",
-      roles: ["supervisor", "lead", "peer-impl", "peer-review"],
+      roles: ["supervisor", "lead", "peer-impl", "peer-review", "qa"],
       input: z.object({ feature: SLUG.optional(), doc: z.enum(["brief", "spec", "plan"]).optional(), all: z.boolean().optional() }),
       run(who, a) {
         if (who.role === "supervisor" && (a.all || (!who.feature && !a.feature))) {
@@ -329,7 +330,7 @@ export function decisionTools(ctx: Ctx): ToolDef[] {
     }),
     defineTool({
       name: "slp_ask", description: "Ask your parent role a question without stopping your work.",
-      roles: ctx.config.flags.ask ? ["peer-impl", "peer-review", "lead"] : [],
+      roles: ctx.config.flags.ask ? ["peer-impl", "peer-review", "lead", "qa"] : [],
       input: z.object({ question: z.string().min(1) }),
       run(who, a) {
         const ev = appendAs(ctx, who, who.feature!, { kind: "ask", idPrefix: "Q", data: { question: a.question, task: who.task } });
@@ -356,13 +357,14 @@ export function decisionTools(ctx: Ctx): ToolDef[] {
       },
     }),
     defineTool({
-      name: "slp_send", description: 'Send a message along an allowed edge: to "lead", "supervisor", or a task id (a Peer of your feature). mode "steer" adds it to the recipient\'s running turn, "interrupt" cancels that turn first; both only from a Supervisor to its Lead or from a Lead to its Peers.',
+      name: "slp_send", description: 'Send a message along an allowed edge: to "lead", "supervisor", "qa" (a Supervisor to its QA), or a task id (a Peer of your feature). mode "steer" adds it to the recipient\'s running turn, "interrupt" cancels that turn first; both only from a Supervisor to its Lead or QA, or from a Lead to its Peers.',
       roles: ["supervisor", "lead"],
       input: z.object({ to: z.string().min(1), feature: SLUG.optional(), text: z.string().min(1), mode: z.enum(["queue", "steer", "interrupt"]).default("queue") }),
       run(who, a) {
         const feature = requireFeature(who, a.feature);
         const to: Address = a.to === "lead" ? leadAddress(who.project, feature)
           : a.to === "supervisor" ? supervisorAddress(who.project, feature)
+          : a.to === "qa" ? { role: "qa", project: who.project, feature }
           : { role: "peer-impl", project: who.project, feature, task: a.to };
         routeFrom(ctx, who, to, a.text, a.mode);
         return a.mode === "queue" ? "Queued; delivered when the recipient is idle." : `Sent with ${a.mode}: it reaches the recipient now if it is running, otherwise when it is idle.`;

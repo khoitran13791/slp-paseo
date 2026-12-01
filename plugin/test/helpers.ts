@@ -131,8 +131,9 @@ export class FakePaseo implements PaseoLike {
 }
 
 export const TEST_SETUP: RoleSetup = {
-  vendor: { supervisor: "claude", lead: "claude", "peer-impl": "claude", "peer-review": "codex" },
-  profile: { supervisor: { model: "claude-opus-5-5" }, lead: { model: "claude-opus-5-5" }, "peer-impl": { model: "claude-sonnet-5" }, "peer-review": { model: "gpt-6-astra" } },
+  vendor: { supervisor: "claude", lead: "claude", "peer-impl": "claude", "peer-review": "codex", qa: "claude" },
+  profile: { supervisor: { model: "claude-opus-5-5" }, lead: { model: "claude-opus-5-5" }, "peer-impl": { model: "claude-sonnet-5" }, "peer-review": { model: "gpt-6-astra" }, qa: { model: "claude-opus-5-5" } },
+  missing: [],
 };
 
 export function makeCtx(over: Record<string, unknown> = {}): { ctx: Ctx; paseo: FakePaseo; repo: string; home: string; config: SlpConfig; origin: string } {

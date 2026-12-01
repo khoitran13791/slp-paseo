@@ -32,6 +32,18 @@ describe("edgeAllowed (spec §7.3)", () => {
   });
 });
 
+describe("QA edges", () => {
+  it("lets a Supervisor queue and steer its QA, and QA only queue to its Supervisor (rev 5.17)", () => {
+    const sup = { role: "supervisor", project: "p", feature: "f" } as Identity;
+    const qa = { role: "qa", project: "p", feature: "f" } as Identity;
+    expect(edgeAllowed(sup, { role: "qa", project: "p", feature: "f" })).toBe(true);
+    expect(steerAllowed(sup, { role: "qa", project: "p", feature: "f" })).toBe(true);
+    expect(edgeAllowed(qa, { role: "supervisor", project: "p", feature: "f" })).toBe(true);
+    expect(edgeAllowed(qa, { role: "lead", project: "p", feature: "f" })).toBe(false);
+    expect(steerAllowed(qa, { role: "supervisor", project: "p", feature: "f" })).toBe(false);
+  });
+});
+
 describe("Router", () => {
   it("reports whether its queue is on disk", () => {
     const dir = tmpDir(); const file = join(dir, "router.json");

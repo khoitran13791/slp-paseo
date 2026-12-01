@@ -46,28 +46,26 @@ const WRITES = /[>`]|\$\(|<\(|\btee\b|-delete\b|-exec\b|-execdir\b|-ok\b|-okdir\
 /** sed -n with a print-range script only (w, e and s///w write or run). */
 const SED_PRINT = /^sed\s+-n\s+(['"]?)(\$|\d+)(,(\$|\d+))?p\1(\s|$)/;
 const strip = (s: string): string => s.replace(/["'\\]/g, "");
-/**
- * Per-head option allowlists (rev 5.16 fix round 2, ruling R25): a head that can write or run code through an option is read-only
- * only with the options listed here. `raw` is the segment as typed, `tokens` the quote- and backslash-stripped words after the head.
- */
-/** Shell words with quotes and backslashes removed after splitting: a quoted or escaped space stays inside its word, an empty quoted word becomes "_". */
+/** Shell words with quotes removed after splitting: a quoted string and its unquoted neighbours form one word, an empty quoted word becomes "_". After `scan` only a space or tab can separate words. */
 function splitWords(seg: string): string[] {
   const words: string[] = [];
   let w = "";
   let inWord = false;
   let q: string | null = null;
   const end = () => { if (inWord) words.push(w === "" ? "_" : w); w = ""; inWord = false; };
-  for (let i = 0; i < seg.length; i++) {
-    const ch = seg[i]!;
-    if (q) { if (ch === q) q = null; else if (ch === "\\" && q === '"' && i + 1 < seg.length) { w += seg[++i]!; } else w += ch; continue; }
+  for (const ch of seg) {
+    if (q) { if (ch === q) q = null; else w += ch; continue; }
     if (ch === "'" || ch === '"') { q = ch; inWord = true; continue; }
-    if (ch === "\\") { inWord = true; if (i + 1 < seg.length) w += seg[++i]!; continue; }
-    if (/\s/.test(ch)) { end(); continue; }
+    if (ch === " " || ch === "\t") { end(); continue; }
     inWord = true; w += ch;
   }
   end();
   return words;
 }
+/**
+ * Per-head option allowlists (rev 5.16 fix round 2, ruling R25): a head that can write or run code through an option is read-only
+ * only with the options listed here. `raw` is the segment as typed, `tokens` the quote-stripped words after the head.
+ */
 function headOk(head: string, raw: string, tokens: string[], text: string): boolean {
   switch (head) {
     case "sort": {
@@ -111,40 +109,57 @@ function headOk(head: string, raw: string, tokens: string[], text: string): bool
     default: return true;
   }
 }
+/** Heads with a writing or code-running option: an unquoted glob (or zsh extendedglob's word-initial `^`) could expand to a file named like one (`-o`, `--pre=x`, `-delete`). */
+const GLOB_RISK = new Set(["sort", "tree", "sed", "awk", "git", "rg", "file", "find"]);
 const segmentOk = (seg: string): boolean => {
   if (!READ_ONLY_HEADS.test(seg)) return false;
   const stripped = strip(seg);
-  if (WRITES.test(stripped)) return false;
+  if (WRITES.test(seg) || WRITES.test(stripped)) return false;
   const [head, ...tokens] = splitWords(seg);
-  return head !== undefined && headOk(head, seg, tokens, stripped);
+  if (head === undefined) return false;
+  if (GLOB_RISK.has(head) && /[*?[]|(^|[ \t])\^/.test(seg.replace(/'[^']*'|"[^"]*"/g, ""))) return false;
+  return headOk(head, seg, tokens, stripped);
 };
-/** Quoted text is literal, so `grep -E 'a|b'` keeps its bar: the contents of balanced quotes are blanked before splitting. Null when quotes are unbalanced or escaped. */
-function blankQuoted(c: string): string | null {
-  if (/\\["']|\\\n/.test(c)) return null;
-  let out = "";
+/** Characters allowed outside quotes (ruling R26). `$ { } \ # ( ) < > !`, backtick and any control or Unicode whitespace are not. */
+const PLAIN = /^[A-Za-z0-9_./:=,+%@~*?^[\]\- \t]$/;
+/** `2>&1`, `>/dev/null`, `2>/dev/null` as whole unquoted words; the digit must not be glued to the word before (`sort -k1>/dev/null` is `-k1`). */
+const NULL_REDIRECT = /(?:2>&1|[12]?>[ \t]*\/dev\/null)(?=[ \t\n|;&]|$)/y;
+/**
+ * One pass over the command (ruling R26): unquoted text holds only PLAIN characters and the separators | ; & newline, single quotes
+ * hold anything, double quotes hold no $, backtick or backslash; unbalanced quotes fail. Returns the segments between separators, or null.
+ */
+function scan(command: string): string[] | null {
+  const segs: string[] = [];
+  let seg = "";
   let q: string | null = null;
-  for (let i = 0; i < c.length; i++) {
-    const ch = c[i]!;
-    // An unquoted # that starts a word is a comment in bash, and quotes after it are not quotes.
-    if (!q && ch === "#" && (i === 0 || /[\s;&|(]/.test(c[i - 1]!))) return null;
-    if (q) { if (ch === q) { q = null; out += ch; } else out += "_"; } else { if (ch === "'" || ch === '"') q = ch; out += ch; }
+  for (let i = 0; i < command.length; i++) {
+    const ch = command[i]!;
+    if (q) {
+      if (q === '"' && (ch === "$" || ch === "`" || ch === "\\")) return null;
+      if (ch === q) q = null;
+      seg += ch;
+      continue;
+    }
+    if (ch === "'" || ch === '"') { q = ch; seg += ch; continue; }
+    if (i === 0 || command[i - 1] === " " || command[i - 1] === "\t") {
+      NULL_REDIRECT.lastIndex = i;
+      const m = NULL_REDIRECT.exec(command);
+      if (m) { i += m[0].length - 1; continue; }
+    }
+    if (ch === "|" || ch === ";" || ch === "&" || ch === "\n") { segs.push(seg.trim()); seg = ""; continue; }
+    if (!PLAIN.test(ch)) return null;
+    seg += ch;
   }
-  return q ? null : out;
+  if (q) return null;
+  segs.push(seg.trim());
+  return segs.filter(Boolean);
 }
 /** Always Ask runs these without a popup: every segment starts with a reading command and nothing writes or substitutes. */
 export function isReadOnlyCommand(command: string): boolean {
-  try { return readOnly(command); } catch { return false; }
-}
-function readOnly(command: string): boolean {
-  const c = command.replace(/\s*(2>&1|[12]?>\s*\/dev\/null)/g, "");
-  if (WRITES.test(c) || WRITES.test(strip(c))) return false;
-  const blank = blankQuoted(c);
-  if (blank === null || /[()]/.test(blank)) return false; // unquoted ( ) define functions or run subshells
-  const segs: string[] = [];
-  let from = 0;
-  for (const m of blank.matchAll(/&&|\|\||[;|&\n]/g)) { segs.push(c.slice(from, m.index).trim()); from = m.index + m[0].length; }
-  segs.push(c.slice(from).trim());
-  return segs.filter(Boolean).every(segmentOk);
+  try {
+    const segs = scan(command);
+    return segs !== null && segs.every(segmentOk);
+  } catch { return false; }
 }
 
 const KNOWN_MODES = new Set(["plan", "default", "acceptEdits", "auto", "bypassPermissions"]);

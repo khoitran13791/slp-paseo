@@ -304,7 +304,7 @@ Lead và Peer-impl chạy mode `default` (rev 5.16: Supervisor chạy mode anh c
   |---|---|---|
   | Plan (`plan`) | lệnh chỉ đọc tự chạy; lệnh khác và sửa file bị từ chối, kèm lời bảo Supervisor nhờ anh đổi mode (không popup) | không chạy |
   | Always Ask (`default`) | lệnh chỉ đọc (`git log`/`status`/`diff`/`show`, `ls`, `cat`, `grep`, `rg`…) tự chạy; lệnh khác hiện popup | popup |
-  | Accept File Edits (`acceptEdits`), Auto (`auto`) | tự chạy, trừ nhóm luôn hỏi thì hiện popup: `git reset --hard`, `git clean`, `git branch -D`, `git checkout -- …` và `git restore` (mất thay đổi chưa commit), `rm -rf`, `npm`/`pnpm`/`yarn`/`cargo`/`poetry`/`uv publish`, `gem push`, `twine upload` | popup; ở Auto, classifier của Claude có thể tự duyệt (H5: đúng, xem dưới) |
+  | Accept File Edits (`acceptEdits`), Auto (`auto`) | tự chạy, trừ nhóm luôn hỏi thì hiện popup: `git reset --hard`, `git clean`, `git branch -D`, `git checkout -- …` và `git restore` (mất thay đổi chưa commit), `rm -rf`, `npm`/`pnpm`/`yarn`/`cargo`/`poetry`/`uv publish`, `gem push`, `twine upload` | popup; ở Auto, classifier của Claude có thể tự duyệt (H5: đúng, xem dưới). Ở Accept File Edits, Claude Code tự duyệt lệnh file như `rm -rf` trong thư mục làm việc trước plugin (đã kiểm 2026-12-01: `rm -rf` chạy không popup, `git reset --hard` vẫn popup) |
   | Bypass (`bypassPermissions`) | tự chạy; Claude không hỏi | tự chạy, không popup |
 
   Danh sách lệnh chỉ đọc và nhóm luôn hỏi là regex trong plugin, chỉ để bắt nhầm lẫn; ranh giới thật là sandbox. Danh sách lệnh chỉ đọc phải phủ được phần lớn lệnh Supervisor chạy (H3 đếm trên 34 lệnh Bash của P2).

@@ -871,6 +871,17 @@ describe("slp_host_run (rev 5.16)", () => {
     expect(out.text).toContain(`ran node scripts/real-run.mjs in ${r.repo}`);
     expect(r.events().find((e) => e.kind === "host_run")!.data).toMatchObject({ command: "node scripts/real-run.mjs", why: "real run with the API key", exitCode: 0, mode: "default" });
   });
+  it("refuses a Supervisor that is not Claude, and in Plan mode, before running anything", async () => {
+    const r = await ready();
+    let ran = false; r.ctx.hostRun = async () => { ran = true; return { ...ok, stdoutTail: "" }; };
+    const sup = r.ctx.identities.byAgent("sup-1")!;
+    r.paseo.modeOf.set("sup-1", "plan");
+    expect(await r.call(sup, "slp_host_run", { command: "true", why: "x" })).toMatchObject({ isError: true, text: expect.stringMatching(/Plan mode/) });
+    r.paseo.modeOf.set("sup-1", "default");
+    r.ctx.setup = () => ({ ...TEST_SETUP, vendor: { ...TEST_SETUP.vendor, supervisor: "codex" } });
+    expect(await r.call(sup, "slp_host_run", { command: "true", why: "x" })).toMatchObject({ isError: true, text: expect.stringMatching(/Claude Supervisor/) });
+    expect(ran).toBe(false);
+  });
   it.each(["git push origin main", "gh pr create --fill", "sh -c 'paseo ls'", "git -C /repo push"])("refuses %s before running anything", async (command) => {
     const r = await ready();
     let ran = false; r.ctx.hostRun = async () => { ran = true; return { ...ok, stdoutTail: "" }; };

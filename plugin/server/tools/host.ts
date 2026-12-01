@@ -14,11 +14,13 @@ export function hostTools(ctx: Ctx): ToolDef[] {
       roles: ["supervisor"], preapprove: false,
       input: z.object({ command: z.string().min(1).max(4000), why: z.string().min(1).max(500) }),
       async run(who, a) {
+        if (ctx.setup().vendor.supervisor !== "claude") throw new ToolError("slp_host_run needs a Claude Supervisor; give the human the command to run instead");
         if (readings(a.command).some((c) => HOST_RESERVED.some((re) => re.test(c)))) throw new ToolError("push and PRs go through slp_ship, and paseo belongs to the plugin; this command was not run");
         const repo = repoOf(ctx, who.project);
         const ref = ctx.paseo().agents.ref(who.agentId!);
         await ref.refresh().catch(() => undefined);
         const mode = ref.runtimeInfo?.modeId ?? null;
+        if (mode === "plan") throw new ToolError("you are in Plan mode; slp_host_run does not run there");
         const r = await ctx.hostRun(repo, a.command, ctx.config.limits.verifyTimeoutSeconds);
         appendPlugin(ctx, who.project, who.feature, { kind: "host_run", data: { command: a.command, why: a.why, mode, exitCode: r.exitCode, timedOut: r.timedOut, durationMs: r.durationMs, summary: `host: ${a.command.slice(0, 80)} → ${r.timedOut ? "timed out" : `exit ${r.exitCode}`}` } });
         const status = r.timedOut ? `timed out after ${ctx.config.limits.verifyTimeoutSeconds} s` : `exit ${r.exitCode}`;

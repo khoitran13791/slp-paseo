@@ -159,8 +159,17 @@ describe("ensureCodexHome", () => {
     const dir = ensureRunnerHome(join(tmpDir(), "runner"), ["/h/.slp"]);
     expect(readFileSync(join(dir, "config.toml"), "utf8")).toContain('[permissions.slp-verify]\nextends = ":workspace"');
   });
+  it("keeps files that run code later read-only in the host profile, and deny still listed", () => {
+    const repo = initRepo(); trustRepo(repo); mkdirSync(join(repo, ".husky")); writeFileSync(join(repo, ".husky", "pre-commit"), "x"); sh(repo, "git", ["add", ".husky"]); sh(repo, "git", ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "h"]);
+    const toml = readFileSync(join(ensureHostRunnerHome(join(tmpDir(), "host"), ["/s/.slp"], "/wts", repo), "config.toml"), "utf8");
+    for (const p of [join(homedir(), ".gitconfig"), join(homedir(), "Library/LaunchAgents"), join(repo, ".git/hooks"), join(repo, ".git/config"), join(repo, ".husky")]) expect(toml).toContain(`${JSON.stringify(p)} = "read"`);
+    for (const d of [".slp", ".paseo", ".ssh", ".config/gh"]) expect(toml).toContain(`${JSON.stringify(join(homedir(), d))} = "deny"`);
+    expect(toml.indexOf('"write"')).toBeLessThan(toml.indexOf('= "read"'));
+    expect(toml.indexOf('= "read"')).toBeLessThan(toml.indexOf('= "deny"'));
+  });
   it("writes the host runner home: proxy on, every domain, loopback off, home writable, worktrees read-only, deny paths denied", () => {
-    const dir = ensureHostRunnerHome(join(tmpDir(), "host"), ["/s/.slp", "/s/state"], "/wts");
+    const repo0 = initRepo(); trustRepo(repo0);
+    const dir = ensureHostRunnerHome(join(tmpDir(), "host"), ["/s/.slp", "/s/state"], "/wts", repo0);
     const toml = readFileSync(join(dir, "config.toml"), "utf8");
     expect(toml).toContain("network_proxy = true");
     expect(toml).toContain('"*" = "allow"');

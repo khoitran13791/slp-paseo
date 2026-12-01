@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { ensureCodexHome, ensureHostRunnerHome, ensureRunnerHome, findSuperpowersDir, sessionOpen, transformCreate, type CreateRequest, type SessionOpenRequest } from "./agentConfig";
@@ -31,7 +32,6 @@ export function createRuntime(): Runtime {
   const stateDirs = [home, process.env.PASEO_HOME ?? join(homedir(), ".paseo")]; // SLP worktrees live in ~/.slp-worktrees, outside both
   const denyRead = [...new Set([...stateDirs, ...config.sandbox.denyRead.map(expandHome)])];
   const run = makeRunSandboxed({ CODEX_HOME: ensureRunnerHome(join(home, "codex-runner"), denyRead) });
-  const hostRunFn = makeRunSandboxed({ CODEX_HOME: ensureHostRunnerHome(join(home, "codex-host"), stateDirs, worktreeRoot) }, { inheritEnv: true });
   const claudePluginDir = config.runtime.claudePluginDir ?? findSuperpowersDir(process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), ".claude"));
   if (!claudePluginDir) console.error("[slp] Superpowers not found in Claude Code's plugin cache; Claude roles start without it. Set runtime.claudePluginDir in ~/.slp/config.json.");
   const identities = new IdentityRegistry(join(home, "identities.json"));
@@ -50,7 +50,11 @@ export function createRuntime(): Runtime {
     marks: new TimelineMarks(join(home, "timeline-marks.json"), (e) => console.error("[slp] could not write timeline-marks.json; keeping marks in memory", e)),
     setup: () => { if (!setup) throw new Error("SLP: role setup not loaded yet"); return setup; },
     paseo: () => { if (!paseo) throw new Error("SLP: no Paseo client captured yet"); return paseo; },
-    run, hostRun: (cwd, command, timeoutSec) => hostRunFn(config.sandbox.hostRunner, cwd, command, timeoutSec), now: () => new Date(), toolCalls: new Map(), turnStarts: new Map(), flags: { checkpointAsked: new Set(), challengeNudged: new Set(), humanReminded: new Set() }, stateDirs, worktreeRoot,
+    run, hostRun: (cwd, command, timeoutSec) => {
+      // One profile per repo (it lists that repo's hook and config paths), so two features on different repos do not race on one file.
+      const dir = join(home, "codex-host", createHash("sha256").update(cwd).digest("hex").slice(0, 12));
+      return makeRunSandboxed({ CODEX_HOME: ensureHostRunnerHome(dir, stateDirs, worktreeRoot, cwd) }, { inheritEnv: true })(config.sandbox.hostRunner, cwd, command, timeoutSec);
+    }, now: () => new Date(), toolCalls: new Map(), turnStarts: new Map(), flags: { checkpointAsked: new Set(), challengeNudged: new Set(), humanReminded: new Set() }, stateDirs, worktreeRoot,
     pendingPermissions: new Map(), log: (message, error) => console.error(`[slp] ${message}`, error ?? ""),
     refreshSetup,
   };

@@ -143,15 +143,22 @@ export function ensureRunnerHome(dir: string, denyRead: string[]): string {
 
 /** Known limit (spike H2): Node 22 built-in fetch ignores the proxy env vars, so it has no network in this sandbox. */
 /** The wide sandbox for slp_host_run (spec §4 rev 5.16, H2): every domain but loopback, writes under $HOME, and no ~/.slp, ~/.paseo, ~/.ssh, ~/.config/gh. Peer worktrees stay read-only (R28). */
-export function ensureHostRunnerHome(dir: string, denyRead: string[], worktreeRoot: string): string {
+export function ensureHostRunnerHome(dir: string, denyRead: string[], worktreeRoot: string, repo: string): string {
   const deny = [...new Set([...denyRead, ...["~/.slp", "~/.paseo", "~/.ssh", "~/.config/gh"].map(expandHome)])];
   const q = JSON.stringify;
+  // Files that run code later outside every sandbox stay read-only inside the home-wide "write" (R29). "deny" below still beats "read".
+  const reads = [...new Set([
+    worktreeRoot,
+    ...HOME_RUNS_CODE.files.map((f) => join(homedir(), f)), ...HOME_RUNS_CODE.dirs.map((d) => join(homedir(), d)),
+    join(repo, ".git", "hooks"), join(repo, ".git", "config"),
+    ...protectedPathsIn(repo, trackedFiles(repo), hooksPathOf(repo)),
+  ])].filter((p) => !deny.includes(p));
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   writeFileSync(join(dir, "config.toml"), [
     "# Written by the SLP plugin for slp_host_run.", 'default_permissions = "slp-host"', "",
     "[features]", "network_proxy = true", "",
     "[permissions.slp-host]", 'extends = ":workspace"', "",
-    "[permissions.slp-host.filesystem]", `${q(homedir())} = "write"`, `${q(worktreeRoot)} = "read"`, ...deny.map((p) => `${q(p)} = "deny"`), "",
+    "[permissions.slp-host.filesystem]", `${q(homedir())} = "write"`, ...reads.map((p) => `${q(p)} = "read"`), ...deny.map((p) => `${q(p)} = "deny"`), "",
     "[permissions.slp-host.network]", "enabled = true", 'mode = "full"', "allow_local_binding = false", "",
     "[permissions.slp-host.network.domains]", '"*" = "allow"', "",
   ].join("\n"));

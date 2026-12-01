@@ -10,7 +10,7 @@ import type { Identity } from "../identity";
 import type { ToolDef } from "../mcp/server";
 import { contractQueues, contractsOf, holderOf, isContract } from "../planCheck";
 import { leadKickoff, reviewBrief, taskBrief, type EarlierReview } from "../prompts";
-import { qaBases } from "../qa";
+import { latestQaResult, qaBases, renderQa, type QaResult } from "../qa";
 import type { SlpEvent } from "../store/events";
 import { findHumanQuote, messageUsed, verifyShipApproval } from "../quote";
 import { missingProfileError, missingProviderError, normalizeModel, providerString, type Role } from "../roles";
@@ -381,7 +381,7 @@ export function workTools(ctx: Ctx): ToolDef[] {
       },
     }),
     defineTool({
-      name: "slp_ship_package", description: "Verify the feature head and build the ship package for the human.",
+      name: "slp_ship_package", description: "Verify the feature head and build the ship package for the human. Needs a QA result on that head (slp_qa) unless flags.qa is off.",
       roles: ["supervisor"],
       input: z.object({ feature: SLUG.optional(), summary: z.string().min(1) }),
       async run(who, a) {
@@ -395,6 +395,18 @@ export function workTools(ctx: Ctx): ToolDef[] {
           throw new ToolError(approved.spec?.approved
             ? `spec v${approved.spec.version} names no verify command; ask the Lead for a new spec version with a "## Verify" section and verify`
             : `not ready to ship:\n- ${approved.spec ? `spec v${approved.spec.version} is not approved` : "no spec"}`);
+        }
+        // Rev 5.17 (spec §6.8): QA on exactly this head, checked before the suite runs; a commit after QA needs a new run.
+        let qaSection = "";
+        if (ctx.config.flags.qa) {
+          const head = headOf(lead.worktree);
+          const all = ctx.stores.feature(who.project, feature).all();
+          const qa = latestQaResult(all, head);
+          if (!qa) {
+            const last = latestQaResult(all);
+            throw new ToolError(`no QA result on ${head.slice(0, 7)}: call slp_qa first${last ? ` (the last QA ran on ${String(last.data.commit).slice(0, 7)}; the commits since need a new run)` : ""}`);
+          }
+          qaSection = `## QA\n${renderQa(qa.data as unknown as QaResult)}\n\n`;
         }
         const v = await verifyFeature(pipelineDeps(ctx, who.project, feature), feature, lead.worktree, approved.approvedVerify, approved.approvedSetup);
         if (v.setupError) throw new ToolError(`cannot verify: ${v.setupError}`);
@@ -418,7 +430,7 @@ export function workTools(ctx: Ctx): ToolDef[] {
           ];
         });
         const host = hostCommits.length ? `## Supervisor on the host\n${hostCommits.join("\n")}\n\n` : "";
-        const text = `# Ship package: ${feature} @ ${v.commit.slice(0, 7)}\n\n${a.summary}\n\n## Diff\n${diffStat(lead.worktree, base, v.commit)}\n\n## Evidence\n- full suite green on ${v.commit}\n\n## Rulings\n${rulings.join("\n") || "- none"}\n\n## Open hypotheses\n${openH.join("\n") || "- none"}\n\n${host}## On approval\n${onApproval}\n`;
+        const text = `# Ship package: ${feature} @ ${v.commit.slice(0, 7)}\n\n${a.summary}\n\n## Diff\n${diffStat(lead.worktree, base, v.commit)}\n\n## Evidence\n- full suite green on ${v.commit}\n\n${qaSection}## Rulings\n${rulings.join("\n") || "- none"}\n\n## Open hypotheses\n${openH.join("\n") || "- none"}\n\n${host}## On approval\n${onApproval}\n`;
         await syncHumanMessages(ctx, who); // a message typed while the suite ran is older than the package; nothing else may be awaited before the append
         appendAs(ctx, who, feature, { kind: "ship_package", data: { commit: v.commit, text, plan } });
         return `${text}\nShow this to the human, including its "On approval" line. After they approve, call slp_ship with their exact words.`;

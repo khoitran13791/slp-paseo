@@ -10,7 +10,11 @@ import { deriveFeature } from "../server/store/derive";
 import { buildTools } from "../server/tools";
 import { createAgent, featureBase, finalizeReview, processReportFor, retireAgent, worktreePath } from "../server/tools/work";
 import { missingProviderError, resolveRoleSetup } from "../server/roles";
-import { approveSetup, bound, dropAll, EXAMPLES, makeCtx, ready, sh, specArgs, TASKS, TEST_SETUP, withLeadAndPlan } from "./helpers";
+import { approveSetup, bound, dropAll, EXAMPLES, makeCtx, ready as readyWithQa, sh, specArgs, TASKS, TEST_SETUP, withLeadAndPlan as withLeadAndPlanWithQa } from "./helpers";
+
+// These tests are about work and shipping, not QA (rev 5.17): QA is off here; tools.qa.test.ts runs with it on.
+const ready = (over: Record<string, unknown> = {}) => readyWithQa({ flags: { qa: false }, ...over });
+const withLeadAndPlan = (tasks?: Array<Record<string, unknown>>, before?: (r: Awaited<ReturnType<typeof ready>>) => void, over: Record<string, unknown> = {}) => withLeadAndPlanWithQa(tasks, before, { flags: { qa: false }, ...over });
 
 const OFF = { enabled: false };
 const FOUR = { "slp-supervisor": { extends: "claude", paseoTools: OFF }, "slp-lead": { extends: "claude", paseoTools: OFF }, "slp-peer-impl": { extends: "claude", paseoTools: OFF }, "slp-peer-review": { extends: "codex", paseoTools: OFF } };

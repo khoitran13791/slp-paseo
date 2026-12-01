@@ -247,3 +247,19 @@ describe("slp_qa_result and QA's turn end (rev 5.17)", () => {
     expect(existsSync(path)).toBe(true);
   });
 });
+
+describe("ship package and QA (rev 5.17)", () => {
+  it("refuses without QA on the head, names the commit QA last ran on, and prints QA points first", async () => {
+    const r = await withLeadAndPlan(); dropAll(r);
+    expect((await r.call(r.sup, "slp_ship_package", { feature: "cache", summary: "s" })).text).toMatch(/no QA result on \w{7}: call slp_qa first$/);
+    await r.call(r.sup, "slp_qa", { feature: "cache" });
+    const qa = qaIdent(r);
+    await r.call(qa, "slp_qa_result", result(qa.reviewCommit!));
+    await onTurnEnded(r.ctx, { agent: { id: qa.agentId! }, outcome: { kind: "completed" } });
+    const pkg = await r.call(r.sup, "slp_ship_package", { feature: "cache", summary: "s" });
+    expect(pkg.isError, pkg.text).toBeFalsy();
+    expect(pkg.text).toMatch(/## Evidence[\s\S]*## QA\nQA round 1 on \w{7}[^\n]*\n- E1 \[fail\][\s\S]*- F1 \[note\]/);
+    sh(r.lead.worktree!, "git", ["commit", "-q", "--allow-empty", "-m", "fix after QA"]);
+    expect((await r.call(r.sup, "slp_ship_package", { feature: "cache", summary: "s" })).text).toMatch(/no QA result on \w{7}: call slp_qa first \(the last QA ran on \w{7}; the commits since need a new run\)/);
+  });
+});

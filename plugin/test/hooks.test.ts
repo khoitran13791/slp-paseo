@@ -15,7 +15,7 @@ function world(over: Record<string, unknown> = {}) {
   const peer = bound(w.ctx, { role: "peer-impl", project: "demo", feature: "cache", task: "T1", worktree: wt, reviewCommit: null, parentAgentId: "lead-1" }, "peer-1");
   const store = w.ctx.stores.feature("demo", "cache");
   store.append({ feature: "cache", kind: "plan", by_role: "lead", by_agent: "lead-1", data: { version: 1, sha256: "p", path: "p", tasks: [{ id: "T1", title: "t", dependsOn: [], verifies: [], touchSet: ["a.ts"], verify: "test -f a.ts" }] } });
-  store.append({ feature: "cache", kind: "assign", by_role: "lead", by_agent: "lead-1", data: { task: "T1", agentId: "peer-1", worktree: wt, branch: "slp/cache/T1-1", base: "base", attempt: 1 } });
+  store.append({ feature: "cache", kind: "assign", by_role: "lead", by_agent: "lead-1", data: { task: "T1", agentId: "peer-1", worktree: wt, branch: "slp/cache/T1-1", base: sh(wt, "git", ["rev-parse", "HEAD"]), attempt: 1 } });
   return { ...w, sup, lead, peer, wt, store };
 }
 const done = { kind: "completed" as const };
@@ -462,7 +462,7 @@ describe("reconcile after a restart", () => {
     bound(w.ctx, { role: "peer-impl", project: "demo", feature: "login", task: "T1", worktree: wt2, reviewCommit: null, parentAgentId: "lead-2" }, "peer-2");
     const login = w.ctx.stores.feature("demo", "login");
     login.append({ feature: "login", kind: "plan", by_role: "lead", by_agent: "lead-2", data: { version: 1, sha256: "q", path: "q", tasks: [{ id: "T1", title: "t", dependsOn: [], verifies: [], touchSet: ["b.ts"], verify: "test -f b.ts" }] } });
-    login.append({ feature: "login", kind: "assign", by_role: "lead", by_agent: "lead-2", data: { task: "T1", agentId: "peer-2", worktree: wt2, branch: "slp/login/T1-1", base: "base", attempt: 1 } });
+    login.append({ feature: "login", kind: "assign", by_role: "lead", by_agent: "lead-2", data: { task: "T1", agentId: "peer-2", worktree: wt2, branch: "slp/login/T1-1", base: sh(wt2, "git", ["rev-parse", "HEAD"]), attempt: 1 } });
     writeFileSync(join(wt2, "b.ts"), "y");
     login.append({ feature: "login", kind: "report", by_role: "peer-impl", by_agent: "peer-2", data: { task: "T1", status: "done", message: "add b" } });
     await expect(reconcile(w.ctx)).resolves.toBeUndefined();
@@ -574,6 +574,19 @@ describe("post-turn failures and verify reasons (rev 5.14, M-8, M-18)", () => {
     expect(w.store.all().filter((e) => e.kind === "ops" && e.data.type === "report_failed")).toHaveLength(1);
     expect(to(w, "lead-1", "could not commit or verify")).toHaveLength(1);
     expect(to(w, "peer-1", "could not commit or verify")).toHaveLength(1);
+  });
+  it("records report_failed naming a secret the Peer committed itself, and tells the Lead and the Peer (rev 5.17)", async () => {
+    const w = world();
+    onTurnStarted(w.ctx, "peer-1");
+    writeFileSync(join(w.wt, "a.ts"), "x"); writeFileSync(join(w.wt, ".env"), "K=1");
+    sh(w.wt, "git", ["add", "-f", "."]); sh(w.wt, "git", ["-c", "core.hooksPath=/dev/null", "commit", "-qm", "peer"]);
+    w.store.append({ feature: "cache", kind: "report", by_role: "peer-impl", by_agent: "peer-1", data: { task: "T1", status: "done", message: "add" } });
+    w.ctx.toolCalls.set("peer-1", Date.now() + 1);
+    await onTurnEnded(w.ctx, { agent: { id: "peer-1" }, outcome: done });
+    expect(w.store.all().some((e) => e.kind === "commit")).toBe(false);
+    expect(w.store.all().find((e) => e.kind === "ops" && e.data.type === "report_failed")!.data.error).toMatch(/own commits .*include files the plugin never commits: \.env\./);
+    expect(to(w, "lead-1", "never commits: .env")).toHaveLength(1);
+    expect(to(w, "peer-1", "never commits: .env")[0]!.text).toMatch(/must not run git/);
   });
   it("names a timeout and tracked files the verify changed, to the Peer and the Lead", async () => {
     const w = world({ limits: { verifyTimeoutSeconds: 42 } });

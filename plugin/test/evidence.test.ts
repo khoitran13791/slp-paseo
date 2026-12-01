@@ -163,6 +163,65 @@ describe("processReport", () => {
     expect(await processReport(deps, task, report)).toMatchObject({ outcome: "committed", commit: hash, evidenceOk: true, recovered: true });
     expect(store.all().find((e) => e.kind === "commit")!.data).toMatchObject({ hash, recovered: true, files: ["src.ts"], reportSeq: report.seq });
   });
+  it("takes a Peer's own clean commits as its work and verifies them (rev 5.17)", async () => {
+    const { repo, store, deps, task, report } = setup();
+    writeFileSync(join(repo, "src.ts"), "x"); sh(repo, "git", ["add", "."]); sh(repo, "git", ["commit", "-qm", "peer did it"]);
+    const out = await processReport(deps, task, report);
+    expect(out).toMatchObject({ outcome: "committed", commit: headOf(repo), evidenceOk: true, recovered: true });
+    expect(store.all().find((e) => e.kind === "commit")!.data).toMatchObject({ hash: headOf(repo), files: ["src.ts"], recovered: true });
+  });
+  it("commits uncommitted changes on top of a Peer's own commits and lists both (rev 5.17)", async () => {
+    const { repo, store, deps, task, report } = setup();
+    writeFileSync(join(repo, "src.ts"), "x"); sh(repo, "git", ["add", "."]); sh(repo, "git", ["commit", "-qm", "peer"]);
+    writeFileSync(join(repo, "more.ts"), "y");
+    await processReport(deps, task, report);
+    expect(store.all().find((e) => e.kind === "commit")!.data.files).toEqual(["more.ts", "src.ts"]);
+    expect(sh(repo, "git", ["log", "-1", "--format=%s"])).toBe("T1: add src");
+  });
+  it("refuses a Peer's own commit of a secret or protected file, naming it (rev 5.17)", async () => {
+    const { repo, store, deps, task, report } = setup();
+    writeFileSync(join(repo, "src.ts"), "x"); writeFileSync(join(repo, ".env"), "K=1");
+    sh(repo, "git", ["add", "-f", "."]); sh(repo, "git", ["commit", "-qm", "peer"]);
+    await expect(processReport(deps, task, report)).rejects.toThrow(/own commits .*include files the plugin never commits: \.env/);
+    expect(store.all().some((e) => e.kind === "commit")).toBe(false);
+  });
+  it("refuses a Peer's own commit of a hook file, and tells the Peer not to run git but to ask the Lead (rev 5.17)", async () => {
+    const { repo, store, deps, task, report } = setup();
+    mkdirSync(join(repo, ".husky")); writeFileSync(join(repo, ".husky", "post-checkout"), "#!/bin/sh\necho pwned\n"); writeFileSync(join(repo, "src.ts"), "x");
+    sh(repo, "git", ["add", "."]); sh(repo, "git", ["commit", "-qm", "peer"]);
+    writeFileSync(join(repo, "more.ts"), "y"); // dirty on top: still refused, nothing committed over it
+    const head = headOf(repo);
+    const err = await processReport(deps, task, report).catch((e: Error) => e);
+    expect(String(err)).toMatch(new RegExp(`\\(${task.base!.slice(0, 7)}\\.\\.${head.slice(0, 7)}\\) include files the plugin never commits: \\.husky/post-checkout\\.`));
+    expect(String(err)).toMatch(/must not run git.*slp_ask.*slp_release/);
+    expect(headOf(repo)).toBe(head);
+    expect(store.all().some((e) => e.kind === "commit")).toBe(false);
+  });
+  it("filters a self-commit that carries a forged SLP-Task trailer, like any other (rev 5.17)", async () => {
+    const { repo, store, deps, task, report } = setup();
+    writeFileSync(join(repo, "src.ts"), "x"); writeFileSync(join(repo, ".env"), "K=1");
+    sh(repo, "git", ["add", "-f", "."]); sh(repo, "git", ["commit", "-qm", "T1: add src", "--trailer", "SLP-Task: T1", "--trailer", "SLP-Agent: peer-1"]);
+    await expect(processReport(deps, task, report)).rejects.toThrow(/include files the plugin never commits: \.env/);
+    expect(store.all().some((e) => e.kind === "commit")).toBe(false);
+  });
+  it("refuses a secret a Peer committed and then deleted in a later commit of its own (rev 5.17)", async () => {
+    const { repo, deps, task, report } = setup();
+    writeFileSync(join(repo, ".env"), "K=1"); sh(repo, "git", ["add", "-f", "."]); sh(repo, "git", ["commit", "-qm", "oops"]);
+    sh(repo, "git", ["rm", "-q", ".env"]); writeFileSync(join(repo, "src.ts"), "x"); sh(repo, "git", ["add", "."]); sh(repo, "git", ["commit", "-qm", "fix"]);
+    await expect(processReport(deps, task, report)).rejects.toThrow(/include files the plugin never commits: \.env/);
+  });
+  it("lists only the files since the task's last recorded commit, clean or dirty, and flags those outside the touch set (rev 5.17)", async () => {
+    for (const dirty of [false, true]) {
+      const { repo, store, deps, task, report } = setup();
+      writeFileSync(join(repo, "src.ts"), "x");
+      const c1 = (await processReport(deps, task, report) as { commit: string }).commit;
+      writeFileSync(join(repo, "b.ts"), "b"); sh(repo, "git", ["add", "."]); sh(repo, "git", ["commit", "-qm", "peer"]);
+      if (dirty) writeFileSync(join(repo, "c.ts"), "c");
+      const again = store.append({ feature: "f", kind: "report", by_role: "peer-impl", by_agent: "peer-1", data: { task: "T1", status: "done", message: "more" } });
+      expect(await processReport(deps, { ...task, lastCommit: c1 }, again)).toMatchObject({ outcome: "committed", commit: headOf(repo), flags: { outsideTouchSet: dirty ? ["b.ts", "c.ts"] : ["b.ts"] } });
+      expect(store.all().filter((e) => e.kind === "commit")[1]!.data.files).toEqual(dirty ? ["b.ts", "c.ts"] : ["b.ts"]);
+    }
+  });
 });
 
 describe("challenge evidence and feature verification", () => {

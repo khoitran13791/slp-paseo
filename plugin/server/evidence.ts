@@ -1,5 +1,5 @@
 import type { SlpConfig } from "./config";
-import { changedFiles, commitAll, commitTrailer, filesOutside, git, headOf, hookFile, hooksDir, isProtectedPath, isSensitivePath, nestedRepos, NoChangesError, trackedChanges, unsafeGitDrivers } from "./git";
+import { changedFiles, commitAll, filesOutside, git, headOf, hookFile, hooksDir, isProtectedPath, isSensitivePath, nestedRepos, NoChangesError, trackedChanges, unsafeGitDrivers } from "./git";
 import type { RunFn, SandboxResult } from "./sandbox";
 import { evidencePassed, fullSuiteCommand, taskDef, type TaskState } from "./store/derive";
 import type { EventStore, SlpEvent } from "./store/events";
@@ -69,14 +69,6 @@ async function verifyTask(deps: PipelineDeps, feature: string | null, worktree: 
   return { ...base, evidenceOk: r.exitCode === 0 && !r.timedOut && r.dirty.length === 0 };
 }
 
-/** A commit the plugin made but never recorded (crash between commit and append). */
-function orphanCommit(deps: PipelineDeps, task: TaskState, worktree: string): string | null {
-  const head = headOf(worktree);
-  if (head === task.base) return null;
-  if (deps.store.all().some((e) => e.kind === "commit" && e.data.hash === head)) return null;
-  return commitTrailer(worktree, head, "SLP-Task") === task.id ? head : null;
-}
-
 export async function processReport(deps: PipelineDeps, task: TaskState, report: SlpEvent): Promise<ReportOutcome> {
   const worktree = task.worktree;
   const prior = deps.store.all().find((e) => e.data.reportSeq === report.seq && (e.kind === "commit" || (e.kind === "ops" && ["report_rejected", "report_blocked", "report_unchanged"].includes(String(e.data.type)))));
@@ -103,31 +95,43 @@ export async function processReport(deps: PipelineDeps, task: TaskState, report:
   const excludedSensitive = files.filter(isSensitivePath);
   const excludedProtected = files.filter((f) => !isSensitivePath(f) && (isProtectedPath(f, hookDir) || isNested(f)));
   const kept = files.filter((f) => !isSensitivePath(f) && !isProtectedPath(f, hookDir) && !isNested(f));
+  // Rev 5.17 (spec §7.1): nothing stops a Peer from committing. Its own commits since the task's last recorded commit are its work, and
+  // they pass the same filter as the plugin's commits; a hit fails the step (report_failed, the Lead is told), never silently.
+  // This also covers a commit the plugin made but never recorded (a crash between commit and append): an SLP-Task trailer proves nothing.
+  const tip = task.lastCommit ?? task.base;
+  const head = headOf(worktree);
+  const unrecorded = tip !== null && head !== tip && !deps.store.all().some((e) => e.kind === "commit" && e.data.hash === head);
+  const names = (args: string[]) => git(worktree, [...args, "-z", "--no-renames", `${tip}..${head}`]).stdout.split("\0").filter(Boolean);
+  const own = unrecorded ? names(["diff", "--name-only"]) : [];
+  // Every file any of those commits touched, so a secret committed and deleted again (still in the branch history) is caught too.
+  const ownBad = unrecorded ? [...new Set([...own, ...names(["log", "--name-only", "--format="])])].filter((f) => isSensitivePath(f) || isProtectedPath(f, hookDir) || isNested(f)).sort() : [];
+  if (ownBad.length) {
+    throw new Error(`the Peer's own commits (${tip!.slice(0, 7)}..${head.slice(0, 7)}) include files the plugin never commits: ${ownBad.slice(0, 20).join(", ")}${ownBad.length > 20 ? ` and ${ownBad.length - 20} more` : ""}. `
+      + "The Peer must not run git to remove them: it tells the Lead with slp_ask. The Lead releases the task (slp_release) or spawns a new Peer for it.");
+  }
 
   let hash: string;
   let committed: string[];
   let recovered = false;
-  if (kept.length === 0) {
-    const orphan = orphanCommit(deps, task, worktree);
-    if (!orphan) {
-      if (report.data.status === "blocked") {
-        deps.store.append({ feature: report.feature, kind: "ops", by_role: "plugin", by_agent: null, data: { type: "report_blocked", task: task.id, reportSeq: report.seq, summary: `${task.id}: blocked, no changes` } }, deps.now());
-        return { outcome: "blocked" };
-      }
-      if (task.lastCommit && headOf(worktree) === task.lastCommit) {
-        // Nothing new on top of the recorded commit (a Peer that took over, or one answering without edits): keep that commit,
-        // and verify it again only if its evidence ran under another task definition (review Codex 2026-10-22, round 2).
-        const flags: CommitFlags = { outsideTouchSet: [], excludedSensitive, excludedProtected };
-        deps.store.append({ feature: report.feature, kind: "ops", by_role: "plugin", by_agent: null, data: { type: "report_unchanged", task: task.id, reportSeq: report.seq, hash: task.lastCommit, flags, summary: `${task.id}: no new changes on ${task.lastCommit.slice(0, 7)}` } }, deps.now());
-        const ok = evidenceOkFor(deps.store, task.lastCommit, task);
-        if (ok === null && deps.config.flags.evidenceCheck) return verifyTask(deps, report.feature, worktree, task, task.lastCommit, flags, false);
-        return { outcome: "committed", commit: task.lastCommit, evidenceOk: ok, flags };
-      }
-      const excluded = [...excludedSensitive, ...excludedProtected];
-      return reject(excluded.length ? `only sensitive or protected files changed: ${excluded.join(", ")}` : "no changes in worktree");
+  if (kept.length === 0 && own.length) {
+    hash = head; recovered = true;
+    committed = own;
+  } else if (kept.length === 0) {
+    if (report.data.status === "blocked") {
+      deps.store.append({ feature: report.feature, kind: "ops", by_role: "plugin", by_agent: null, data: { type: "report_blocked", task: task.id, reportSeq: report.seq, summary: `${task.id}: blocked, no changes` } }, deps.now());
+      return { outcome: "blocked" };
     }
-    hash = orphan; recovered = true;
-    committed = git(worktree, ["diff", "--name-only", `${task.base}..${hash}`]).stdout.split("\n").filter(Boolean);
+    if (task.lastCommit && headOf(worktree) === task.lastCommit) {
+      // Nothing new on top of the recorded commit (a Peer that took over, or one answering without edits): keep that commit,
+      // and verify it again only if its evidence ran under another task definition (review Codex 2026-10-22, round 2).
+      const flags: CommitFlags = { outsideTouchSet: [], excludedSensitive, excludedProtected };
+      deps.store.append({ feature: report.feature, kind: "ops", by_role: "plugin", by_agent: null, data: { type: "report_unchanged", task: task.id, reportSeq: report.seq, hash: task.lastCommit, flags, summary: `${task.id}: no new changes on ${task.lastCommit.slice(0, 7)}` } }, deps.now());
+      const ok = evidenceOkFor(deps.store, task.lastCommit, task);
+      if (ok === null && deps.config.flags.evidenceCheck) return verifyTask(deps, report.feature, worktree, task, task.lastCommit, flags, false);
+      return { outcome: "committed", commit: task.lastCommit, evidenceOk: ok, flags };
+    }
+    const excluded = [...excludedSensitive, ...excludedProtected];
+    return reject(excluded.length ? `only sensitive or protected files changed: ${excluded.join(", ")}` : "no changes in worktree");
   } else {
     if (kept.length > deps.config.limits.maxCommitFiles) return reject(`${kept.length} files changed (limit ${deps.config.limits.maxCommitFiles}); check .gitignore`);
     try {
@@ -136,7 +140,7 @@ export async function processReport(deps: PipelineDeps, task: TaskState, report:
       if (error instanceof NoChangesError) return reject("no changes in worktree");
       throw error;
     }
-    committed = kept;
+    committed = [...new Set([...own, ...kept])];
   }
   const flags: CommitFlags = { outsideTouchSet: deps.config.flags.touchSetGuard ? filesOutside(committed, task.touchSet) : [], excludedSensitive, excludedProtected };
   deps.store.append({ feature: report.feature, kind: "commit", by_role: "plugin", by_agent: null, data: { task: task.id, hash, base: task.base, files: [...committed].sort(), flags, reportSeq: report.seq, ...(recovered ? { recovered: true } : {}) } }, deps.now());

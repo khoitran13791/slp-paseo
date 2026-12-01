@@ -12,7 +12,7 @@ const more = (shown: number, total: number, what: string) => (total > shown ? ` 
 /**
  * Rev 5.16 (spec §4 "Supervisor làm việc host"): the plugin cannot tell host chores from feature code, so it records every move of the base
  * branch at the end of a Supervisor turn. Remote mode: the base is "<remote>/<branch>" and the Supervisor commits on the local <branch>;
- * commits already on the remote (a pull) are not recorded (final review I4). Protected, secret and nested-repo files are named (I5).
+ * commits by another committer (a pull) are not recorded (final review I4, rev 5.17). Protected, secret and nested-repo files are named (I5).
  */
 export function checkHostCommits(ctx: Ctx, ident: Identity): void {
   if (ident.role !== "supervisor" || !ident.feature) return;
@@ -30,14 +30,16 @@ export function checkHostCommits(ctx: Ctx, ident: Identity): void {
   const prev = last ? String(last.data.head) : null;
   if (prev === null) { appendPlugin(ctx, ident.project, feature, { kind: "ops", data: { type: "host_base", branch, head } }); return; }
   if (prev === head) return;
-  // A remote-tracking ref that is gone excludes nothing; a failing log must not hide the Supervisor's commits.
-  const tracking = remote && git(repo, ["rev-parse", "--verify", "--quiet", `refs/remotes/${base}`], true).code === 0;
-  const range = [`${prev}..${head}`, ...(tracking ? ["--not", `refs/remotes/${base}`] : [])];
-  const commits = git(repo, ["log", "--format=%h %s", ...range], true).stdout.trim().split("\n").filter(Boolean);
+  // Rev 5.17 (spec §4): a commit the Supervisor pushed in the same turn still counts; a pull brings commits made elsewhere, told
+  // apart by committer email. The same email from another machine counts too: recording too much is safe, missing one is not.
+  const me = git(repo, ["config", "user.email"], true).stdout.trim();
+  const mine = git(repo, ["log", "--format=%h%x09%ce%x09%s", `${prev}..${head}`], true).stdout.split("\n").filter(Boolean)
+    .map((l) => l.split("\t")).filter(([, email]) => !me || email === me);
+  const commits = mine.map(([hash, , subject]) => `${hash} ${subject}`);
   // Nothing left (a pull): move the silent mark so the next check starts here, and tell nobody.
   if (!commits.length) { appendPlugin(ctx, ident.project, feature, { kind: "ops", data: { type: "host_base", branch, head } }); return; }
   // --cc: a merge commit lists only what it changed itself, not what it brought in from the other parent.
-  const files = [...new Set(git(repo, ["log", "--format=", "--name-only", "--cc", ...range], true).stdout.split("\n").filter(Boolean))];
+  const files = [...new Set(git(repo, ["show", "--format=", "--name-only", "--cc", ...mine.map(([hash]) => hash!)], true).stdout.split("\n").filter(Boolean))];
   const hooks = hooksDir(repo);
   const nested = new Set(nestedRepos(repo));
   const flaggedAll = files.filter((f) => isProtectedPath(f, hooks) || isSensitivePath(f) || nested.has(f));
@@ -52,6 +54,6 @@ export function checkHostCommits(ctx: Ctx, ident: Identity): void {
   if (!ctx.identities.current("lead", ident.project, feature)) return;
   const leadHits = hits ? ` They change protected files: ${hits}; the human has been told.` : "";
   notify(ctx, leadAddress(ident.project, feature), remote
-    ? `The base branch ${branch} moved in the main checkout with commits that did not come through SLP: ${list}. These are not on ${ctx.config.ship.remote} yet, so merging the base branch into this feature will not bring them; they reach this feature after the human pushes ${branch}.${leadHits}`
+    ? `The base branch ${branch} moved in the main checkout with commits that did not come through SLP: ${list}. If the Supervisor pushed them to ${ctx.config.ship.remote}, merge them with slp_merge_main before your next spawn; otherwise they reach this feature after ${branch} is pushed.${leadHits}`
     : `The base branch ${branch} moved in the main checkout with commits that did not come through SLP: ${list}. Merge it into this feature with slp_merge_main before your next spawn.${leadHits}`);
 }

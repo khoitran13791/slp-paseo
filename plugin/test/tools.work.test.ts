@@ -897,31 +897,54 @@ describe("checkHostCommits (rev 5.16)", () => {
     checkHostCommits(r.ctx, sup);
     expect(r.events().some((e) => e.kind === "host_commit")).toBe(true);
     await r.ctx.router.flush();
-    expect(told(r, "lead")).toMatch(/not on origin/);
-    expect(told(r, "lead")).not.toMatch(/slp_merge_main/);
+    expect(told(r, "lead")).toMatch(/If the Supervisor pushed them to origin, merge them with slp_merge_main/);
+    expect(told(r, "lead")).toMatch(/otherwise they reach this feature after main is pushed/);
   });
-  it("in remote mode records only commits not on the remote, and tells nobody about a pull (final review I4)", async () => {
+  it("records the Supervisor's own commits even when it pushed them in the same turn, and skips pulled commits of others (rev 5.17)", async () => {
+    const r = await withLeadAndPlan();
+    const sup = r.ctx.identities.byAgent("sup-1")!;
+    checkHostCommits(r.ctx, sup);
+    sh(r.repo, "git", ["commit", "-q", "--allow-empty", "-m", "chore: mine"]);
+    sh(r.repo, "git", ["push", "-q", "origin", "main"]);
+    const other = sh(r.repo, "git", ["-c", "user.email=else@x", "-c", "user.name=Else", "commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "theirs"]);
+    sh(r.repo, "git", ["merge", "-q", "--ff-only", other]);
+    checkHostCommits(r.ctx, sup);
+    const ev = r.events().filter((e) => e.kind === "host_commit").at(-1)!;
+    expect(ev.data.commits).toEqual([expect.stringMatching(/ chore: mine$/)]);
+    expect(ev.data.commitCount).toBe(1);
+  });
+  it("a pull of other committers' commits is silent: nothing recorded, nobody told (rev 5.17)", async () => {
     const r = await withLeadAndPlan();
     const sup = r.ctx.identities.byAgent("sup-1")!;
     checkHostCommits(r.ctx, sup);
     await r.ctx.router.flush();
     const before = told(r, "supervisor").length + told(r, "lead").length;
-    // Upstream work that reaches main by a pull: committed, then on origin/main.
-    writeFileSync(join(r.repo, "up.txt"), "u\n"); sh(r.repo, "git", ["add", "up.txt"]); sh(r.repo, "git", ["commit", "-qm", "upstream work"]);
-    sh(r.repo, "git", ["push", "-q", "origin", "main"]);
+    const other = sh(r.repo, "git", ["-c", "user.email=else@x", "-c", "user.name=Else", "commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "upstream"]);
+    sh(r.repo, "git", ["merge", "-q", "--ff-only", other]);
     checkHostCommits(r.ctx, sup);
     await r.ctx.router.flush();
     expect(r.events().some((e) => e.kind === "host_commit")).toBe(false);
     expect(told(r, "supervisor").length + told(r, "lead").length).toBe(before);
-    writeFileSync(join(r.repo, "mine.txt"), "m\n"); sh(r.repo, "git", ["add", "mine.txt"]); sh(r.repo, "git", ["commit", "-qm", "chore: mine"]);
+    sh(r.repo, "git", ["commit", "-q", "--allow-empty", "-m", "chore: mine"]);
     checkHostCommits(r.ctx, sup);
     const hc = r.events().filter((e) => e.kind === "host_commit");
     expect(hc).toHaveLength(1);
-    expect(hc[0]!.data).toMatchObject({ commitCount: 1, files: ["mine.txt"], fileCount: 1, flagged: [] });
-    expect((hc[0]!.data.commits as string[])).toEqual([expect.stringMatching(/chore: mine$/)]);
-    await r.ctx.router.flush();
-    expect(told(r, "supervisor")).toMatch(/did not come through SLP[\s\S]*If they are yours, tell the human in one line/);
-    expect(told(r, "lead")).toMatch(/not on origin yet/);
+    expect(hc[0]!.data.commits).toEqual([expect.stringMatching(/chore: mine$/)]);
+  });
+  it("records every commit when user.email is unset in the main checkout (rev 5.17)", async () => {
+    const r = await withLeadAndPlan();
+    const sup = r.ctx.identities.byAgent("sup-1")!;
+    checkHostCommits(r.ctx, sup);
+    const other = sh(r.repo, "git", ["-c", "user.email=else@x", "-c", "user.name=Else", "commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "theirs"]);
+    sh(r.repo, "git", ["merge", "-q", "--ff-only", other]);
+    sh(r.repo, "git", ["config", "--unset", "user.email"]);
+    const saved = { g: process.env.GIT_CONFIG_GLOBAL, s: process.env.GIT_CONFIG_NOSYSTEM };
+    process.env.GIT_CONFIG_GLOBAL = "/dev/null"; process.env.GIT_CONFIG_NOSYSTEM = "1";
+    try { checkHostCommits(r.ctx, sup); } finally {
+      if (saved.g === undefined) delete process.env.GIT_CONFIG_GLOBAL; else process.env.GIT_CONFIG_GLOBAL = saved.g;
+      if (saved.s === undefined) delete process.env.GIT_CONFIG_NOSYSTEM; else process.env.GIT_CONFIG_NOSYSTEM = saved.s;
+    }
+    expect(r.events().find((e) => e.kind === "host_commit")?.data.commits).toEqual([expect.stringMatching(/ theirs$/)]);
   });
   it("still records a remote-mode commit when the remote-tracking ref is gone", async () => {
     const r = await withLeadAndPlan();

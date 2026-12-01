@@ -4,6 +4,7 @@ import { leadKickoff, promptFor, reviewBrief, taskBrief } from "../server/prompt
 import { leadPrompt } from "../server/prompts/lead";
 import { peerImplPrompt } from "../server/prompts/peerImpl";
 import { peerReviewPrompt } from "../server/prompts/peerReview";
+import { earlierReviews } from "../server/tools/work";
 import { supervisorPrompt } from "../server/prompts/supervisor";
 import type { PremiseState, TaskState } from "../server/store/derive";
 
@@ -148,6 +149,29 @@ describe("role prompts", () => {
     expect(reviewBrief("cache", task, "abc1234", "Keep retries consistent.")).not.toContain("## Outcome");
     expect(reviewBrief("cache", { ...task, outcome: "A repeated lookup returns the cached value" }, "abc1234", "Keep retries consistent.")).toContain("## Brief from the Lead\nKeep retries consistent.\n\n## Outcome\nA repeated lookup returns the cached value\n\n## Touch set");
     expect(leadKickoff("cache", "# Brief", "start")).toContain("# Brief");
+  });
+});
+
+describe("re-review carries the earlier blocking findings (P2: T9 failed review three times, one new finding per round)", () => {
+  const ev = (seq: number, data: Record<string, unknown>) => ({ seq, ts: "2026-11-24T00:00:00.000Z", feature: "f", kind: "review", id: null, by_role: "peer-review", by_agent: "r", refs: [], supersedes: null, data }) as never;
+  const events = [
+    ev(1, { task: "T9", commit: "aaaaaaa1", verdict: "fail", blocking: 2, findings: [{ severity: "blocking", file: "src/cli/demo.ts", line: 50, issue: "A following flag is accepted as a value" }, { severity: "non_blocking", file: "x.ts", line: 1, issue: "style" }] }),
+    ev(2, { task: "T8", commit: "bbbbbbb1", verdict: "fail", blocking: 1, findings: [{ severity: "blocking", file: "o.ts", line: 2, issue: "other task" }] }),
+    ev(3, { task: "T9", commit: "ccccccc1", verdict: "pass", blocking: 0, findings: [] }),
+    ev(4, { task: "T9", commit: "ddddddd1", verdict: "fail", blocking: 1, findings: [{ severity: "blocking", file: "src/cli/demo.ts", line: 52, issue: "Repeated --url overwrites the first" }] }),
+  ];
+  it("lists only this task's failed reviews on older commits, blocking findings only, oldest first", () => {
+    expect(earlierReviews(events, "T9", "ddddddd1")).toEqual([{ commit: "aaaaaaa1", findings: [{ severity: "blocking", file: "src/cli/demo.ts", line: 50, issue: "A following flag is accepted as a value" }] }]);
+    expect(earlierReviews(events, "T9", "eeeeeee1").map((r) => r.commit)).toEqual(["aaaaaaa1", "ddddddd1"]);
+    expect(earlierReviews(events, "T1", "eeeeeee1")).toEqual([]);
+  });
+  it("puts them in the reviewer's brief, and the first review has no such section", () => {
+    const task = { id: "T9", title: "Demo CLI", touchSet: ["src/cli/demo.ts"], verify: "npm test" } as never;
+    const b = reviewBrief("f", task, "eeeeeee1", "x", earlierReviews(events, "T9", "eeeeeee1"));
+    expect(b).toContain("## Earlier reviews of this task (blocking findings, oldest first)\n- aaaaaaa src/cli/demo.ts:50: A following flag is accepted as a value\n- ddddddd src/cli/demo.ts:52: Repeated --url overwrites the first");
+    expect(reviewBrief("f", task, "aaaaaaa1", "x")).not.toContain("Earlier reviews");
+    expect(peerReviewPrompt("f", "T9", "eeeeeee1")).toContain("Find every blocking issue in this one pass");
+    expect(peerReviewPrompt("f", "T9", "eeeeeee1")).toContain("check each earlier blocking finding first");
   });
 });
 

@@ -9,7 +9,8 @@ import { addWorktree, type BaseBranch, changedFiles, deleteBranch, diffStat, git
 import type { Identity } from "../identity";
 import type { ToolDef } from "../mcp/server";
 import { contractQueues, contractsOf, holderOf, isContract } from "../planCheck";
-import { leadKickoff, reviewBrief, taskBrief } from "../prompts";
+import { leadKickoff, reviewBrief, taskBrief, type EarlierReview } from "../prompts";
+import type { SlpEvent } from "../store/events";
 import { findHumanQuote, messageUsed, verifyShipApproval } from "../quote";
 import { missingProfileError, normalizeModel, providerString, type Role } from "../roles";
 import { acceptanceBlockers, deriveFeature, taskDef, type FeatureState } from "../store/derive";
@@ -19,6 +20,13 @@ const SLUG = z.string().regex(/^[a-z0-9][a-z0-9-]*$/);
 
 export function pipelineDeps(ctx: Ctx, project: string, feature: string): PipelineDeps {
   return { store: ctx.stores.feature(project, feature), config: ctx.config, run: ctx.run, now: () => ctx.now() };
+}
+/** Failed reviews of `task` on commits before `commit`, with their blocking findings, so a re-review checks them first. */
+export function earlierReviews(events: readonly SlpEvent[], task: string, commit: string): EarlierReview[] {
+  return events.filter((e) => e.kind === "review").map((e) => e.data as { task?: string; commit?: string; verdict?: string; findings?: Array<{ severity?: string; file?: string; line?: number; issue?: string }> })
+    .filter((d) => d.task === task && d.commit && d.commit !== commit && d.verdict === "fail")
+    .map((d) => ({ commit: d.commit!, findings: (d.findings ?? []).filter((f) => f.severity === "blocking") }))
+    .filter((r) => r.findings.length > 0);
 }
 const stateOf = (ctx: Ctx, project: string, feature: string): FeatureState => deriveFeature(feature, ctx.stores.feature(project, feature).all());
 
@@ -282,7 +290,7 @@ export function workTools(ctx: Ctx): ToolDef[] {
         if (!task.lastCommit || !task.branch) throw new ToolError(`${task.id} has no commit to review`);
         if (ctx.config.flags.evidenceCheck && !task.evidenceOk) throw new ToolError(`${task.id} has no green evidence on ${task.lastCommit.slice(0, 7)}`);
         const branch = `slp/${feature}/review-${task.id}-${task.lastCommit.slice(0, 7)}-${randomUUID().slice(0, 8)}`;
-        const { agentId } = await createAgent(ctx, "peer-review", { project: who.project, feature, task: task.id, placement: { kind: "worktree", branch, base: task.lastCommit }, reviewCommit: task.lastCommit, parent: who.agentId, title: `[Review ${task.id}] ${feature}`, prompt: reviewBrief(feature, task, task.lastCommit, a.prompt), setup: st.approvedSetup });
+        const { agentId } = await createAgent(ctx, "peer-review", { project: who.project, feature, task: task.id, placement: { kind: "worktree", branch, base: task.lastCommit }, reviewCommit: task.lastCommit, parent: who.agentId, title: `[Review ${task.id}] ${feature}`, prompt: reviewBrief(feature, task, task.lastCommit, a.prompt, earlierReviews(ctx.stores.feature(who.project, feature).all(), task.id, task.lastCommit)), setup: st.approvedSetup });
         return `Reviewer ${agentId} started on ${task.lastCommit.slice(0, 7)}.`;
       }),
     }),

@@ -7,7 +7,7 @@ import { supervisorPrompt } from "./supervisor";
 
 export { leadKickoff } from "./lead";
 export { taskBrief } from "./peerImpl";
-export { reviewBrief } from "./peerReview";
+export { reviewBrief, type EarlierReview } from "./peerReview";
 
 export function promptFor(ident: Identity, info: { task?: TaskState | null }): string {
   switch (ident.role) {

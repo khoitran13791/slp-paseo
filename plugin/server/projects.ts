@@ -31,7 +31,7 @@ const realHome = (): string => { try { return realpathSync(homedir()); } catch {
  * SLP's own folders in ~/.slp (runtime.ts), next to each project's ~/.slp/<name>/: a project must not be named like one (final review M8).
  * The files there all have a dot in their name, which a slug never has.
  */
-const RESERVED = new Set(["codex-home", "codex-runner"]);
+const RESERVED = new Set(["codex-home", "codex-home-supervisor", "codex-runner"]);
 
 export const projectSlug = (dir: string): string => basename(dir).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "repo";
 

@@ -54,6 +54,7 @@ describe("ProjectRegistry.register (rev 5.11)", () => {
     const reg = registry();
     expect(reg.register(withOrigin("codex-home")).name).toMatch(/^codex-home-[0-9a-f]{4}$/);
     expect(reg.register(withOrigin("Codex Runner")).name).toMatch(/^codex-runner-[0-9a-f]{4}$/);
+    expect(reg.register(withOrigin("codex-home-supervisor")).name).toMatch(/^codex-home-supervisor-[0-9a-f]{4}$/);
   });
   it("refuses a .git folder without HEAD as broken, saying what to try (final review M9)", () => {
     const r = withOrigin(); rmSync(join(r, ".git", "HEAD"));

@@ -244,5 +244,6 @@ describe("rev 5.17 prompts: pushes", () => {
     expect(p).toMatch(/QA can check a point on the base with slp_qa_base/);
     expect(COMMON).toMatch(/never push a feature branch or open a PR yourself/);
     expect(COMMON).not.toMatch(/never push or open a PR/);
+    expect(COMMON).toMatch(/only the Supervisor may push the base branch and only after the human's yes/);
   });
 });

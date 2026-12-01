@@ -174,4 +174,6 @@ export function humanSays(paseo: FakePaseo, agentId: string): (text: string) => 
 }
 
 /** slp_spec arguments with the "## Verify" section and verify field rev 5.11 requires; "true" is the test runner's no-op suite. */
-export const specArgs = (markdown: string, extra: Record<string, unknown> = {}): Record<string, unknown> => ({ markdown: `${markdown}\n## Verify\n\`true\` (baseline: no tests)\n`, verify: ["true"], ...extra });
+/** The smallest "## Examples" table slp_spec accepts (rev 5.17). */
+export const EXAMPLES = "## Examples\n| id | do | see |\n|---|---|---|\n| E1 | run it | it works |\n";
+export const specArgs = (markdown: string, extra: Record<string, unknown> = {}): Record<string, unknown> => ({ markdown: `${markdown}\n${EXAMPLES}## Verify\n\`true\` (baseline: no tests)\n`, verify: ["true"], ...extra });

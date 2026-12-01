@@ -6,7 +6,7 @@ import type { Identity } from "../server/identity";
 import { contractQueues, holderOf } from "../server/planCheck";
 import { deriveFeature } from "../server/store/derive";
 import { decisionTools } from "../server/tools/decisions";
-import { bound, humanSays, makeCtx, specArgs } from "./helpers";
+import { bound, EXAMPLES, humanSays, makeCtx, specArgs } from "./helpers";
 
 function world() {
   const w = makeCtx();
@@ -121,7 +121,7 @@ describe("brief and human decisions", () => {
   });
   it("requires the full-suite verify command in the spec, inside its ## Verify section (rev 5.11)", async () => {
     const w = world();
-    const md = "# Spec\n## Decisions added by the Lead\nNone.";
+    const md = "# Spec\n## Decisions added by the Lead\nNone.\n" + EXAMPLES;
     expect((await w.call(w.lead, "slp_spec", { markdown: md })).text).toMatch(/Invalid arguments[\s\S]*verify/);
     expect((await w.call(w.lead, "slp_spec", { markdown: md, verify: ["npm test"] })).text).toMatch(/needs a "## Verify" section/);
     expect((await w.call(w.lead, "slp_spec", { markdown: `${md}\n## Verify\nbaseline: 3 pass\n## Notes\nnpm test`, verify: ["npm test"] })).text).toMatch(/not in the "## Verify" section: npm test/);
@@ -129,21 +129,30 @@ describe("brief and human decisions", () => {
     expect(ok.isError).toBeFalsy();
     expect(w.events().filter((e) => e.kind === "spec").at(-1)!.data.verify).toEqual(["npm test -- --run"]);
   });
+  it("refuses a spec without an Examples table and records the E# ids of one that has it (rev 5.17)", async () => {
+    const w = world();
+    const bare = { markdown: "# Spec\n## Decisions added by the Lead\nNone.\n## Verify\n`true`\n", verify: ["true"] };
+    expect((await w.call(w.lead, "slp_spec", bare)).text).toMatch(/needs a "## Examples" section/);
+    const ok = await w.call(w.lead, "slp_spec", specArgs("# Spec\n## Decisions added by the Lead\nNone."));
+    expect(ok.text).toMatch(/examples E1/);
+    expect(w.events().filter((e) => e.kind === "spec").at(-1)!.data.examples).toEqual(["E1"]);
+    expect(w.ctx.router.pending().some((d) => d.to.role === "supervisor" && d.text.includes('its "## Examples" table (E1)'))).toBe(true);
+  });
   it("records an optional setup command, which must also appear in ## Verify (rev 5.13)", async () => {
     const w = world();
-    const md = "# Spec\n## Decisions added by the Lead\nNone.\n## Verify\n`npm test`\nbaseline: 3 pass";
+    const md = "# Spec\n## Decisions added by the Lead\nNone.\n" + EXAMPLES + "## Verify\n`npm test`\nbaseline: 3 pass";
     const setup = "corepack pnpm install --frozen-lockfile --offline --store-dir ~/Library/pnpm/store";
     expect((await w.call(w.lead, "slp_spec", { markdown: md, verify: ["npm test"], setup })).text).toMatch(/the setup command is not in the "## Verify" section/);
     expect((await w.call(w.lead, "slp_spec", { markdown: `${md}\nsetup: \`${setup}\``, verify: ["npm test"], setup })).isError).toBeFalsy();
     expect(w.events().filter((e) => e.kind === "spec").at(-1)!.data).toMatchObject({ verify: ["npm test"], setup });
     expect(w.ctx.router.pending().some((d) => d.to.role === "supervisor" && d.text.includes("the verify command and its baseline, what makes it fail when no test runs, the setup command (if any), the path"))).toBe(true);
-    expect(w.ctx.router.pending().some((d) => d.to.role === "supervisor" && d.text.includes(`The setup command, which the plugin runs offline in every new Peer and reviewer worktree and before the ship verify: \`${setup}\``))).toBe(true);
+    expect(w.ctx.router.pending().some((d) => d.to.role === "supervisor" && d.text.includes(`The setup command, which the plugin runs in every new Peer, reviewer and QA worktree and before the ship verify: \`${setup}\``))).toBe(true);
     expect((await w.call(w.lead, "slp_spec", { markdown: md, verify: ["npm test"] })).isError).toBeFalsy();
     expect(w.events().filter((e) => e.kind === "spec").at(-1)!.data.setup).toBeUndefined();
   });
   it("takes a verify command only as a whole line or code span of ## Verify, and tells the Supervisor the recorded commands (final review I1)", async () => {
     const w = world();
-    const md = "# Spec\n## Decisions added by the Lead\nNone.\n## Verify\nRun `npm run lint && npm test`. Baseline: 3 pass, it is true.";
+    const md = "# Spec\n## Decisions added by the Lead\nNone.\n" + EXAMPLES + "## Verify\nRun `npm run lint && npm test`. Baseline: 3 pass, it is true.";
     expect((await w.call(w.lead, "slp_spec", { markdown: md, verify: ["npm test"] })).text).toMatch(/not in the "## Verify" section: npm test/);
     expect((await w.call(w.lead, "slp_spec", { markdown: md, verify: [":"] })).text).toMatch(/not in the "## Verify" section: :/);
     expect((await w.call(w.lead, "slp_spec", { markdown: md, verify: ["true"] })).isError).toBe(true);
@@ -152,12 +161,12 @@ describe("brief and human decisions", () => {
   });
   it("reads a \"## \" line inside a fenced block of ## Verify as text, not as the next section (final review M6)", async () => {
     const w = world();
-    const md = "# Spec\n## Decisions added by the Lead\nNone.\n## Verify\nOutput of the baseline run:\n```\n## Summary\n3 pass\n```\nnpm test";
+    const md = "# Spec\n## Decisions added by the Lead\nNone.\n" + EXAMPLES + "## Verify\nOutput of the baseline run:\n```\n## Summary\n3 pass\n```\nnpm test";
     expect((await w.call(w.lead, "slp_spec", { markdown: md, verify: ["npm test"] })).isError).toBeFalsy();
   });
   it("ends ## Verify at the next heading of level 1 too, so a command only in a later \"# \" section is refused (final review M6)", async () => {
     const w = world();
-    const md = "# Spec\n## Decisions added by the Lead\nNone.\n## Verify\nbaseline: 3 pass\n# Appendix\nnpm test";
+    const md = "# Spec\n## Decisions added by the Lead\nNone.\n" + EXAMPLES + "## Verify\nbaseline: 3 pass\n# Appendix\nnpm test";
     expect((await w.call(w.lead, "slp_spec", { markdown: md, verify: ["npm test"] })).text).toMatch(/not in the "## Verify" section: npm test/);
   });
 });

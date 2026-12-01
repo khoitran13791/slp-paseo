@@ -10,7 +10,7 @@ import { buildPack, humanWaits, supervisorWaits } from "../server/watch";
 import { deriveFeature } from "../server/store/derive";
 import { buildTools } from "../server/tools";
 import { featureBase, finalizeReview, processReportFor, retireAgent } from "../server/tools/work";
-import { bound, humanSays, makeCtx, sh, specArgs, TEST_SETUP } from "./helpers";
+import { bound, EXAMPLES, humanSays, makeCtx, sh, specArgs, TEST_SETUP } from "./helpers";
 
 async function ready(over: Record<string, unknown> = {}) {
   const w = makeCtx(over);
@@ -44,7 +44,7 @@ async function withLeadAndPlan(tasks: Array<Record<string, unknown>> = TASKS, be
 
 /** Spec v2 with a setup command in its ## Verify section, approved by the human (rev 5.13). */
 async function approveSetup(r: Awaited<ReturnType<typeof withLeadAndPlan>>, setup: string): Promise<void> {
-  const md = `# Spec v2\n## Decisions added by the Lead\nNone.\n## Verify\n\`true\`\n\`${setup}\``;
+  const md = `# Spec v2\n## Decisions added by the Lead\nNone.\n${EXAMPLES}## Verify\n\`true\`\n\`${setup}\``;
   expect((await r.call(r.lead, "slp_spec", { markdown: md, verify: ["true"], setup })).isError).toBeFalsy();
   await r.human("duyệt v2");
   expect((await r.call(r.sup, "slp_human_decision", { feature: "cache", decides: "approve_spec", quote: "duyệt v2" })).isError).toBeFalsy();
@@ -559,7 +559,7 @@ describe("ship", () => {
   it("runs the approved spec's setup before the ship verify, and builds no package when it fails (rev 5.13)", async () => {
     const r = await withLeadAndPlan();
     r.ctx.stores.feature("demo", "cache").append({ feature: "cache", kind: "ruling", by_role: "lead", by_agent: r.lead.agentId, idPrefix: "R", data: { decision: "skip", reason: "r", cost_if_wrong: "c", drop: ["T1", "T2"] } });
-    await r.call(r.lead, "slp_spec", { markdown: "# Spec v2\n## Decisions added by the Lead\nNone.\n## Verify\n`true`\n`exit 7`", verify: ["true"], setup: "exit 7" });
+    await r.call(r.lead, "slp_spec", { markdown: "# Spec v2\n## Decisions added by the Lead\nNone.\n" + EXAMPLES + "## Verify\n`true`\n`exit 7`", verify: ["true"], setup: "exit 7" });
     await r.human("duyệt v2");
     await r.call(r.sup, "slp_human_decision", { feature: "cache", decides: "approve_spec", quote: "duyệt v2" });
     const out = await r.call(r.sup, "slp_ship_package", { feature: "cache", summary: "s" });
@@ -622,7 +622,7 @@ describe("ship", () => {
   it("runs the verify of the latest approved spec, and says so when an approved spec names none (rev 5.11)", async () => {
     const r = await withLeadAndPlan();
     r.ctx.stores.feature("demo", "cache").append({ feature: "cache", kind: "ruling", by_role: "lead", by_agent: r.lead.agentId, idPrefix: "R", data: { decision: "skip", reason: "r", cost_if_wrong: "c", drop: ["T1", "T2"] } });
-    await r.call(r.lead, "slp_spec", { markdown: "# Spec v2\n## Decisions added by the Lead\nNone.\n## Verify\n`test -d .`", verify: ["test -d ."] });
+    await r.call(r.lead, "slp_spec", { markdown: "# Spec v2\n## Decisions added by the Lead\nNone.\n" + EXAMPLES + "## Verify\n`test -d .`", verify: ["test -d ."] });
     await r.human("duyệt v2");
     expect((await r.call(r.sup, "slp_human_decision", { feature: "cache", decides: "approve_spec", quote: "duyệt v2" })).isError).toBeFalsy();
     const ran: string[] = []; const real = r.ctx.run;
@@ -640,7 +640,7 @@ describe("ship", () => {
     r.ctx.stores.feature("demo", "cache").append({ feature: "cache", kind: "ruling", by_role: "lead", by_agent: r.lead.agentId, idPrefix: "R", data: { decision: "skip", reason: "r", cost_if_wrong: "c", drop: ["T1", "T2"] } });
     r.ctx.config.ship.openPr = false;
     expect((await r.call(r.sup, "slp_ship_package", { feature: "cache", summary: "s" })).isError).toBeFalsy(); // spec v1's verify: "true"
-    await r.call(r.lead, "slp_spec", { markdown: "# Spec v2\n## Decisions added by the Lead\nNone.\n## Verify\n`test -d .`", verify: ["test -d ."] });
+    await r.call(r.lead, "slp_spec", { markdown: "# Spec v2\n## Decisions added by the Lead\nNone.\n" + EXAMPLES + "## Verify\n`test -d .`", verify: ["test -d ."] });
     await r.human("duyệt v2");
     expect((await r.call(r.sup, "slp_human_decision", { feature: "cache", decides: "approve_spec", quote: "duyệt v2" })).isError).toBeFalsy();
     await r.human("ship đi");

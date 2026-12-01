@@ -209,6 +209,16 @@ describe("deriveFeature", () => {
     expect(deriveFeature("f", [s1, ok1, s2]).approvedVerify).toEqual(["npm test"]);
     expect(deriveFeature("f", [s1, ok1, s2, ok2]).approvedVerify).toEqual(["make check"]);
   });
+  it("keeps the E# ids of the approved spec version only (rev 5.17)", () => {
+    const s1 = ev("spec", { version: 1, sha256: "s1", path: "p1", examples: ["E1"] });
+    const ok1 = ev("human_decision", { decides: "approve_spec", target: "s1" }, { by_role: "supervisor" });
+    const s2 = ev("spec", { version: 2, sha256: "s2", path: "p2", examples: ["E1", "E2"] });
+    expect(deriveFeature("f", [s1]).approvedExamples).toBeNull();
+    expect(deriveFeature("f", [s1, ok1]).approvedExamples).toEqual(["E1"]);
+    const st = deriveFeature("f", [s1, ok1, s2]);
+    expect(st.approvedExamples).toEqual(["E1"]);
+    expect(st.spec?.examples).toEqual(["E1", "E2"]);
+  });
   it("takes setup from the latest approved spec, and none when that spec has none (rev 5.13)", () => {
     const v1 = [ev("spec", { version: 1, sha256: "s1", path: "p", premises: [], verify: ["true"], setup: "npm ci --offline" }), ev("human_decision", { decides: "approve_spec", target: "s1" }, { by_role: "supervisor" })];
     expect(deriveFeature("f", v1).approvedSetup).toBe("npm ci --offline");

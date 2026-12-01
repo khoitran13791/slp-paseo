@@ -4,6 +4,7 @@ import type { Identity } from "../identity";
 import type { ToolDef } from "../mcp/server";
 import { checkPlan, contractsOf } from "../planCheck";
 import { findHumanQuote, messageUsed, versionsIn } from "../quote";
+import { exampleIds, sectionOf } from "../specSections";
 import type { Address } from "../router";
 import type { Role } from "../roles";
 import { deriveFeature, type PlanTask, type PremiseState } from "../store/derive";
@@ -23,20 +24,8 @@ const normTitle = (s: string): string => s.toLowerCase().replace(/\s+/g, " ").tr
  * (a leading "$ " is fine) or a whole `code` span, so the command the human approves is the one ship runs (final review I1).
  */
 function verifySectionProblem(markdown: string, verify: readonly string[], what = "these verify commands are"): string | null {
-  // A heading line inside a fenced block is text; the section ends at the next "# " or "## " heading, "### sub" stays inside (final review M6).
-  const all = markdown.split("\n");
-  let fence: string | null = null;
-  let start = -1;
-  let end = all.length;
-  for (let i = 0; i < all.length; i++) {
-    const f = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(all[i]!);
-    if (fence) { if (f && f[1]![0] === fence[0] && f[1]!.length >= fence.length && !f[2]!.trim()) fence = null; continue; }
-    if (f) { fence = f[1]!; continue; }
-    if (start < 0) { if (/^##\s+Verify\b/.test(all[i]!)) start = i + 1; }
-    else if (/^#{1,2}\s/.test(all[i]!)) { end = i; break; }
-  }
-  if (start < 0) return 'the spec needs a "## Verify" section: the command(s) that run the whole test suite, and the result of running them once before the spec (rev 5.11)';
-  const section = all.slice(start, end).join("\n");
+  const section = sectionOf(markdown, "Verify");
+  if (section === null) return 'the spec needs a "## Verify" section: the command(s) that run the whole test suite, and the result of running them once before the spec (rev 5.11)';
   const lines = section.split("\n").map((l) => l.trim().replace(/^\$\s+/, ""));
   const spans = [...section.matchAll(/`([^`\n]+)`/g)].map((m) => m[1]!.trim());
   const absent = verify.filter((c) => !lines.includes(c) && !spans.includes(c));
@@ -201,7 +190,7 @@ export function decisionTools(ctx: Ctx): ToolDef[] {
       },
     }),
     defineTool({
-      name: "slp_spec", description: 'Save a new spec version (contracts only) with any new premises, and verify: the command(s) that run the repo\'s whole test suite, also written in its "## Verify" section (each as a line of its own or a `code` span) with their baseline result. setup (optional): one command that installs the repo\'s dependencies offline from this machine\'s package cache; also written in "## Verify".',
+      name: "slp_spec", description: 'Save a new spec version (contracts only) with any new premises, and verify: the command(s) that run the repo\'s whole test suite, also written in its "## Verify" section (each as a line of its own or a `code` span) with their baseline result. setup (optional): one command that installs the repo\'s dependencies; also written in "## Verify". A "## Examples" table (E1, E2…) is required; "## Run" (how to start the app) is optional.',
       roles: ["lead"],
       input: z.object({ markdown: z.string().min(1), premises: z.array(SpecPremise).default([]), verify: z.array(z.string().trim().min(1)).min(1), setup: z.string().trim().min(1).optional() }),
       async run(who, a) {
@@ -216,12 +205,14 @@ export function decisionTools(ctx: Ctx): ToolDef[] {
         if (!/^##\s+Decisions added by the Lead\b/m.test(a.markdown)) throw new ToolError('the spec needs a "## Decisions added by the Lead" section listing every decision that is not in the brainstorm record (write "None." if there are none)');
         const verifyProblem = verifySectionProblem(a.markdown, a.verify) ?? (a.setup ? verifySectionProblem(a.markdown, [a.setup], "the setup command is") : null);
         if (verifyProblem) throw new ToolError(verifyProblem);
+        const examples = exampleIds(a.markdown);
+        if (!examples.length) throw new ToolError('the spec needs a "## Examples" section: a table with one row per example, ids E1, E2… in the first column, then what the user does and what they see, concrete enough to check; normal, edge and error cases (rev 5.17). Before ship a QA agent runs every row on the real app.');
         const doc = ctx.stores.writeDoc(who.project, feature, "spec", a.markdown);
         const ids = addPremises(ctx, who, feature, a.premises, doc.sha256);
         const carried = [...before.premises.values()].filter((p) => p.status === "proposed" && new RegExp(`\\b${p.id}\\b`).test(a.markdown)).map((p) => p.id);
-        appendAs(ctx, who, feature, { kind: "spec", data: { ...doc, premises: [...carried, ...ids], verify: a.verify, ...(a.setup ? { setup: a.setup } : {}) } });
-        routeFrom(ctx, who, supervisorAddress(who.project, feature), `Spec v${doc.version} for ${feature} is ready at ${doc.path}${ids.length ? ` (new premises ${ids.join(", ")}, active once the human approves)` : ""}. The verify command(s) it recorded, which ship runs: ${a.verify.map((c) => `\`${c}\``).join("; ")}.${a.setup ? ` The setup command, which the plugin runs offline in every new Peer and reviewer worktree and before the ship verify: \`${a.setup}\`.` : ""} Check it against the brainstorm record, walk the human through it in their language (what it does, a table of example inputs and results, the Lead's added decisions, the verify command and its baseline, what makes it fail when no test runs, the setup command (if any), the path), then ask them to approve the spec.${before.baseWarning ? `\nBase warning: ${before.baseWarning} Tell the human.` : ""}`);
-        return `Saved spec v${doc.version}. Wait for the human's approval before planning.`;
+        appendAs(ctx, who, feature, { kind: "spec", data: { ...doc, premises: [...carried, ...ids], verify: a.verify, examples, ...(a.setup ? { setup: a.setup } : {}) } });
+        routeFrom(ctx, who, supervisorAddress(who.project, feature), `Spec v${doc.version} for ${feature} is ready at ${doc.path}${ids.length ? ` (new premises ${ids.join(", ")}, active once the human approves)` : ""}. The verify command(s) it recorded, which ship runs: ${a.verify.map((c) => `\`${c}\``).join("; ")}.${a.setup ? ` The setup command, which the plugin runs in every new Peer, reviewer and QA worktree and before the ship verify: \`${a.setup}\`.` : ""} Check it against the brainstorm record, walk the human through it in their language (what it does, its \"## Examples\" table (${examples.join(", ")}), translated as it is, not a table of your own: QA runs exactly these rows, the Lead's added decisions, the verify command and its baseline, what makes it fail when no test runs, the setup command (if any), the path), then ask them to approve the spec.${before.baseWarning ? `\nBase warning: ${before.baseWarning} Tell the human.` : ""}`);
+        return `Saved spec v${doc.version} (examples ${examples.join(", ")}). Wait for the human's approval before planning.`;
       },
     }),
     defineTool({

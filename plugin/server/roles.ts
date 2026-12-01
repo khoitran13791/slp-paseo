@@ -54,13 +54,13 @@ export function resolveRoleSetup(raw: unknown, opts: { crossVendorReview: boolea
     const p = profiles.find((x) => x.provider === ROLE_PROVIDER[role]);
     if (p) profile[role] = { model: p.model, thinkingOptionId: p.thinkingOptionId, featureValues: p.featureValues };
   }
-  if (!profile.qa && !missing.includes("qa")) profile.qa = QA_DEFAULT_PROFILE;
+  if (!profile.qa && !missing.includes("qa") && vendor.qa === "claude") profile.qa = QA_DEFAULT_PROFILE; // a Claude model id
   return { vendor, profile, missing };
 }
 
 export function missingProviderError(role: Role): string {
   const label = role === "qa" ? "SLP QA" : `SLP ${role}`;
-  return `SLP: ${ROLE_PROVIDER[role]} is not in ~/.paseo/config.json. Add "${ROLE_PROVIDER[role]}": { "extends": "claude", "label": "${label}", "paseoTools": { "enabled": false } } next to the other slp-* providers (README "Setup"), then retry.`;
+  return `SLP: ${ROLE_PROVIDER[role]} is not in ~/.paseo/config.json. Add "${ROLE_PROVIDER[role]}": { "extends": "claude", "label": "${label}", "paseoTools": { "enabled": false } } next to the other slp-* providers (README "1. Install (once)"), then retry.`;
 }
 
 export function missingProfileError(role: Role): string {

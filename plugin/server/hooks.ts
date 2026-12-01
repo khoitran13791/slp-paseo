@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { appendPlugin, featuresTouching, leadAddress, notify, repoOf, supervisorAddress, syncHumanMessages, type Ctx } from "./context";
-import { processChallengeEvidence, verifyFailReason } from "./evidence";
+import { OwnCommitsError, processChallengeEvidence, verifyFailReason } from "./evidence";
 import { changedFiles, trackedChanges } from "./git";
 import type { TimelineItemLike } from "./human";
 import { checkHostCommits } from "./hostCommits";
@@ -144,6 +144,10 @@ function failedAfterTurn(ctx: Ctx, ident: Identity, error: unknown): void {
     if (review) {
       notify(ctx, leadAddress(ident.project, ident.feature), `The plugin could not check the review of ${ident.task} after the reviewer's turn: ${message}. The review is not counted yet. If this repeats, spawn a new reviewer, or tell the Supervisor if it is this machine.`);
       notify(ctx, addressOf(ident), `The plugin could not check your review after your turn: ${message}. The Lead has been told; end your turn.`);
+    } else if (error instanceof OwnCommitsError) {
+      // The Peer's own git moved the branch (a filtered file in its commits, too many files, a reset): editing files cannot fix it (final review 2026-12-01).
+      notify(ctx, leadAddress(ident.project, ident.feature), `${ident.task}: the plugin could not take the Peer's report after its turn: ${message} The task stays reported with no new commit. slp_release the task, then slp_spawn a new Peer for it.`);
+      notify(ctx, addressOf(ident), `The plugin could not take your report: ${message} Do not run git; the Lead has been told and will release the task. End your turn.`);
     } else {
       notify(ctx, leadAddress(ident.project, ident.feature), `${ident.task}: the plugin could not commit or verify the Peer's report after its turn: ${message}. The task stays reported with no new commit. If the cause is this machine (a leftover .git/index.lock, commit signing, a missing user.email, a full disk), tell the Supervisor; otherwise have the Peer fix it, or slp_release the task.`);
       notify(ctx, addressOf(ident), `The plugin could not commit or verify your report: ${message}. Do not run git yourself; the Lead has been told. If the cause is in your worktree, fix it and slp_report again; otherwise end your turn.`);

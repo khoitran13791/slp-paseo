@@ -596,6 +596,13 @@ describe("post-turn failures and verify reasons (rev 5.14, M-8, M-18)", () => {
     expect(w.store.all().find((e) => e.kind === "ops" && e.data.type === "report_failed")!.data.error).toMatch(/own commits .*include files the plugin never commits: \.env\./);
     expect(to(w, "lead-1", "never commits: .env")).toHaveLength(1);
     expect(to(w, "peer-1", "never commits: .env")[0]!.text).toMatch(/must not run git/);
+    // Not the generic "fix it" notices: the Peer cannot fix its own git without git (final review 2026-12-01).
+    const lead = to(w, "lead-1", "never commits: .env")[0]!.text;
+    expect(lead).toMatch(/slp_release the task, then slp_spawn a new Peer/);
+    expect(lead).not.toMatch(/have the Peer fix it/);
+    const peer = to(w, "peer-1", "never commits: .env")[0]!.text;
+    expect(peer).toMatch(/Do not run git; the Lead has been told and will release the task\. End your turn\./);
+    expect(peer).not.toMatch(/fix it and slp_report again/);
   });
   it("names a timeout and tracked files the verify changed, to the Peer and the Lead", async () => {
     const w = world({ limits: { verifyTimeoutSeconds: 42 } });

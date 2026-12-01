@@ -32,9 +32,11 @@ export function checkHostCommits(ctx: Ctx, ident: Identity): void {
   if (prev === head) return;
   // Rev 5.17 (spec §4): a commit the Supervisor pushed in the same turn still counts; a pull brings commits made elsewhere, told
   // apart by committer email. The same email from another machine counts too: recording too much is safe, missing one is not.
-  const me = git(repo, ["config", "user.email"], true).stdout.trim();
+  // `git var` gives the email git commits with (GIT_COMMITTER_EMAIL over user.email); none set → record all, not git's guess from the host name.
+  const set = Boolean(process.env.GIT_COMMITTER_EMAIL || process.env.EMAIL) || git(repo, ["config", "user.email"], true).stdout.trim() !== "";
+  const me = set ? (/<([^>]*)>/.exec(git(repo, ["var", "GIT_COMMITTER_IDENT"], true).stdout)?.[1] ?? "").trim().toLowerCase() : "";
   const mine = git(repo, ["log", "--format=%h%x09%ce%x09%s", `${prev}..${head}`], true).stdout.split("\n").filter(Boolean)
-    .map((l) => l.split("\t")).filter(([, email]) => !me || email === me);
+    .map((l) => l.split("\t")).filter(([, email]) => !me || email?.toLowerCase() === me);
   const commits = mine.map(([hash, , subject]) => `${hash} ${subject}`);
   // Nothing left (a pull): move the silent mark so the next check starts here, and tell nobody.
   if (!commits.length) { appendPlugin(ctx, ident.project, feature, { kind: "ops", data: { type: "host_base", branch, head } }); return; }

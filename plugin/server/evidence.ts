@@ -69,6 +69,12 @@ async function verifyTask(deps: PipelineDeps, feature: string | null, worktree: 
   return { ...base, evidenceOk: r.exitCode === 0 && !r.timedOut && r.dirty.length === 0 };
 }
 
+/** A report the Peer cannot fix by editing files: its own git moved the branch. Only the Lead can recover (rev 5.17, final review). */
+export class OwnCommitsError extends Error {
+  override name = "OwnCommitsError";
+}
+const ASK_LEAD = "The Peer must not run git to fix this; the Lead is told. The Lead runs slp_release, then slp_spawn for a new Peer (slp_spawn refuses while this Peer is alive).";
+
 export async function processReport(deps: PipelineDeps, task: TaskState, report: SlpEvent): Promise<ReportOutcome> {
   const worktree = task.worktree;
   const prior = deps.store.all().find((e) => e.data.reportSeq === report.seq && (e.kind === "commit" || (e.kind === "ops" && ["report_rejected", "report_blocked", "report_unchanged"].includes(String(e.data.type)))));
@@ -96,18 +102,29 @@ export async function processReport(deps: PipelineDeps, task: TaskState, report:
   const excludedProtected = files.filter((f) => !isSensitivePath(f) && (isProtectedPath(f, hookDir) || isNested(f)));
   const kept = files.filter((f) => !isSensitivePath(f) && !isProtectedPath(f, hookDir) && !isNested(f));
   // Rev 5.17 (spec §7.1): nothing stops a Peer from committing. Its own commits since the task's last recorded commit are its work, and
-  // they pass the same filter as the plugin's commits; a hit fails the step (report_failed, the Lead is told), never silently.
+  // they pass the same filter and file limit as the plugin's commits; a hit fails the step (report_failed, the Lead is told), never silently.
   // This also covers a commit the plugin made but never recorded (a crash between commit and append): an SLP-Task trailer proves nothing.
   const tip = task.lastCommit ?? task.base;
   const head = headOf(worktree);
+  // HEAD behind the tip (a `git reset`): the recorded work is gone from the branch, and the tree there is no new work (final review 2026-12-01).
+  // An amend or a rebase (HEAD neither ahead nor behind) is taken as the Peer's own commits below.
+  if (tip !== null && head !== tip && git(worktree, ["merge-base", "--is-ancestor", head, tip], true).code === 0) {
+    throw new OwnCommitsError(`HEAD moved back from ${tip.slice(0, 7)} to ${head.slice(0, 7)} (a reset); ${task.lastCommit ? "the task's recorded work is not on the branch" : "the branch lost commits the task started from"}. ${ASK_LEAD}`);
+  }
   const unrecorded = tip !== null && head !== tip && !deps.store.all().some((e) => e.kind === "commit" && e.data.hash === head);
   const names = (args: string[]) => git(worktree, [...args, "-z", "--no-renames", `${tip}..${head}`]).stdout.split("\0").filter(Boolean);
+  // The recorded file list: everything the branch now changes, a merge's upstream files included.
   const own = unrecorded ? names(["diff", "--name-only"]) : [];
-  // Every file any of those commits touched, so a secret committed and deleted again (still in the branch history) is caught too.
-  const ownBad = unrecorded ? [...new Set([...own, ...names(["log", "--name-only", "--format="])])].filter((f) => isSensitivePath(f) || isProtectedPath(f, hookDir) || isNested(f)).sort() : [];
+  // What the Peer's commits touched themselves: first-parent history, and of a merge only what it changed against both parents (its
+  // conflict resolutions), not the files it brought from the base branch. Every commit counts, so a secret committed and deleted again is caught.
+  const ownTouched = unrecorded ? [...new Set(names(["log", "--first-parent", "--cc", "--name-only", "--format="]))] : [];
+  const ownBad = ownTouched.filter((f) => isSensitivePath(f) || isProtectedPath(f, hookDir) || isNested(f)).sort();
+  const range = () => `${tip!.slice(0, 7)}..${head.slice(0, 7)}`;
   if (ownBad.length) {
-    throw new Error(`the Peer's own commits (${tip!.slice(0, 7)}..${head.slice(0, 7)}) include files the plugin never commits: ${ownBad.slice(0, 20).join(", ")}${ownBad.length > 20 ? ` and ${ownBad.length - 20} more` : ""}. `
-      + "The Peer must not run git to remove them: it tells the Lead with slp_ask. The Lead releases the task (slp_release) or spawns a new Peer for it.");
+    throw new OwnCommitsError(`the Peer's own commits (${range()}) include files the plugin never commits: ${ownBad.slice(0, 20).join(", ")}${ownBad.length > 20 ? ` and ${ownBad.length - 20} more` : ""}. ${ASK_LEAD}`);
+  }
+  if (ownTouched.length > deps.config.limits.maxCommitFiles) {
+    throw new OwnCommitsError(`the Peer's own commits (${range()}) change ${ownTouched.length} files (limit ${deps.config.limits.maxCommitFiles}); check .gitignore. ${ASK_LEAD}`);
   }
 
   let hash: string;

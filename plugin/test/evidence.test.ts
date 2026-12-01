@@ -2,7 +2,7 @@ import { chmodSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { parseSlpConfig } from "../server/config";
-import { processChallengeEvidence, processReport, runSetup, verifyFeature } from "../server/evidence";
+import { OwnCommitsError, processChallengeEvidence, processReport, runSetup, verifyFeature } from "../server/evidence";
 import { commitAll, headOf, trustRepo } from "../server/git";
 import { runSandboxed } from "../server/sandbox";
 import type { TaskState } from "../server/store/derive";
@@ -182,10 +182,11 @@ describe("processReport", () => {
     const { repo, store, deps, task, report } = setup();
     writeFileSync(join(repo, "src.ts"), "x"); writeFileSync(join(repo, ".env"), "K=1");
     sh(repo, "git", ["add", "-f", "."]); sh(repo, "git", ["commit", "-qm", "peer"]);
+    await expect(processReport(deps, task, report)).rejects.toThrow(OwnCommitsError);
     await expect(processReport(deps, task, report)).rejects.toThrow(/own commits .*include files the plugin never commits: \.env/);
     expect(store.all().some((e) => e.kind === "commit")).toBe(false);
   });
-  it("refuses a Peer's own commit of a hook file, and tells the Peer not to run git but to ask the Lead (rev 5.17)", async () => {
+  it("refuses a Peer's own commit of a hook file, and says the Peer must not run git and the Lead releases, then spawns (rev 5.17)", async () => {
     const { repo, store, deps, task, report } = setup();
     mkdirSync(join(repo, ".husky")); writeFileSync(join(repo, ".husky", "post-checkout"), "#!/bin/sh\necho pwned\n"); writeFileSync(join(repo, "src.ts"), "x");
     sh(repo, "git", ["add", "."]); sh(repo, "git", ["commit", "-qm", "peer"]);
@@ -193,7 +194,7 @@ describe("processReport", () => {
     const head = headOf(repo);
     const err = await processReport(deps, task, report).catch((e: Error) => e);
     expect(String(err)).toMatch(new RegExp(`\\(${task.base!.slice(0, 7)}\\.\\.${head.slice(0, 7)}\\) include files the plugin never commits: \\.husky/post-checkout\\.`));
-    expect(String(err)).toMatch(/must not run git.*slp_ask.*slp_release/);
+    expect(String(err)).toMatch(/must not run git.*slp_release, then slp_spawn/);
     expect(headOf(repo)).toBe(head);
     expect(store.all().some((e) => e.kind === "commit")).toBe(false);
   });
@@ -209,6 +210,54 @@ describe("processReport", () => {
     writeFileSync(join(repo, ".env"), "K=1"); sh(repo, "git", ["add", "-f", "."]); sh(repo, "git", ["commit", "-qm", "oops"]);
     sh(repo, "git", ["rm", "-q", ".env"]); writeFileSync(join(repo, "src.ts"), "x"); sh(repo, "git", ["add", "."]); sh(repo, "git", ["commit", "-qm", "fix"]);
     await expect(processReport(deps, task, report)).rejects.toThrow(/include files the plugin never commits: \.env/);
+  });
+  it("refuses a report after the Peer reset HEAD back past the task's recorded commit, clean or dirty (rev 5.17, final review)", async () => {
+    for (const dirty of [false, true]) {
+      const { repo, store, deps, task, report } = setup();
+      writeFileSync(join(repo, "src.ts"), "x");
+      const c1 = (await processReport(deps, task, report) as { commit: string }).commit;
+      sh(repo, "git", ["reset", "-q", "--hard", task.base!]);
+      if (dirty) writeFileSync(join(repo, "src.ts"), "y");
+      const again = store.append({ feature: "f", kind: "report", by_role: "peer-impl", by_agent: "peer-1", data: { task: "T1", status: "done", message: "again" } });
+      const err = await processReport(deps, { ...task, lastCommit: c1 }, again).catch((e: Error) => e);
+      expect(err).toBeInstanceOf(OwnCommitsError);
+      expect(String(err)).toContain(`HEAD moved back from ${c1.slice(0, 7)} to ${task.base!.slice(0, 7)} (a reset); the task's recorded work is not on the branch`);
+      expect(String(err)).toMatch(/must not run git.*slp_release, then slp_spawn/);
+      expect(store.all().filter((e) => e.kind === "commit")).toHaveLength(1);
+      expect(headOf(repo)).toBe(task.base);
+    }
+  });
+  it("accepts a merge_base merge the Peer concluded itself, whose upstream touched protected files (rev 5.17, final review)", async () => {
+    const { repo, store, deps, task, report } = setup({ limits: { maxCommitFiles: 2 } });
+    sh(repo, "git", ["checkout", "-qb", "up"]);
+    mkdirSync(join(repo, ".claude")); writeFileSync(join(repo, ".claude", "settings.json"), "{}"); writeFileSync(join(repo, "u1.ts"), "1"); writeFileSync(join(repo, "u2.ts"), "2");
+    sh(repo, "git", ["add", "."]); sh(repo, "git", ["commit", "-qm", "upstream"]);
+    sh(repo, "git", ["checkout", "-q", "main"]);
+    sh(repo, "git", ["merge", "-q", "--no-ff", "--no-commit", "up"]);
+    writeFileSync(join(repo, "src.ts"), "x"); sh(repo, "git", ["add", "src.ts"]); sh(repo, "git", ["commit", "-qm", "merged"]); // the Peer concluded it
+    const out = await processReport(deps, task, report);
+    expect(out).toMatchObject({ outcome: "committed", commit: headOf(repo), evidenceOk: true, recovered: true });
+    expect(store.all().find((e) => e.kind === "commit")!.data.files).toEqual([".claude/settings.json", "src.ts", "u1.ts", "u2.ts"]);
+  });
+  it("recovers a plugin merge commit left unrecorded by a crash, whose upstream touched a hook file (rev 5.17, final review)", async () => {
+    const { repo, deps, task, report } = setup();
+    sh(repo, "git", ["checkout", "-qb", "up"]);
+    mkdirSync(join(repo, ".husky")); writeFileSync(join(repo, ".husky", "pre-commit"), "#!/bin/sh\nexit 0\n");
+    sh(repo, "git", ["add", "."]); sh(repo, "git", ["commit", "-qm", "upstream hook"]);
+    sh(repo, "git", ["checkout", "-q", "main"]);
+    sh(repo, "git", ["merge", "-q", "--no-ff", "--no-commit", "up"]);
+    writeFileSync(join(repo, "src.ts"), "x");
+    const hash = commitAll(repo, { message: "T1: merge", trailers: { "SLP-Task": "T1", "SLP-Agent": "peer-1" }, exclude: [".husky/pre-commit"] });
+    expect(await processReport(deps, task, report)).toMatchObject({ outcome: "committed", commit: hash, evidenceOk: true, recovered: true });
+  });
+  it("applies the commit file limit to a Peer's own commits (rev 5.17, final review)", async () => {
+    const { repo, store, deps, task, report } = setup({ limits: { maxCommitFiles: 2 } });
+    for (const f of ["src.ts", "a.ts", "b.ts"]) writeFileSync(join(repo, f), f);
+    sh(repo, "git", ["add", "."]); sh(repo, "git", ["commit", "-qm", "peer"]);
+    const err = await processReport(deps, task, report).catch((e: Error) => e);
+    expect(err).toBeInstanceOf(OwnCommitsError);
+    expect(String(err)).toMatch(/the Peer's own commits \(\w{7}\.\.\w{7}\) change 3 files \(limit 2\); check \.gitignore\./);
+    expect(store.all().some((e) => e.kind === "commit")).toBe(false);
   });
   it("lists only the files since the task's last recorded commit, clean or dirty, and flags those outside the touch set (rev 5.17)", async () => {
     for (const dirty of [false, true]) {

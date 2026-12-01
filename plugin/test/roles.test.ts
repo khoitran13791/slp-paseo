@@ -32,6 +32,11 @@ describe("roles", () => {
     expect(b.profile.qa).toEqual({ model: "claude-opus-5-5", thinkingOptionId: "high" });
     expect(() => resolveRoleSetup({ providers: { ...providers, "slp-qa": { extends: "claude" } } }, { crossVendorReview: true })).toThrow(/slp-qa must set paseoTools\.enabled to false/);
     expect(missingProviderError("qa")).toMatch(/"slp-qa": \{ "extends": "claude", "label": "SLP QA", "paseoTools": \{ "enabled": false \} \}/);
+    expect(missingProviderError("qa")).toContain('(README "1. Install (once)")');
+    // The default is a Claude model: a Codex slp-qa without a profile gets none (final review 2026-12-01).
+    const c = resolveRoleSetup({ providers: { ...providers, "slp-qa": { extends: "codex", paseoTools: { enabled: false } } } }, { crossVendorReview: true });
+    expect(c.vendor.qa).toBe("codex");
+    expect(c.profile.qa).toBeUndefined();
   });
   it("does not read the file-shaped agents.providers key", () => {
     expect(() => resolveRoleSetup({ agents: { providers } }, { crossVendorReview: true })).toThrow(/slp-supervisor/);

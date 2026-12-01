@@ -947,6 +947,23 @@ describe("checkHostCommits (rev 5.16)", () => {
     }
     expect(r.events().find((e) => e.kind === "host_commit")?.data.commits).toEqual([expect.stringMatching(/ theirs$/)]);
   });
+  it("matches the committer email case-insensitively, and takes it from GIT_COMMITTER_EMAIL over user.email (final review 2026-12-01)", async () => {
+    const r = await withLeadAndPlan();
+    const sup = r.ctx.identities.byAgent("sup-1")!;
+    checkHostCommits(r.ctx, sup);
+    sh(r.repo, "git", ["commit", "-q", "--allow-empty", "-m", "chore: mine"]); // committer slp@test.local
+    sh(r.repo, "git", ["config", "user.email", "SLP@Test.Local"]);
+    checkHostCommits(r.ctx, sup);
+    expect(r.events().filter((e) => e.kind === "host_commit").at(-1)?.data.commits).toEqual([expect.stringMatching(/ chore: mine$/)]);
+    sh(r.repo, "git", ["commit", "-q", "--allow-empty", "-m", "theirs"]); // committer SLP@Test.Local: not the Supervisor once the env names another
+    const saved = process.env.GIT_COMMITTER_EMAIL;
+    process.env.GIT_COMMITTER_EMAIL = "Bot@X";
+    try {
+      sh(r.repo, "git", ["commit", "-q", "--allow-empty", "-m", "chore: bot"]);
+      checkHostCommits(r.ctx, sup);
+    } finally { if (saved === undefined) delete process.env.GIT_COMMITTER_EMAIL; else process.env.GIT_COMMITTER_EMAIL = saved; }
+    expect(r.events().filter((e) => e.kind === "host_commit").at(-1)?.data.commits).toEqual([expect.stringMatching(/ chore: bot$/)]);
+  });
   it("still records a remote-mode commit when the remote-tracking ref is gone", async () => {
     const r = await withLeadAndPlan();
     const sup = r.ctx.identities.byAgent("sup-1")!;

@@ -233,3 +233,16 @@ describe("rev 5.17 prompts", () => {
   });
   it("names QA among the roles", () => { expect(COMMON).toMatch(/Supervisor \/ Lead \/ Peer \/ QA/); });
 });
+
+describe("rev 5.17 prompts: pushes", () => {
+  it("only the feature branch push and the PR are forbidden; the base push after a yes stays allowed", () => {
+    const p = supervisorPrompt("demo", "f");
+    expect(p).toMatch(/push the base branch only after the human says yes in one line/);
+    expect(p).toMatch(/Push a feature branch or open a PR outside slp_ship/);
+    expect(p).not.toMatch(/Push or open a PR outside slp_ship/);
+    expect(p).toMatch(/blocked points go into the ship package/);
+    expect(p).toMatch(/QA can check a point on the base with slp_qa_base/);
+    expect(COMMON).toMatch(/never push a feature branch or open a PR yourself/);
+    expect(COMMON).not.toMatch(/never push or open a PR/);
+  });
+});

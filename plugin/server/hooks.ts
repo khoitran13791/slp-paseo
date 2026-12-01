@@ -8,6 +8,7 @@ import type { Identity } from "./identity";
 import { decidePermission, type PermissionLike } from "./permissions";
 import type { Address } from "./router";
 import { deriveFeature } from "./store/derive";
+import { afterQaTurn } from "./tools/qa";
 import { finalizeReview, pipelineDeps, processReportFor, retireAgent } from "./tools/work";
 import { humanWaits, supervisorWaits, watchTick } from "./watch";
 import { isLimitTurn, resumeAt, usageWindowsFrom } from "./watchdog";
@@ -217,6 +218,7 @@ async function turnEnded(ctx: Ctx, ev: TurnEnded): Promise<void> {
   try {
     if (ident.role === "peer-impl") await afterPeerImplTurn(ctx, ident, calledTool);
     if (ident.role === "peer-review") await afterReviewTurn(ctx, ident, calledTool);
+    if (ident.role === "qa") await afterQaTurn(ctx, ident, calledTool, ev.outcome);
   } catch (error) { failedAfterTurn(ctx, ident, error); }
   if (ident.role === "supervisor") { try { checkHostCommits(ctx, ident); } catch (error) { ctx.log(`host commit check of ${ident.agentId} failed`, error); } }
   if (ident.role === "supervisor" || ident.role === "lead") await maybeAskForCheckpoint(ctx, ident);
@@ -398,7 +400,7 @@ export async function reconcile(ctx: Ctx): Promise<void> {
         if (open && !ctx.pendingPermissions.has(ident.agentId)) ctx.pendingPermissions.set(ident.agentId, { name: String(open.name ?? open.kind ?? "permission"), since: ctx.now().getTime() });
         // An agent waiting for a usage-limit resume has nothing new to process; replaying its old limit reply would burn a resume attempt (review Codex 2026-10-22, round 2).
         const waiting = ctx.resumes.jobs().some((j) => j.agentId === ident.agentId);
-        if ((ref.status === "idle" || presence === "resumable") && ident.role === "peer-impl" && !waiting) await onTurnEnded(ctx, { agent: { id: ident.agentId }, outcome: { kind: "completed" }, replay: true });
+        if ((ref.status === "idle" || presence === "resumable") && (ident.role === "peer-impl" || ident.role === "qa") && !waiting) await onTurnEnded(ctx, { agent: { id: ident.agentId }, outcome: { kind: "completed" }, replay: true });
       } catch (error) { ctx.log(`reconcile of ${ident.role} ${ident.agentId} failed`, error); }
     }
     appendPlugin(ctx, project, null, { kind: "ops", data: { type: "reconcile", queued: ctx.router.pending().length, resumes: ctx.resumes.jobs().length } });

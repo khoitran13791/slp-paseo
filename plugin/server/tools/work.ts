@@ -10,6 +10,7 @@ import type { Identity } from "../identity";
 import type { ToolDef } from "../mcp/server";
 import { contractQueues, contractsOf, holderOf, isContract } from "../planCheck";
 import { leadKickoff, reviewBrief, taskBrief, type EarlierReview } from "../prompts";
+import { qaBases } from "../qa";
 import type { SlpEvent } from "../store/events";
 import { findHumanQuote, messageUsed, verifyShipApproval } from "../quote";
 import { missingProfileError, missingProviderError, normalizeModel, providerString, type Role } from "../roles";
@@ -91,7 +92,7 @@ async function projectIdOf(ctx: Ctx, repo: string): Promise<string | null> {
   }
 }
 
-export async function createAgent(ctx: Ctx, role: Role, o: { project: string; feature: string | null; task: string | null; placement: Placement; reviewCommit?: string | null; parent: string | null; title: string; prompt: string; model?: string; deferPrompt?: boolean; setup?: string | null }): Promise<{ agentId: string; ident: Identity }> {
+export async function createAgent(ctx: Ctx, role: Role, o: { project: string; feature: string | null; task: string | null; placement: Placement; reviewCommit?: string | null; parent: string | null; title: string; prompt: string; model?: string; deferPrompt?: boolean; setup?: string | null; beforeStart?: () => void }): Promise<{ agentId: string; ident: Identity }> {
   try { await ctx.refreshSetup(); } catch (error) { throw new ToolError(error instanceof Error ? error.message : String(error)); }
   if (ctx.setup().missing.includes(role)) throw new ToolError(missingProviderError(role));
   const profile = ctx.setup().profile[role] ?? {};
@@ -122,6 +123,7 @@ export async function createAgent(ctx: Ctx, role: Role, o: { project: string; fe
         const problem = await runSetup(pipelineDeps(ctx, o.project, o.feature), o.feature, path, o.setup, { role, task: o.task });
         if (problem) throw new ToolError(problem);
       }
+      o.beforeStart?.(); // worktree placements only: once the worktree is ready, before the agent exists (slp_qa records its run here, spec §6.8)
       const projectId = await projectIdOf(ctx, repo);
       if (!projectId) ctx.log(`no Paseo project for ${repo}; ${o.title} gets a project of its own`);
       const background = role === "peer-impl" || role === "peer-review" || role === "qa";
@@ -160,11 +162,9 @@ export async function retireAgent(ctx: Ctx, i: Identity, repo: string): Promise<
     else ctx.log(`kept ${i.worktree}: could not stop agent ${i.agentId}`);
   }
   if ((i.role === "peer-review" || i.role === "qa") && i.branch) deleteBranch(repo, i.branch);
-  // QA's base worktrees (slp_qa_base) go with it (spec §6.8).
-  if (i.role === "qa" && i.feature && i.agentId) {
-    for (const e of ctx.stores.feature(i.project, i.feature).all()) {
-      if (e.kind === "ops" && e.data.type === "qa_base" && e.data.agentId === i.agentId && removeWorktree(repo, String(e.data.worktree))) deleteBranch(repo, String(e.data.branch));
-    }
+  // QA's base worktrees (slp_qa_base) go with it (spec §6.8), under the same condition as its own worktree.
+  if (i.role === "qa" && i.feature && i.agentId && stopped) {
+    for (const b of qaBases(ctx.stores.feature(i.project, i.feature).all(), i.agentId)) if (removeWorktree(repo, b.worktree)) deleteBranch(repo, b.branch);
   }
 }
 

@@ -23,13 +23,14 @@ export function watchTools(ctx: Ctx): ToolDef[] {
       },
     }),
     defineTool({
-      name: "slp_activity", description: 'Read the recent timeline of an agent in your feature, summarized: "lead" (Supervisor only), a task id for its Peer-impl, or "review <task id>" for its reviewer.',
+      name: "slp_activity", description: 'Read the recent timeline of an agent in your feature, summarized: "lead" or "qa" (Supervisor only), a task id for its Peer-impl, or "review <task id>" for its reviewer.',
       roles: ["supervisor", "lead"],
       input: z.object({ agent: z.string().min(1), n: z.number().int().min(1).max(50).default(20) }),
       async run(who, a) {
         const feature = requireFeature(who, undefined);
         const review = a.agent.match(/^review (T\d+[a-z]?)$/);
-        const target = a.agent === "lead" ? (who.role === "supervisor" ? ctx.identities.current("lead", who.project, feature) : null)
+        const own = a.agent === "lead" || a.agent === "qa" ? a.agent : null; // the Supervisor's own children
+        const target = own ? (who.role === "supervisor" ? ctx.identities.current(own, who.project, feature) : null)
           : ctx.identities.current(review ? "peer-review" : "peer-impl", who.project, feature, review ? review[1]! : a.agent);
         if (!target?.agentId) throw new ToolError(`no agent "${a.agent}" you may read in feature ${feature}`);
         const page = await ctx.paseo().agents.ref(target.agentId).timeline.refetch({ direction: "tail", limit: a.n }).catch(() => ({ entries: [] }));

@@ -889,6 +889,15 @@ describe("slp_host_run (rev 5.16)", () => {
     expect(await r.call(sup, "slp_host_run", { command: "true", why: "x" })).toMatchObject({ isError: true, text: expect.stringMatching(/Claude Supervisor/) });
     expect(ran).toBe(false);
   });
+  it("does not act on a stale cached mode when the refresh fails: no Plan refusal, mode recorded as unknown (final review M2)", async () => {
+    const r = await ready();
+    let ran = false; r.ctx.hostRun = async () => { ran = true; return { ...ok, stdoutTail: "" }; };
+    const sup = r.ctx.identities.byAgent("sup-1")!;
+    r.paseo.modeOf.set("sup-1", "plan"); r.paseo.failRefresh.add("sup-1");
+    expect((await r.call(sup, "slp_host_run", { command: "true", why: "x" })).isError).toBeFalsy();
+    expect(ran).toBe(true);
+    expect(r.events().find((e) => e.kind === "host_run")?.data.mode).toBeNull();
+  });
   it.each(["git push origin main", "gh pr create --fill", "sh -c 'paseo ls'", "git -C /repo push"])("refuses %s before running anything", async (command) => {
     const r = await ready();
     let ran = false; r.ctx.hostRun = async () => { ran = true; return { ...ok, stdoutTail: "" }; };

@@ -193,6 +193,9 @@ export function decidePermission(req: PermissionLike, ident: Identity | null, op
   return d;
 }
 
+/** Plan mode runs nothing that writes (spec §4); the agent says so instead of leaving a popup (final review M1). */
+const PLAN_REFUSAL = "SLP: you are in Plan mode, which runs only read-only commands and edits nothing. If this should run, ask the human to switch the mode.";
+
 function decideSupervisor(req: PermissionLike, name: string, opts: PermissionOptions, realpath: (p: string) => string, fold: (s: string) => string): PermissionDecision | null {
   const mode = modeOf(opts.modeId);
   if (name === "mcp__slp__slp_host_run") return { action: "defer", reason: `host: ${String(req.input?.command ?? "").slice(0, 200)}` };
@@ -201,7 +204,7 @@ function decideSupervisor(req: PermissionLike, name: string, opts: PermissionOpt
     if (req.input?.dangerouslyDisableSandbox === true) return { action: "deny", message: "SLP: running outside the sandbox is not allowed. Use slp_host_run for a command that needs more." };
     if (readings(command).some((c) => SUPERVISOR_RESERVED.some((re) => re.test(c)))) return { action: "deny", message: `SLP: ${command.slice(0, 80)} is not yours to run: push and PR go through slp_ship, worktrees and paseo belong to the plugin.` };
     if (mode === "bypassPermissions") return { action: "allow" };
-    if (mode === "plan") return { action: "defer", reason: `shell (plan mode): ${command.slice(0, 200)}` };
+    if (mode === "plan") return isReadOnlyCommand(command) ? { action: "allow" } : { action: "deny", message: PLAN_REFUSAL };
     if (mode === "default") return isReadOnlyCommand(command) ? { action: "allow" } : { action: "defer", reason: `shell: ${command.slice(0, 200)}` };
     return alwaysAsks(command) ? { action: "defer", reason: `shell (always asks): ${command.slice(0, 200)}` } : { action: "allow" };
   }
@@ -219,7 +222,8 @@ function decideSupervisor(req: PermissionLike, name: string, opts: PermissionOpt
       if (isProtectedPath(rel, null)) return { action: "deny", message: "SLP: git hooks, paseo.json and agent settings run outside the sandbox; only the human edits them." };
       if (isSensitivePath(rel)) return { action: "deny", message: "SLP: secret files are off limits." };
     }
-    return mode === "default" || mode === "plan" ? { action: "defer", reason: `${name}: ${targets.join(", ")}` } : { action: "allow" };
+    if (mode === "plan") return { action: "deny", message: PLAN_REFUSAL };
+    return mode === "default" ? { action: "defer", reason: `${name}: ${targets.join(", ")}` } : { action: "allow" };
   }
   return null;
 }

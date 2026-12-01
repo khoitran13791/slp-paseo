@@ -344,6 +344,14 @@ describe("rev 5.16 host scope", () => {
     expect(roleEnv("peer-impl", "claude", () => "/c", env)).toEqual({ CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD: "1" });
     expect(roleEnv("peer-review", "codex", () => "/c", env)).toEqual({ CODEX_HOME: "/c" });
   });
+  it("blanks secret keys that arrive in the request's own env too, at create and at session open (final review M4)", () => {
+    const { d, repo } = deps();
+    const out = transformCreate({ config: { provider: "slp-supervisor", cwd: repo }, env: { PROFILE_API_KEY: "k", KEEP_ME: "1" } }, d);
+    expect(out.env).toMatchObject({ PROFILE_API_KEY: "", KEEP_ME: "1" });
+    const token = out.env!.SLP_TOKEN!;
+    const opened = sessionOpen({ agentId: "a2", workspaceId: null, provider: "slp-supervisor", cwd: repo, reason: "resume", purpose: "interactive", env: { PROFILE_SECRET: "s", SLP_TOKEN: token } }, { identities: d.identities, setup: d.setup, codexHome: d.codexHome });
+    expect(opened!.env).toMatchObject({ PROFILE_SECRET: "", SLP_TOKEN: token });
+  });
   it("gives a reopened Supervisor session the same blanks", () => {
     const { d, repo } = deps();
     process.env.SLP_PROBE_API_KEY = "leak";

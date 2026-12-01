@@ -1,4 +1,5 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { appendPlugin, featuresTouching, leadAddress, notify, repoOf, supervisorAddress, syncHumanMessages, type Ctx } from "./context";
 import { processChallengeEvidence, verifyFailReason } from "./evidence";
@@ -238,13 +239,16 @@ function recordFailedTurn(ctx: Ctx, ident: Identity, message: string): void {
   if (ident.role === "lead") notify(ctx, supervisorAddress(ident.project, ident.feature), `The lead of ${ident.feature} stopped with an error${error ? ` (${error})` : ""}. Your next message to it restarts it; if that fails, the plugin retires it and tells you.`);
 }
 
+const realTmp = (): string => { try { return realpathSync(tmpdir()); } catch { return tmpdir(); } };
+
 /** `defer` means the plugin does not decide: the request stays pending in the app for the human. */
 export async function onPermissionRequested(ctx: Ctx, agentId: string, request: PermissionLike): Promise<void> {
   const ident = ctx.identities.byAgent(agentId);
   let vendor: "claude" | "codex" | undefined;
   try { vendor = ident ? ctx.setup().vendor[ident.role] : undefined; } catch { vendor = undefined; } // setup not loaded: decide nothing new
   const repo = ident ? ctx.projects.get(ident.project)?.repo : undefined;
-  const readRoots = ident && repo ? [repo, join(ctx.worktreeRoot, ident.project)] : [];
+  // The Lead works on a copy in $TMPDIR (baseline, cache warm-up); Bash reads it already, so the Read tool needs no popup (final review M7).
+  const readRoots = ident && repo ? [repo, join(ctx.worktreeRoot, ident.project), ...(ident.role === "lead" || ident.role === "supervisor" ? [realTmp()] : [])] : [];
   let modeId: string | null = null;
   if (ident?.role === "supervisor") {
     const modeRef = ctx.paseo().agents.ref(agentId);

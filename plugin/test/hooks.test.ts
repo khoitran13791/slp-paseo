@@ -5,7 +5,7 @@ import { onAgentArchived, onAgentClosed, onPermissionRequested, onPermissionReso
 import { humanMessagesFor } from "../server/context";
 import { verifyShipApproval } from "../server/quote";
 import { deriveFeature } from "../server/store/derive";
-import { bound, makeCtx, sh } from "./helpers";
+import { bound, makeCtx, sh, tmpDir } from "./helpers";
 
 function world(over: Record<string, unknown> = {}) {
   const w = makeCtx(over);
@@ -270,6 +270,13 @@ describe("permissions, archive, tick", () => {
     const w = world();
     onAgentArchived(w.ctx, "sup-1");
     expect(w.ctx.identities.byAgent("sup-1")).toBeNull();
+  });
+  it("lets the Lead read its $TMPDIR copy without a popup, a Peer still not (final review M7)", async () => {
+    const w = world();
+    const copy = join(tmpDir(), "baseline"); mkdirSync(copy); writeFileSync(join(copy, "a.ts"), "x\n");
+    await onPermissionRequested(w.ctx, "lead-1", { id: "t1", name: "Read", input: { file_path: join(copy, "a.ts") } });
+    await onPermissionRequested(w.ctx, "peer-1", { id: "t2", name: "Read", input: { file_path: join(copy, "a.ts") } });
+    expect(w.paseo.responses.map((r) => `${r.requestId}:${r.behavior}`)).toEqual(["t1:allow", "t2:deny"]);
   });
   it("records a permission left to the human until it is resolved", async () => {
     const w = world();

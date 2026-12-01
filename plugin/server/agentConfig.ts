@@ -282,7 +282,8 @@ export function transformCreate(req: CreateRequest, deps: AgentConfigDeps): Crea
         disallowedTools: [...new Set([...(Array.isArray(base.disallowedTools) ? (base.disallowedTools as string[]) : []), ...CLAUDE_DISALLOWED_TOOLS])],
       }
     : { ...stripCodexSandbox(base), approval_policy: "on-request", sandbox_workspace_write: { network_access: false } };
-  const runtimeEnv = roleEnv(role, vendor, deps.codexHome);
+  // Blanks over the request's env too: a Paseo provider or profile env may carry a key (final review M4).
+  const runtimeEnv = roleEnv(role, vendor, deps.codexHome, { ...process.env, ...req.env });
   const preapproved: McpToolRef[] = deps.toolNames(role).map((tool) => ({ kind: "mcp", server: "slp", tool }));
   return {
     ...req,
@@ -313,5 +314,5 @@ export function sessionOpen(req: SessionOpenRequest, deps: { identities: Identit
   bindSession(req, deps.identities);
   const role = roleOfProvider(req.provider);
   if (!role) return undefined;
-  return { ...req, env: { ...req.env, ...roleEnv(role, deps.setup().vendor[role], deps.codexHome) } };
+  return { ...req, env: { ...req.env, ...roleEnv(role, deps.setup().vendor[role], deps.codexHome, { ...process.env, ...req.env }) } };
 }

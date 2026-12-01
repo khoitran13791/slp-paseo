@@ -213,7 +213,14 @@ describe("rev 5.16 decisions by role and mode", () => {
     expect(decidePermission(bash("git reset --hard HEAD~1"), s, sup("auto")).action).toBe("defer");
     expect(decidePermission(bash("rm -rf dist"), s, sup("acceptEdits")).action).toBe("defer");
     expect(decidePermission(bash("rm -rf dist"), s, sup("bypassPermissions"))).toEqual({ action: "allow" });
-    expect(decidePermission(bash("git status"), s, sup("plan")).action).toBe("defer");
+    expect(decidePermission(bash("git status"), s, sup("plan"))).toEqual({ action: "allow" });
+  });
+  it("in Plan mode runs read-only commands and refuses the rest with a pointer to the mode, no popup (final review M1)", () => {
+    const s = ident("supervisor", null);
+    for (const d of [decidePermission(bash("pnpm add zod"), s, sup("plan")), decidePermission({ id: "r", name: "Edit", input: { file_path: "/repo/src/a.ts" } }, s, sup("plan"))]) {
+      expect(d).toMatchObject({ action: "deny" });
+      expect((d as { message: string }).message).toMatch(/Plan mode.*ask the human to switch the mode/);
+    }
   });
   it.each(["git update-index --add --cacheinfo 100755,abc,.husky/pre-commit", "printf x | git hash-object -w --stdin", "git hash-object --stdin -w", "git read-tree abc", "git commit-tree abc -m x", "git update-ref refs/heads/main abc", "git apply --cached p.diff"])(
     "asks before index-writing git plumbing in Accept File Edits (final review I5): %s", (c) => {

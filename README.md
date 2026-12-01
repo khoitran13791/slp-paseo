@@ -191,7 +191,7 @@ The Supervisor now does the host work in your checkout, so you rarely need a ter
 
 | Mode | Command inside the Supervisor's sandbox | Command that needs to leave it (`slp_host_run`) |
 |---|---|---|
-| Plan | does not run | does not run |
+| Plan | read-only commands run; other commands and edits are refused, and the Supervisor is told to ask you to switch the mode | does not run |
 | Always Ask | read-only commands (`git log`/`status`/`diff`/`show`, `ls`, `cat`, `grep`, `rg`…) run; others show a popup | popup |
 | Accept File Edits, Auto | runs, except an always-ask group that shows a popup: `git reset --hard`, `git clean`, `git branch -D`, `git checkout -- …`, `git restore`, `rm -rf`, `npm`/`pnpm`/`yarn`/`cargo`/`poetry`/`uv publish`, `gem push`, `twine upload` | popup; in Auto, Claude's own classifier may approve it |
 | Bypass | runs | runs, no popup |
@@ -211,7 +211,7 @@ The Supervisor now does the host work in your checkout, so you rarely need a ter
 
   Warning: declare remote, read-only docs servers only (context7, nia). The plugin cannot tell which tools only read, and it allows all of them. A stdio server runs on your machine outside the sandbox. A server with write tools (GitHub, Supabase) goes around the ship gate. The names `paseo` and `slp` are refused, and Peers and reviewers never get these servers.
 - **Language:** the Supervisor and the Lead write to each other in your language. Everything else stays English: Lead ↔ Peer messages, task briefs, reports, and the brief, spec and plan files.
-- **Collapsed messages:** each message the plugin routes between agents shows as one line in the timeline (`Lead → Supervisor · <slug>`, `Watch #12 · <slug>`, `Plugin · …`); click it to read the full text. What you type is never collapsed.
+- **Collapsed messages:** each message the plugin routes between agents shows as one line in the timeline (`Lead · <slug>`, `Watch #12 · <slug>`, `Plugin · …`, by sender only; `+N` when one delivery carries several messages); click it to read the full text. What you type is never collapsed.
 - **Approvals:** pronouns (`tao`, `tôi`…) count as filler words, and a one-letter reply (`B`) is accepted when it is the whole message.
 
 ## Paseo 0.14 and later

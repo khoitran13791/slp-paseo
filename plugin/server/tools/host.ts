@@ -18,8 +18,9 @@ export function hostTools(ctx: Ctx): ToolDef[] {
         if (readings(a.command).some((c) => HOST_RESERVED.some((re) => re.test(c)))) throw new ToolError("push and PRs go through slp_ship, and paseo belongs to the plugin; this command was not run");
         const repo = repoOf(ctx, who.project);
         const ref = ctx.paseo().agents.ref(who.agentId!);
-        await ref.refresh().catch(() => undefined);
-        const mode = ref.runtimeInfo?.modeId ?? null;
+        // Only a fresh refresh counts (as in hooks.ts): on failure the cached mode may be stale, so read none (the popup path).
+        const fresh = await ref.refresh().catch(() => null);
+        const mode = fresh ? ref.runtimeInfo?.modeId ?? null : null;
         if (mode === "plan") throw new ToolError("you are in Plan mode; slp_host_run does not run there");
         const r = await ctx.hostRun(repo, a.command, ctx.config.limits.verifyTimeoutSeconds);
         appendPlugin(ctx, who.project, who.feature, { kind: "host_run", data: { command: a.command, why: a.why, mode, exitCode: r.exitCode, timedOut: r.timedOut, durationMs: r.durationMs, summary: `host: ${a.command.slice(0, 80)} → ${r.timedOut ? "timed out" : `exit ${r.exitCode}`}` } });

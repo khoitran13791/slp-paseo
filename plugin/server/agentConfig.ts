@@ -76,7 +76,10 @@ export function claudeDenyRules(scope: HostScope, hardDeny: readonly string[]): 
     `Edit(${a(scope.worktreeRoot)}/**)`,
     ...scope.secretFiles.flatMap((f) => [`Read(${a(f)})`, `Edit(${a(f)})`]),
     ...SECRET_GLOBS.flatMap((g) => [`Read(${a(scope.root)}/**/${g})`, `Edit(${a(scope.root)}/**/${g})`]),
-    `Edit(${a(scope.root)}/.git/**)`,
+    // Claude Code also puts Edit deny rules into the sandbox's denyWrite, so `.git/**` would stop the Supervisor's own git
+    // commit/merge in the main checkout (spec §4: allowed by mode). Only the parts of .git that run code or reach SLP worktrees.
+    ...[".git/hooks", ".git/worktrees", ".git/modules"].flatMap((d) => [`Edit(${a(join(scope.root, d))})`, `Edit(${a(join(scope.root, d))}/**)`]),
+    `Edit(${a(join(scope.root, ".git", "config"))})`, `Edit(${a(join(scope.root, ".git", "config.worktree"))})`,
     ...scope.protectedPaths.flatMap((p) => [`Edit(${a(p)})`, `Edit(${a(p)}/**)`]),
     ...HOME_RUNS_CODE.files.map((f) => `Edit(${a(join(homedir(), f))})`),
     ...HOME_RUNS_CODE.dirs.flatMap((d) => [`Edit(${a(join(homedir(), d))})`, `Edit(${a(join(homedir(), d))}/**)`]),

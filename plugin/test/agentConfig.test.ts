@@ -251,8 +251,10 @@ describe("rev 5.16 host scope", () => {
     expect(po.sandbox.filesystem.allowWrite).toContain(root);
     expect(po.sandbox.filesystem.denyWrite).toEqual(expect.arrayContaining([join(root, ".git", "hooks"), join(root, ".git", "config"), join(root, ".claude"), join(root, ".mcp.json")]));
     expect(po.sandbox.filesystem.denyRead).toEqual(expect.arrayContaining([...DENY, join(root, ".env")]));
-    expect(po.settings.permissions.deny).toEqual(expect.arrayContaining([`Read(/${STATE[0]}/**)`, `Edit(/${root}/.git/**)`, `Edit(/${join(root, ".claude")}/**)`, `Edit(/${join(root, ".mcp.json")})`, `Read(/${join(root, ".env")})`, "WebFetch(domain:localhost)", `Edit(//home/u/.slp-worktrees/**)`]));
+    expect(po.settings.permissions.deny).toEqual(expect.arrayContaining([`Read(/${STATE[0]}/**)`, `Edit(/${join(root, ".git", "hooks")}/**)`, `Edit(/${join(root, ".git", "config")})`, `Edit(/${join(root, ".git", "config.worktree")})`, `Edit(/${join(root, ".git", "worktrees")}/**)`, `Edit(/${join(root, ".git", "modules")}/**)`, `Edit(/${join(root, ".claude")}/**)`, `Edit(/${join(root, ".mcp.json")})`, `Read(/${join(root, ".env")})`, "WebFetch(domain:localhost)", `Edit(//home/u/.slp-worktrees/**)`]));
     expect(po.settings.permissions.deny).not.toContain("Read(//home/u/.slp-worktrees/**)");
+    // Claude Code turns Edit deny rules into sandbox denyWrite: a rule over all of .git would stop the Supervisor's own git commit/merge.
+    expect(po.settings.permissions.deny.filter((r) => r.startsWith(`Edit(/${join(root, ".git")}`) && /\/\.git(\/\*\*)?\)$/.test(r))).toEqual([]);
     expect(po.sandbox.filesystem.denyWrite).toEqual(expect.arrayContaining(STATE));
     const home = homedir();
     expect(po.settings.permissions.deny).toEqual(expect.arrayContaining([`Edit(/${join(home, ".gitconfig")})`, `Edit(/${join(home, ".claude")}/**)`, `Edit(/${join(home, "Library/LaunchAgents")}/**)`]));

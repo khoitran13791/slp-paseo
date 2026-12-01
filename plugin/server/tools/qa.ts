@@ -26,13 +26,21 @@ const Finding = z.object({ id: z.string().regex(/^F\d+$/).optional(), kind: z.en
 const runOf = (events: readonly SlpEvent[], ident: Identity): SlpEvent | undefined => (ident.branch ? [...events].reverse().find((e) => e.kind === "qa" && e.data.branch === ident.branch) : undefined);
 const qaNudgeKey = (agentId: string): string => `qa-nudge:${agentId}`;
 
+const qaQueue = new Map<string, Promise<unknown>>();
+/** One slp_qa per feature at a time: two parallel calls would both pass "already running" and take the same round. */
+function oneAtATime<T>(key: string, fn: () => Promise<T>): Promise<T> {
+  const next = (qaQueue.get(key) ?? Promise.resolve()).catch(() => undefined).then(fn);
+  qaQueue.set(key, next.catch(() => undefined));
+  return next;
+}
+
 export function qaTools(ctx: Ctx): ToolDef[] {
   return [
     defineTool({
       name: "slp_qa", description: "After the Lead's acceptance: start QA, which runs the approved spec end to end on the real app at the feature head and sends you its result.",
       roles: ["supervisor"],
       input: z.object({ feature: SLUG.optional() }),
-      async run(who, a) {
+      run: (who, a) => oneAtATime(`${who.project}/${requireFeature(who, a.feature)}`, async () => {
         const feature = requireFeature(who, a.feature);
         if (!ctx.config.flags.qa) return "QA is off (flags.qa is false in ~/.slp/config.json); build the ship package without it.";
         const events = ctx.stores.feature(who.project, feature).all();
@@ -40,7 +48,13 @@ export function qaTools(ctx: Ctx): ToolDef[] {
         const lead = ctx.identities.current("lead", who.project, feature);
         if (!lead?.worktree) throw new ToolError("feature has no Lead worktree");
         const running = ctx.identities.current("qa", who.project, feature);
-        if (running) throw new ToolError(`QA is already running (agent ${running.agentId}); wait for its result`);
+        if (running) {
+          // A canceled turn waits for the next one (afterQaTurn), and nothing starts it but a message.
+          const canceled = [...events].reverse().find((e) => e.kind === "ops" && e.data.type === "qa_turn_canceled" && e.data.agentId === running.agentId);
+          const resumed = canceled && (ctx.turnStarts.get(running.agentId!) ?? 0) > Date.parse(canceled.ts);
+          if (canceled && !resumed) throw new ToolError(`QA is already running (agent ${running.agentId}), but its last turn was canceled and it waits: send it a message with slp_send {to: "qa"} to resume it; what it submitted counts after that turn ends cleanly`);
+          throw new ToolError(`QA is already running (agent ${running.agentId}); wait for its result`);
+        }
         const blockers = qaBlockers(st);
         if (blockers.length) throw new ToolError(`not ready for QA:\n${blockers.map((b) => `- ${b}`).join("\n")}`);
         const head = headOf(lead.worktree);
@@ -68,7 +82,7 @@ export function qaTools(ctx: Ctx): ToolDef[] {
           throw error;
         }
         return `QA round ${round} started on ${head.slice(0, 7)}. End your turn; the plugin sends you the result as "[SLP qa #${round} · ${feature}]".`;
-      },
+      }),
     }),
     defineTool({
       name: "slp_qa_result", description: "Submit the QA run once, after testing everything: a verdict for every E# row, every other point that is not a pass (F#), and what you checked from the spec.",
@@ -139,7 +153,11 @@ export async function afterQaTurn(ctx: Ctx, ident: Identity, calledTool: boolean
   const run = runOf(events, ident);
   if (!run) return;
   const round = Number(run.data.round);
-  if (events.some((e) => (e.kind === "qa_result" || (e.kind === "ops" && e.data.type === "qa_invalid")) && e.data.round === round)) return;
+  if (events.some((e) => (e.kind === "qa_result" || (e.kind === "ops" && e.data.type === "qa_invalid")) && e.data.round === round)) {
+    // Its round is closed, so this agent has nothing left to do; left current, it would make slp_qa refuse "already running" for good.
+    await retireAgent(ctx, ident, repoOf(ctx, ident.project)).catch((e) => ctx.log(`could not retire QA ${agentId} of a closed round`, e));
+    return;
+  }
   const sup = supervisorAddress(ident.project, feature);
   const invalid = async (reason: string) => {
     appendPlugin(ctx, ident.project, feature, { kind: "ops", data: { type: "qa_invalid", round, agentId, reason, summary: `QA round ${round} invalid: ${reason.slice(0, 120)}` } });
@@ -150,7 +168,11 @@ export async function afterQaTurn(ctx: Ctx, ident: Identity, calledTool: boolean
   let counted = false;
   try {
     if (outcome.kind === "failed") { await invalid(`its turn ended with an error${outcome.error?.message ? ` (${outcome.error.message.slice(0, 300)})` : ""}`); return; }
-    if (outcome.kind === "canceled") return; // the human stopped it; what it submitted counts after its next clean turn
+    if (outcome.kind === "canceled") {
+      // The human stopped it; what it submitted counts after its next clean turn. Recorded so slp_qa can say how to resume it.
+      appendPlugin(ctx, ident.project, feature, { kind: "ops", data: { type: "qa_turn_canceled", round, agentId, summary: `QA round ${round}: turn canceled; waits for a message` } });
+      return;
+    }
     const bases = qaBases(events, agentId).map((b) => b.worktree);
     const dirty = [ident.worktree, ...bases].filter((w): w is string => !!w && existsSync(w)).flatMap((w) => trackedChanges(w).map((f) => (w === ident.worktree ? f : `base ${f}`)));
     if (dirty.length) { await invalid(`it changed tracked files (${dirty.slice(0, 5).join(", ")})`); return; }
@@ -165,15 +187,20 @@ export async function afterQaTurn(ctx: Ctx, ident: Identity, calledTool: boolean
       return;
     }
     const result = sub.data.result as unknown as QaResult;
-    counted = true;
     appendPlugin(ctx, ident.project, feature, { kind: "qa_result", data: { ...result, summary: `QA round ${round} on ${result.commit.slice(0, 7)}` } as unknown as Record<string, unknown> });
+    counted = true;
     ctx.router.dropKey(qaNudgeKey(agentId));
+    const has = (k: string) => result.examples.some((x) => x.verdict === k) || result.findings.some((f) => f.kind === k);
     const rounds = failRounds(ctx.stores.feature(ident.project, feature).all());
     const limit = ctx.config.limits.qaRounds;
-    const next = rounds >= limit
+    // Spec §6.8: the next step follows this round; a round with only blocked points does not count toward limits.qaRounds.
+    const next = !has("fail")
+      ? has("blocked")
+        ? "\nNo fail, but some points are blocked: remove what blocks them if you can (a host step such as creating a .env, or a new spec version from the Lead that fixes \"## Run\"), then call slp_qa again; this round does not count toward limits.qaRounds. If you cannot, the blocked points go into the ship package."
+        : "\nNo fail: ask the human about any unclear point, then build the ship package."
+      : rounds >= limit
       ? `\n${rounds} QA rounds in a row still fail (limits.qaRounds ${limit}): tell the human and let them choose: fix more, or ship with these points.`
-      : rounds ? `\nOpen the evidence of each fail point, then send all of them to the Lead in one slp_send (round ${rounds} of ${limit} with a fail).`
-      : "\nNo fail: ask the human about any unclear point, then build the ship package.";
+      : `\nOpen the evidence of each fail point, then send all of them to the Lead in one slp_send (round ${rounds} of ${limit} with a fail).`;
     ctx.router.enqueue(sup, `[SLP qa #${round} · ${feature}] ${renderQa(result)}${next}`);
     void ctx.router.flush().catch((e) => ctx.log("router flush failed", e));
     await retireAgent(ctx, ident, repoOf(ctx, ident.project));

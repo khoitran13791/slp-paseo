@@ -2,7 +2,7 @@ import { existsSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { headOf } from "../server/git";
-import { onTurnEnded, reconcile } from "../server/hooks";
+import { onTurnEnded, onTurnStarted, reconcile } from "../server/hooks";
 import { featureBase } from "../server/tools/work";
 import { approveSetup, dropAll, sh, TEST_SETUP, withLeadAndPlan } from "./helpers";
 
@@ -93,6 +93,42 @@ describe("slp_qa (rev 5.17)", () => {
     expect(r.events().filter((e) => e.kind === "qa_result").map((e) => e.data.round)).toEqual([2]);
     expect(toSup(r).map((s) => s.text.slice(0, 20))).toEqual(["[SLP qa #2 · cache] "]);
   });
+  it("starts one QA when called twice at once", async () => {
+    const r = await withLeadAndPlan(); dropAll(r);
+    const outs = await Promise.all([r.call(r.sup, "slp_qa", { feature: "cache" }), r.call(r.sup, "slp_qa", { feature: "cache" })]);
+    expect(outs.map((o) => o.isError ?? false).sort()).toEqual([false, true]);
+    expect(outs.find((o) => o.isError)!.text).toMatch(/already running/);
+    expect(r.events().filter((e) => e.kind === "qa")).toHaveLength(1);
+  });
+  it("retires a QA whose round was already closed, so the next slp_qa can start", async () => {
+    const r = await withLeadAndPlan(); dropAll(r);
+    await r.call(r.sup, "slp_qa", { feature: "cache" });
+    const qa = qaIdent(r);
+    r.ctx.stores.feature("demo", "cache").append({ feature: "cache", kind: "ops", by_role: "plugin", by_agent: null, data: { type: "qa_invalid", round: 1, agentId: "other", reason: "closed elsewhere" } });
+    await onTurnEnded(r.ctx, { agent: { id: qa.agentId! }, outcome: { kind: "completed" } });
+    expect(r.ctx.identities.byAgent(qa.agentId!)).toBeNull();
+    expect(r.paseo.archived).toContain(qa.agentId);
+    expect((await r.call(r.sup, "slp_qa", { feature: "cache" })).text).toMatch(/QA round 2 started/);
+  });
+  it("gives the next step of this round: a blocked-only round is not a fail round and does not escalate (spec §6.8)", async () => {
+    const r = await withLeadAndPlan(); dropAll(r);
+    const blocked = [{ id: "E1", verdict: "blocked", did: "tried", saw: "no .env", evidence: [] }];
+    const runRound = async (examples?: typeof blocked) => {
+      await r.call(r.sup, "slp_qa", { feature: "cache" });
+      const qa = qaIdent(r);
+      await r.call(qa, "slp_qa_result", result(qa.reviewCommit!, examples));
+      await onTurnEnded(r.ctx, { agent: { id: qa.agentId! }, outcome: { kind: "completed" } });
+      return toSup(r).at(-1)!.text;
+    };
+    expect(await runRound()).toMatch(/send all of them to the Lead in one slp_send \(round 1 of 2 with a fail\)/);
+    const second = await runRound(blocked);
+    expect(second).toMatch(/No fail, but some points are blocked[\s\S]*call slp_qa again; this round does not count toward limits\.qaRounds/);
+    expect(second).not.toMatch(/send all of them to the Lead/);
+    expect(await runRound()).toMatch(/2 QA rounds in a row still fail \(limits\.qaRounds 2\): tell the human/);
+    const fourth = await runRound(blocked);
+    expect(fourth).toMatch(/No fail, but some points are blocked/);
+    expect(fourth).not.toMatch(/tell the human and let them choose/);
+  });
   it("lets the Supervisor read QA's activity", async () => {
     const r = await withLeadAndPlan(); dropAll(r);
     await r.call(r.sup, "slp_qa", { feature: "cache" });
@@ -144,6 +180,10 @@ describe("slp_qa_result and QA's turn end (rev 5.17)", () => {
     await onTurnEnded(r.ctx, { agent: { id: qa.agentId! }, outcome: { kind: "canceled" } });
     expect(r.events().some((e) => e.kind === "qa_result")).toBe(false);
     expect(r.ctx.identities.byAgent(qa.agentId!)).not.toBeNull();
+    expect((await r.call(r.sup, "slp_qa", { feature: "cache" })).text).toMatch(/already running .*last turn was canceled.*slp_send \{to: "qa"\} to resume it/);
+    await new Promise((ok) => setTimeout(ok, 5));
+    await onTurnStarted(r.ctx, qa.agentId!); // a message reached it: the plain refusal again
+    expect((await r.call(r.sup, "slp_qa", { feature: "cache" })).text).toMatch(/already running \(agent [\w-]+\); wait for its result$/);
     await onTurnEnded(r.ctx, { agent: { id: qa.agentId! }, outcome: { kind: "failed", error: { message: "app-server died" } } });
     expect(r.events().some((e) => e.kind === "qa_result")).toBe(false);
     expect(ops(r, "qa_invalid").at(-1)!.data).toMatchObject({ round: 1, reason: expect.stringMatching(/turn ended with an error \(app-server died\)/) });

@@ -98,3 +98,24 @@ describe("verifyShipApproval", () => {
     expect(verifyShipApproval([], messages, { agentId: "sup", quote: "ship", commit: "bbb" })).toEqual({ ok: false, reason: "no ship package" });
   });
 });
+
+describe("rev 5.16: fewer retypes (spec §7.6)", () => {
+  const after = "2026-11-24T15:00:00.000Z";
+  const one = (text: string) => [msg(9, "2026-11-24T15:19:49.944Z", "sup", text)];
+  it("accepts a one-letter answer that is the whole message", () => {
+    expect(findHumanQuote(one("B"), { agentId: "sup", quote: "B", after })).toMatchObject({ ok: true, seq: 9 });
+  });
+  it("still refuses a one-letter quote taken from a longer message, and an empty one", () => {
+    expect(findHumanQuote(one("tao chọn B cho Q1"), { agentId: "sup", quote: "B", after })).toMatchObject({ ok: false, reason: expect.stringMatching(/too short/) });
+    expect(findHumanQuote(one("B"), { agentId: "sup", quote: " ", after })).toEqual({ ok: false, reason: "quote too short" });
+  });
+  it("accepts pronouns in an approval, with the feature name and version", () => {
+    expect(findHumanQuote(one("tao duyệt spec P2 v2"), { agentId: "sup", quote: "tao duyệt spec P2 v2", after, affirm: true, extraWords: ["p2-fetch-article"], version: 2 })).toMatchObject({ ok: true });
+    expect(findHumanQuote(one("I approve"), { agentId: "sup", quote: "I approve", after, affirm: true })).toMatchObject({ ok: true });
+  });
+  it("still refuses the P2 typo, a condition and a negation", () => {
+    expect(findHumanQuote(one("ao duyệt spec P2 v2"), { agentId: "sup", quote: "duyệt", after, affirm: true, extraWords: ["p2-fetch-article"] }).ok).toBe(false);
+    expect(findHumanQuote(one("ok nhưng thêm test X"), { agentId: "sup", quote: "ok", after, affirm: true }).ok).toBe(false);
+    expect(findHumanQuote(one("tao chưa duyệt"), { agentId: "sup", quote: "duyệt", after, affirm: true }).ok).toBe(false);
+  });
+});

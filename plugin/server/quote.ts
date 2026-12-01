@@ -10,7 +10,7 @@ const NEGATIONS = new Set(["không", "khong", "ko", "k", "hông", "chưa", "chua
 
 /** An approval clause needs one of these and nothing but these, FILLER, version numbers and the feature's name. */
 const APPROVE = new Set(["duyệt", "ok", "oke", "okay", "okie", "ổn", "đồng", "ý", "được", "chốt", "ship", "push", "approve", "approved", "yes", "lgtm", "go"]);
-const FILLER = new Set(["đi", "nhé", "nha", "luôn", "rồi", "này", "đó", "đấy", "cái", "cho", "mình", "em", "anh", "bạn", "thôi", "vậy", "ạ", "á", "à", "ừ", "vâng", "dạ", "brief", "spec", "plan", "it", "this", "the", "please", "bản", "phiên", "version"]);
+const FILLER = new Set(["đi", "nhé", "nha", "luôn", "rồi", "này", "đó", "đấy", "cái", "cho", "mình", "em", "anh", "bạn", "thôi", "vậy", "ạ", "á", "à", "ừ", "vâng", "dạ", "brief", "spec", "plan", "it", "this", "the", "please", "bản", "phiên", "version", "tao", "t", "tôi", "tớ", "i", "we"]);
 const words = (s: string) => s.split(/[^\p{L}\p{M}\p{N}']+/u).filter(Boolean);
 
 /** The clause around each whole-word occurrence of `q` that is neither negated nor a question. */
@@ -65,11 +65,13 @@ const sentAt = (e: SlpEvent): number => Date.parse(typeof e.data.sentAt === "str
  */
 export function findHumanQuote(messages: readonly SlpEvent[], opts: { agentId: string; quote: string; after: string; affirm?: boolean; extraWords?: string[]; version?: number }): QuoteResult {
   const q = norm(opts.quote);
-  if (q.length < 2) return { ok: false, reason: "quote too short" };
+  if (!q) return { ok: false, reason: "quote too short" };
   const after = Date.parse(opts.after);
   const latest = [...messages].reverse().find((e) => e.kind === "human_message" && e.data.agentId === opts.agentId && sentAt(e) > after);
   if (!latest) return { ok: false, reason: "no message from the human after the item under approval" };
   const text = norm(String(latest.data.text ?? ""));
+  // Rev 5.16: "B" is a real answer when it is the whole message; a one-letter piece of a longer message is not.
+  if (q.length < 2 && q !== text) return { ok: false, reason: "quote too short: quote the human's whole message, or a longer part of it" };
   if (!text.includes(q)) return { ok: false, reason: "the human's latest message does not contain that quote; quote their latest answer, or ask them to confirm plainly" };
   const clauses = clausesWith(text, q);
   const extra = new Set((opts.extraWords ?? []).flatMap((w) => words(norm(w))));

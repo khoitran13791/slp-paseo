@@ -526,17 +526,16 @@ describe("ship", () => {
   });
   it("builds a package only when acceptance passes and ships only with a quoted approval of that commit", async () => {
     const r = await withLeadAndPlan();
+    expect(buildTools(r.ctx).some((t) => t.name === "slp_host_run")).toBe(false);
     expect((await r.call(r.sup, "slp_ship_package", { feature: "cache", summary: "s" })).text).toMatch(/T1 is pending/);
     r.ctx.stores.feature("demo", "cache").append({ feature: "cache", kind: "ruling", by_role: "lead", by_agent: r.lead.agentId, idPrefix: "R", data: { decision: "skip", reason: "r", cost_if_wrong: "c", drop: ["T1", "T2"] } });
     expect((await r.call(r.sup, "slp_ship_package", { feature: "cache", summary: "s" })).text).not.toContain("## Supervisor on the host");
     r.ctx.stores.feature("demo", "cache").append({ feature: "cache", kind: "host_commit", by_role: "plugin", by_agent: null, data: { branch: "main", from: "a", head: "b", commits: ["b1c2d3e chore: deps"], files: ["package.json"] } });
-    r.ctx.stores.feature("demo", "cache").append({ feature: "cache", kind: "host_run", by_role: "plugin", by_agent: null, data: { command: "node scripts/run.mjs", why: "real run", mode: "auto", exitCode: 0, timedOut: false, durationMs: 9 } });
     const pkg = await r.call(r.sup, "slp_ship_package", { feature: "cache", summary: "Cache for retries." });
     expect(pkg.isError).toBeFalsy();
     expect(pkg.text).toContain("Rulings");
     expect(pkg.text).toContain("## Supervisor on the host");
     expect(pkg.text).toContain("b1c2d3e chore: deps");
-    expect(pkg.text).toContain("`node scripts/run.mjs` (exit 0, mode auto)");
     const bare = r.origin;
     r.ctx.config.ship.openPr = false;
     expect((await r.call(r.sup, "slp_ship", { feature: "cache", quote: "ship" })).isError).toBe(true);
@@ -857,53 +856,6 @@ describe("slp_checkpoint", () => {
     expect(fresh).toMatchObject({ cwd: r.repo, title: "[Supervisor] cache" });
     expect(r.ctx.identities.current("supervisor", "demo", "cache")?.agentId).toBe(fresh.id);
     expect(existsSync(join(r.ctx.stores.featureDir("demo", "cache"), "checkpoint-supervisor.md"))).toBe(true);
-  });
-});
-
-describe("slp_host_run (rev 5.16)", () => {
-  const ok = { exitCode: 0, timedOut: false, stderrTail: "", durationMs: 5 };
-  it("is not preapproved, so Paseo asks the human (H1)", () => {
-    const t = buildTools(makeCtx().ctx).find((x) => x.name === "slp_host_run")!;
-    expect(t.roles).toEqual(["supervisor"]);
-    expect(t.preapprove).toBe(false);
-  });
-  it("runs the command in the main checkout through the host runner and records host_run", async () => {
-    const r = await ready();
-    r.ctx.hostRun = async (cwd, command) => ({ ...ok, stdoutTail: `ran ${command} in ${cwd}` });
-    r.paseo.modeOf.set("sup-1", "default");
-    const sup = r.ctx.identities.byAgent("sup-1")!;
-    const out = await r.call(sup, "slp_host_run", { command: "node scripts/real-run.mjs", why: "real run with the API key" });
-    expect(out.isError).toBeFalsy();
-    expect(out.text).toMatch(/^exit 0/);
-    expect(out.text).toContain(`ran node scripts/real-run.mjs in ${r.repo}`);
-    expect(r.events().find((e) => e.kind === "host_run")!.data).toMatchObject({ command: "node scripts/real-run.mjs", why: "real run with the API key", exitCode: 0, mode: "default" });
-  });
-  it("refuses a Supervisor that is not Claude, and in Plan mode, before running anything", async () => {
-    const r = await ready();
-    let ran = false; r.ctx.hostRun = async () => { ran = true; return { ...ok, stdoutTail: "" }; };
-    const sup = r.ctx.identities.byAgent("sup-1")!;
-    r.paseo.modeOf.set("sup-1", "plan");
-    expect(await r.call(sup, "slp_host_run", { command: "true", why: "x" })).toMatchObject({ isError: true, text: expect.stringMatching(/Plan mode/) });
-    r.paseo.modeOf.set("sup-1", "default");
-    r.ctx.setup = () => ({ ...TEST_SETUP, vendor: { ...TEST_SETUP.vendor, supervisor: "codex" } });
-    expect(await r.call(sup, "slp_host_run", { command: "true", why: "x" })).toMatchObject({ isError: true, text: expect.stringMatching(/Claude Supervisor/) });
-    expect(ran).toBe(false);
-  });
-  it("does not act on a stale cached mode when the refresh fails: no Plan refusal, mode recorded as unknown (final review M2)", async () => {
-    const r = await ready();
-    let ran = false; r.ctx.hostRun = async () => { ran = true; return { ...ok, stdoutTail: "" }; };
-    const sup = r.ctx.identities.byAgent("sup-1")!;
-    r.paseo.modeOf.set("sup-1", "plan"); r.paseo.failRefresh.add("sup-1");
-    expect((await r.call(sup, "slp_host_run", { command: "true", why: "x" })).isError).toBeFalsy();
-    expect(ran).toBe(true);
-    expect(r.events().find((e) => e.kind === "host_run")?.data.mode).toBeNull();
-  });
-  it.each(["git push origin main", "gh pr create --fill", "sh -c 'paseo ls'", "git -C /repo push"])("refuses %s before running anything", async (command) => {
-    const r = await ready();
-    let ran = false; r.ctx.hostRun = async () => { ran = true; return { ...ok, stdoutTail: "" }; };
-    const out = await r.call(r.ctx.identities.byAgent("sup-1")!, "slp_host_run", { command, why: "x" });
-    expect(out).toMatchObject({ isError: true, text: expect.stringMatching(/slp_ship/) });
-    expect(ran).toBe(false);
   });
 });
 

@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { ensureCodexHome, ensureRunnerHome, findSuperpowersDir, sessionOpen, transformCreate, type CreateRequest, type SessionOpenRequest } from "./agentConfig";
@@ -50,7 +49,7 @@ export function createRuntime(): Runtime {
     marks: new TimelineMarks(join(home, "timeline-marks.json"), (e) => console.error("[slp] could not write timeline-marks.json; keeping marks in memory", e)),
     setup: () => { if (!setup) throw new Error("SLP: role setup not loaded yet"); return setup; },
     paseo: () => { if (!paseo) throw new Error("SLP: no Paseo client captured yet"); return paseo; },
-    run, hostRun: async () => { throw new Error("slp_host_run was removed in rev 5.17"); }, now: () => new Date(), toolCalls: new Map(), turnStarts: new Map(), flags: { checkpointAsked: new Set(), challengeNudged: new Set(), humanReminded: new Set() }, stateDirs, worktreeRoot,
+    run, now: () => new Date(), toolCalls: new Map(), turnStarts: new Map(), flags: { checkpointAsked: new Set(), challengeNudged: new Set(), humanReminded: new Set() }, worktreeRoot,
     pendingPermissions: new Map(), log: (message, error) => console.error(`[slp] ${message}`, error ?? ""),
     refreshSetup,
   };

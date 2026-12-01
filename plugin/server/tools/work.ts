@@ -295,7 +295,7 @@ export function workTools(ctx: Ctx): ToolDef[] {
       }),
     }),
     defineTool({
-      name: "slp_report", description: "Report your task. The plugin commits your worktree after your turn ends and runs the verify command in a sandbox.",
+      name: "slp_report", description: "Report your task. The plugin commits your worktree after your turn ends and runs the verify command.",
       roles: ["peer-impl"],
       input: z.object({ status: z.enum(["done", "done_with_concerns", "blocked"]), message: z.string().min(1).max(120), report: z.string().min(1) }),
       run(who, a) {
@@ -375,7 +375,7 @@ export function workTools(ctx: Ctx): ToolDef[] {
       },
     }),
     defineTool({
-      name: "slp_ship_package", description: "Verify the feature head in a sandbox and build the ship package for the human.",
+      name: "slp_ship_package", description: "Verify the feature head and build the ship package for the human.",
       roles: ["supervisor"],
       input: z.object({ feature: SLUG.optional(), summary: z.string().min(1) }),
       async run(who, a) {
@@ -411,9 +411,8 @@ export function workTools(ctx: Ctx): ToolDef[] {
             ...flagged.map((f) => `- protected file changed on ${String(e.data.branch)}: ${f}`), ...(flaggedCount > flagged.length ? [`- +${flaggedCount - flagged.length} more protected files on ${String(e.data.branch)}`] : []),
           ];
         });
-        const hostRuns = events.filter((e) => e.kind === "host_run").map((e) => `- ran \`${String(e.data.command).slice(0, 120)}\` (${e.data.timedOut ? "timed out" : `exit ${String(e.data.exitCode)}`}, mode ${String(e.data.mode ?? "unknown")})`);
-        const host = hostCommits.length || hostRuns.length ? `## Supervisor on the host\n${[...hostCommits, ...hostRuns].join("\n")}\n\n` : "";
-        const text = `# Ship package: ${feature} @ ${v.commit.slice(0, 7)}\n\n${a.summary}\n\n## Diff\n${diffStat(lead.worktree, base, v.commit)}\n\n## Evidence\n- full suite green on ${v.commit} (sandboxed)\n\n## Rulings\n${rulings.join("\n") || "- none"}\n\n## Open hypotheses\n${openH.join("\n") || "- none"}\n\n${host}## On approval\n${onApproval}\n`;
+        const host = hostCommits.length ? `## Supervisor on the host\n${hostCommits.join("\n")}\n\n` : "";
+        const text = `# Ship package: ${feature} @ ${v.commit.slice(0, 7)}\n\n${a.summary}\n\n## Diff\n${diffStat(lead.worktree, base, v.commit)}\n\n## Evidence\n- full suite green on ${v.commit}\n\n## Rulings\n${rulings.join("\n") || "- none"}\n\n## Open hypotheses\n${openH.join("\n") || "- none"}\n\n${host}## On approval\n${onApproval}\n`;
         await syncHumanMessages(ctx, who); // a message typed while the suite ran is older than the package; nothing else may be awaited before the append
         appendAs(ctx, who, feature, { kind: "ship_package", data: { commit: v.commit, text, plan } });
         return `${text}\nShow this to the human, including its "On approval" line. After they approve, call slp_ship with their exact words.`;

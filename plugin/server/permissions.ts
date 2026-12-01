@@ -11,7 +11,7 @@ const PASEO_CLI = /(^|[\s;&|(`/])paseo(\s|$|\))/;
  * Two readings of a command, so quoting does not hide a reserved word (review Codex 2026-10-23): quotes and backslashes removed
  * ("paseo" ls, pa""seo, p\aseo), and each quoted string squashed into one word. This catches mistakes; it is no boundary (spec §13).
  */
-export const readings = (command: string): string[] => [
+const readings = (command: string): string[] => [
   command.replace(/["'\\]/g, ""),
   command.replace(/'([^']*)'|"([^"]*)"/g, (_m, a: string | undefined, b: string | undefined) => (a ?? b ?? "").replace(/\s+/g, "_") || "_"),
 ];

@@ -72,7 +72,7 @@ async function afterPeerImplTurn(ctx: Ctx, ident: Identity, calledTool: boolean)
     const task = deriveFeature(feature, events).tasks.get(ident.task!);
     if (task) {
       const ev = await processChallengeEvidence(pipelineDeps(ctx, ident.project, feature), task, challenge);
-      if (ev) notify(ctx, leadAddress(ident.project, feature), `Evidence for ${challenge.id}: ${ev.commit ? `commit ${ev.commit.slice(0, 7)}, ` : ""}repro exit ${ev.exitCode ?? "n/a"} (sandboxed).`);
+      if (ev) notify(ctx, leadAddress(ident.project, feature), `Evidence for ${challenge.id}: ${ev.commit ? `commit ${ev.commit.slice(0, 7)}, ` : ""}repro exit ${ev.exitCode ?? "n/a"}.`);
     }
   }
   // One notice per report and result: a report seen again on a later turn (the human talked to the Peer, a reconcile replay) is not news (T21 B-5).

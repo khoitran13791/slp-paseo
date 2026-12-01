@@ -25,7 +25,7 @@ const WRITERS: Record<EventKind, readonly Actor[]> = {
   ops: ["plugin"],
   ship_package: ["supervisor"],
   host_commit: ["plugin"],
-  host_run: ["plugin"],
+  host_run: ["plugin"], // rev 5.17: no longer written; old logs still hold it
   pushed: ["plugin"],
   shipped: ["plugin"],
   checkpoint: ["supervisor", "lead"],

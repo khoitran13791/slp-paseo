@@ -1,4 +1,4 @@
-import { closeSync, existsSync, lstatSync, mkdirSync, openSync, readdirSync, readlinkSync, readSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readlinkSync, readSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -40,9 +40,17 @@ export function hostScope(root: string, config: SlpConfig, worktreeRoot: string,
   return { root, secretRoots, ...reach, secretFiles: [...new Set(secretRoots.flatMap(secretFilesIn))], protectedPaths: protectedPathsIn(root, files, hooksPathOf(root)), worktreeRoot, runsCode: codeThePluginRuns(config) };
 }
 
-/** The plugin package's real path (it is loaded in place, R1); null when the loader gives no module URL. */
-function pluginRoot(): string | null {
-  try { return realpathSync(join(dirname(fileURLToPath(import.meta.url)), "..")); } catch { return null; }
+/**
+ * The plugin package's real path (it is loaded in place, R1). Paseo 0.18 evaluates the plugin without a module URL
+ * (import.meta.url is undefined, checked live), so the fallback is the directory install Paseo records in its config.
+ * A managed install lives under ~/.paseo, which every role is denied already. null when neither is found.
+ */
+export function pluginRoot(paseoHome = process.env.PASEO_HOME ?? join(homedir(), ".paseo"), moduleUrl: string | null = import.meta.url ?? null): string | null {
+  if (moduleUrl) { try { return realpathSync(join(dirname(fileURLToPath(moduleUrl)), "..")); } catch { /* fall back */ } }
+  try {
+    const entry = (JSON.parse(readFileSync(join(paseoHome, "config.json"), "utf8")) as { plugins?: Record<string, { source?: string; path?: string }> }).plugins?.slp;
+    return entry?.source === "directory" && entry.path ? realpathSync(entry.path) : null;
+  } catch { return null; }
 }
 /** `cmd` as spawn finds it: a name with a slash as it is, otherwise the first executable file on PATH. */
 function onPath(cmd: string, pathEnv: string): string | null {

@@ -1,9 +1,9 @@
-import { chmodSync, lstatSync, mkdirSync, readFileSync, readlinkSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { bindSession, claudeDenyRules, codeThePluginRuns, claudeSandbox, ensureCodexHome, ensureHostRunnerHome, ensureRunnerHome, findSuperpowersDir, hostScope, roleEnv, secretEnvBlanks, sessionOpen, stripCodexSandbox, transformCreate } from "../server/agentConfig";
+import { bindSession, claudeDenyRules, codeThePluginRuns, claudeSandbox, ensureCodexHome, ensureHostRunnerHome, ensureRunnerHome, findSuperpowersDir, hostScope, pluginRoot, roleEnv, secretEnvBlanks, sessionOpen, stripCodexSandbox, transformCreate } from "../server/agentConfig";
 import { parseSlpConfig } from "../server/config";
 import { headOf, trustRepo } from "../server/git";
 import { IdentityRegistry, type Identity } from "../server/identity";
@@ -359,5 +359,20 @@ describe("rev 5.16 host scope", () => {
       const out = sessionOpen({ agentId: "a1", workspaceId: null, provider: "slp-supervisor", cwd: repo, reason: "resume", purpose: "interactive", env: {} }, { identities: d.identities, setup: d.setup, codexHome: d.codexHome });
       expect(out!.env.SLP_PROBE_API_KEY).toBe("");
     } finally { delete process.env.SLP_PROBE_API_KEY; }
+  });
+});
+
+describe("pluginRoot", () => {
+  it("falls back to the directory install in Paseo's config when the loader gives no module URL (Paseo 0.18)", () => {
+    const home = mkdtempSync(join(tmpdir(), "slp-paseo-home-"));
+    const dir = mkdtempSync(join(tmpdir(), "slp-plugin-dir-"));
+    writeFileSync(join(home, "config.json"), JSON.stringify({ plugins: { slp: { source: "directory", path: dir, enabled: true } } }));
+    expect(pluginRoot(home, null)).toBe(realpathSync(dir));
+    writeFileSync(join(home, "config.json"), JSON.stringify({ plugins: { slp: { source: "managed" } } }));
+    expect(pluginRoot(home, null)).toBeNull();
+    expect(pluginRoot(join(home, "missing"), null)).toBeNull();
+  });
+  it("uses the module URL when there is one", () => {
+    expect(pluginRoot("/nonexistent", import.meta.url)).toBe(realpathSync(join(dirname(fileURLToPath(import.meta.url)), "..")));
   });
 });

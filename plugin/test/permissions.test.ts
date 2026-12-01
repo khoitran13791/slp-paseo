@@ -232,6 +232,15 @@ describe("rev 5.16 decisions by role and mode", () => {
     expect(edit("/repo/package.json", "default").action).toBe("defer");
     for (const p of ["/repo/.git/config", "/repo/.husky/pre-commit", "/repo/.claude/settings.json", "/repo/.env", "/elsewhere/x.txt"]) expect(edit(p, "bypassPermissions").action).toBe("deny");
   });
+  it("denies a Supervisor edit of .git through a case-changed repo path", () => {
+    const s = ident("supervisor", null);
+    for (const p of ["/REPO/.git/hooks/pre-commit", "/Repo/.GIT/config", "/REPO/.husky/pre-commit"]) expect(decidePermission({ id: "r", name: "Edit", input: { file_path: p } }, s, sup("bypassPermissions")).action).toBe("deny");
+    expect(decidePermission({ id: "r", name: "Edit", input: { file_path: "/REPO/src/a.ts" } }, s, sup("acceptEdits"))).toEqual({ action: "allow" });
+  });
+  it("denies the Lead's WebFetch to every loopback spelling", () => {
+    for (const url of ["http://localhost.:6767/", "http://app.localhost:6767/", "http://[::ffff:127.0.0.1]:6767/", "http://[::ffff:7f00:1]/", "http://[::1]/", "http://0.0.0.0/", "http://127.1.2.3/", "http://LOCALHOST/"])
+      expect(decidePermission({ id: "r", name: "WebFetch", input: { url } }, ident("lead", "/w"), { deniedRoots: [] }).action, url).toBe("deny");
+  });
   it("shows the command in the popup reason for slp_host_run", () => {
     const d = decidePermission({ id: "r", name: "mcp__slp__slp_host_run", input: { command: "node scripts/real-run.mjs", why: "real run" } }, ident("supervisor", null), sup("default"));
     expect(d).toEqual({ action: "defer", reason: "host: node scripts/real-run.mjs" });
@@ -239,14 +248,13 @@ describe("rev 5.16 decisions by role and mode", () => {
 });
 
 describe("isReadOnlyCommand / alwaysAsks", () => {
-  it.each(["git status", "git log -5 --oneline", "git diff HEAD~1 -- src", "ls -la", "cat package.json | head -20", "cd src && ls", "grep -rn foo src 2>/dev/null", "rg -n bar", "find . -name '*.ts'", "sed -n 1,20p a.ts", "git -C /repo show HEAD:package.json", "grep -nE 'a|b' f | head", "diff a b", "git merge-base --is-ancestor abc main && echo Y || echo N"])("read-only: %s", (c) => expect(isReadOnlyCommand(c)).toBe(true));
-  it.each(["cat a > b", "ls; rm -rf z", "find . -delete", "find . -exec rm {} +", "echo $(rm x)", "echo `rm x`", "sed -i s/a/b/ f", "git checkout main", "pnpm install", "tee out.txt", "git branch -D x", "ls\nrm x", "ls & rm x", "echo \\\"; rm x; \\\"", "echo \"unbalanced", "sort -o f f", "find . -fprint out", "awk 'BEGIN{system(\"rm x\")}'"])("not read-only: %s", (c) => expect(isReadOnlyCommand(c)).toBe(false));
+  it.each(["git status", "git log -5 --oneline", "git diff HEAD~1 -- src", "ls -la", "cat package.json | head -20", "cd src && ls", "grep -rn foo src 2>/dev/null", "rg -n bar", "find . -name '*.ts'", "sed -n 1,20p a.ts", "git -C /repo show HEAD:package.json", "grep -nE 'a|b' f | head", "diff a b", "git merge-base --is-ancestor abc main && echo Y || echo N", "sed -n '5p' f", "sed -n '1,$p' f", "uniq in.txt", "echo a#b"])("read-only: %s", (c) => expect(isReadOnlyCommand(c)).toBe(true));
+  it.each(["cat a > b", "ls; rm -rf z", "find . -delete", "find . -exec rm {} +", "echo $(rm x)", "echo `rm x`", "sed -i s/a/b/ f", "git checkout main", "pnpm install", "tee out.txt", "git branch -D x", "ls\nrm x", "ls & rm x", "echo \\\"; rm x; \\\"", "echo \"unbalanced", "sort -o f f", "find . -fprint out", "awk 'BEGIN{system(\"rm x\")}'", "ls # \x27\nrm -rf z # \x27", "find . -f\\\nls out", "sed -n 'w f' a", "sed -n 's/a/b/w f' a", "sed -n -i s/a/b/ f", "sed -n --in-place s/a/b/ f", "sed -n '1e rm x' a", "awk 'BEGIN{print \"rm x\" | \"sh\"}'", "awk 'BEGIN{\"rm x\" | getline}'", "awk 'BEGIN{x=1; system(\"rm x\")}'", "awk -f prog.awk", "git diff --output=f", "git log --output=f", "git show HEAD --output=f", "git log -p --output f", "uniq in.txt out.txt", "tree -o out.txt", "sort -oout.txt a", "sort -uo out.txt a", "rg --pre ./evil foo", "find . -okdir rm {} ;"])("not read-only: %s", (c) => expect(isReadOnlyCommand(c)).toBe(false));
   it.each(["git reset --hard", "git clean -fdx", "git branch -D old", "git checkout -- .", "git restore src/a.ts", "rm -rf node_modules", "rm -fr x", "npm publish", "pnpm publish --access public", "git stash drop"])("always asks: %s", (c) => expect(alwaysAsks(c)).toBe(true));
   it.each(["git commit -m x", "git merge feat/x", "pnpm add zod", "rm file.txt", "git branch -d merged"])("does not always ask: %s", (c) => expect(alwaysAsks(c)).toBe(false));
   it("covers most commands the P2 Supervisor ran (H3)", () => {
     const { commands } = JSON.parse(readFileSync(new URL("./fixtures/p2-supervisor-commands.json", import.meta.url), "utf8")) as { commands: string[] };
     const ro = commands.filter(isReadOnlyCommand);
-    console.log(`H3: ${ro.length}/${commands.length} P2 Supervisor commands are read-only; the rest:\n${commands.filter((c) => !isReadOnlyCommand(c)).join("\n")}`);
-    expect(commands.length).toBeGreaterThan(0);
+    expect(ro.length).toBe(22);
   });
 });

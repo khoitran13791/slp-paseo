@@ -7,7 +7,8 @@ import type { Identity } from "./identity";
 export interface PermissionLike { id: string; name?: string; kind?: string; title?: string; description?: string; input?: Record<string, unknown>; detail?: { type?: string; command?: string } }
 export type PermissionDecision = { action: "allow" } | { action: "deny"; message: string } | { action: "defer"; reason: string } | { action: "ignore" };
 export interface PermissionOptions { deniedRoots: string[]; readRoots?: string[]; vendor?: "claude" | "codex"; realpath?: (p: string) => string; modeId?: string | null; hostRoot?: string; mcpAllowed?: readonly string[] }
-const LOOPBACK = /^(localhost|127(\.\d+){3}|\[?::1\]?|0\.0\.0\.0)$/i;
+const LOOPBACK = /^(localhost|.+\.localhost|127\.\d+\.\d+\.\d+|0\.0\.0\.0|::1?|::ffff:127\.\d+\.\d+\.\d+|::ffff:7f[0-9a-f]{2}:[0-9a-f]{1,4})$/;
+const isLoopback = (host: string): boolean => LOOPBACK.test(host.toLowerCase().replace(/\.$/, "").replace(/[\[\]]/g, ""));
 
 const SHELL = new Set(["Bash", "CodexBash", "shell", "exec_command"]);
 const WRITE = new Set(["Write", "Edit", "MultiEdit", "NotebookEdit"]);
@@ -40,15 +41,27 @@ const ALWAYS_ASK = [
 ];
 export const alwaysAsks = (command: string): boolean => readings(command).some((c) => ALWAYS_ASK.some((re) => re.test(c)));
 
-const READ_ONLY_HEADS = /^(cd|ls|cat|head|tail|wc|grep|rg|find|pwd|echo|which|stat|file|du|df|tree|jq|sort|uniq|cut|tr|awk|diff|basename|dirname|true|test|\[|sed\s+-n|node\s+(-v|--version)|git(\s+-C\s+\S+)?\s+(status|log|diff|show|rev-parse|ls-files|describe|blame|shortlog|merge-base|remote(\s+-v)?$|branch(\s+(-a|-r|-v|-vv|--list|--show-current))*\s*$|tag(\s+(-l|--list))?\s*$))(\s|$)/;
-const WRITES = /[>`]|\$\(|<\(|\btee\b|-delete\b|-exec\b|-execdir\b|-ok\b|-fprint|-fls\b|\bsed\s+(-[a-zA-Z]*i|--in-place)|\bsort\b[^|;&]*\s(-o|--output)\b|\bawk\b[^|;&]*\bsystem\s*\(/;
+const READ_ONLY_HEADS = /^(cd|ls|cat|head|tail|wc|grep|rg|find|pwd|echo|which|stat|file|du|df|tree|jq|sort|uniq|cut|tr|awk|diff|basename|dirname|true|test|\[|sed|node\s+(-v|--version)|git(\s+-C\s+\S+)?\s+(status|log|diff|show|rev-parse|ls-files|describe|blame|shortlog|merge-base|remote(\s+-v)?$|branch(\s+(-a|-r|-v|-vv|--list|--show-current))*\s*$|tag(\s+(-l|--list))?\s*$))(\s|$)/;
+const WRITES = /[>`]|\$\(|<\(|\btee\b|-delete\b|-exec\b|-execdir\b|-ok\b|-okdir\b|-fprint|-fls\b|--output\b|--pre\b|--hostname-bin\b|\b(sort|tree)\b[^|;&]*\s-[a-zA-Z]*o/;
+/** sed -n with a print-range script only (w, e and s///w write or run); no -i later. */
+const SED_PRINT = /^sed\s+-n\s+(['"]?)(\$|\d+)(,(\$|\d+))?p\1(\s|$)/;
+const segmentOk = (seg: string): boolean => {
+  if (!READ_ONLY_HEADS.test(seg)) return false;
+  const head = seg.split(/\s+/)[0];
+  if (head === "sed") return SED_PRINT.test(seg) && !/\s(-[a-zA-Z]*i|--in-place)/.test(seg.replace(SED_PRINT, "sed "));
+  if (head === "awk") return !/\||system|getline|\s-[fi]|\s--(file|include|source)|>/.test(seg);
+  if (head === "uniq") return seg.split(/\s+/).slice(1).filter((t) => !t.startsWith("-")).length <= 1;
+  return true;
+};
 /** Quoted text is literal, so `grep -E 'a|b'` keeps its bar: the contents of balanced quotes are blanked before splitting. Null when quotes are unbalanced or escaped. */
 function blankQuoted(c: string): string | null {
-  if (/\\["']/.test(c)) return null;
+  if (/\\["']|\\\n/.test(c)) return null;
   let out = "";
   let q: string | null = null;
   for (let i = 0; i < c.length; i++) {
     const ch = c[i]!;
+    // An unquoted # that starts a word is a comment in bash, and quotes after it are not quotes.
+    if (!q && ch === "#" && (i === 0 || /[\s;&|(]/.test(c[i - 1]!))) return null;
     if (q) { if (ch === q) { q = null; out += ch; } else out += "_"; } else { if (ch === "'" || ch === '"') q = ch; out += ch; }
   }
   return q ? null : out;
@@ -63,7 +76,7 @@ export function isReadOnlyCommand(command: string): boolean {
   let from = 0;
   for (const m of blank.matchAll(/&&|\|\||[;|&\n]/g)) { segs.push(c.slice(from, m.index).trim()); from = m.index + m[0].length; }
   segs.push(c.slice(from).trim());
-  return segs.filter(Boolean).every((x) => READ_ONLY_HEADS.test(x));
+  return segs.filter(Boolean).every(segmentOk);
 }
 
 const KNOWN_MODES = new Set(["plan", "default", "acceptEdits", "auto", "bypassPermissions"]);
@@ -115,8 +128,8 @@ function decideSupervisor(req: PermissionLike, name: string, opts: PermissionOpt
       if (t.split(/[\\/]+/).includes("..")) return { action: "deny", message: `SLP: ${t} is outside the repo.` };
       const abs = resolveExisting(t, realpath);
       if (!inside(fold(abs), fold(root))) return { action: "deny", message: `SLP: ${t} is outside the repo; use slp_host_run if the human wants it.` };
-      const rel = relative(root, abs).split(sep).join("/");
-      const r = fold(rel);
+      const rel = fold(abs).slice(fold(root).length + 1).split(sep).join("/"); // folded: a case-changed path must not slip past the .git check
+      const r = rel;
       if (r === ".git" || r.startsWith(".git/")) return { action: "deny", message: "SLP: .git belongs to git and the plugin." };
       if (isProtectedPath(rel, null)) return { action: "deny", message: "SLP: git hooks, paseo.json and agent settings run outside the sandbox; only the human edits them." };
       if (isSensitivePath(rel)) return { action: "deny", message: "SLP: secret files are off limits." };
@@ -142,7 +155,7 @@ function decideCore(req: PermissionLike, ident: Identity | null, opts: Permissio
   if (name === "WebFetch" && typeof req.input?.url === "string") {
     let host = "";
     try { host = new URL(req.input.url).hostname; } catch { /* not a URL */ }
-    if (LOOPBACK.test(host)) return { action: "deny", message: "SLP: local network services are off limits." };
+    if (isLoopback(host)) return { action: "deny", message: "SLP: local network services are off limits." };
   }
   const mcpServer = /^mcp__(.+?)__/.exec(name)?.[1];
   if (mcpServer && mcpServer !== "slp" && (opts.mcpAllowed ?? []).includes(mcpServer) && (ident.role === "lead" || ident.role === "supervisor")) return { action: "allow" };

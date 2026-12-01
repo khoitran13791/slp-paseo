@@ -1,6 +1,4 @@
-import { existsSync, readFileSync, realpathSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { existsSync, readFileSync } from "node:fs";
 import { appendPlugin, featuresTouching, leadAddress, notify, repoOf, supervisorAddress, syncHumanMessages, type Ctx } from "./context";
 import { processChallengeEvidence, verifyFailReason } from "./evidence";
 import { changedFiles, trackedChanges } from "./git";
@@ -239,25 +237,11 @@ function recordFailedTurn(ctx: Ctx, ident: Identity, message: string): void {
   if (ident.role === "lead") notify(ctx, supervisorAddress(ident.project, ident.feature), `The lead of ${ident.feature} stopped with an error${error ? ` (${error})` : ""}. Your next message to it restarts it; if that fails, the plugin retires it and tells you.`);
 }
 
-const realTmp = (): string => { try { return realpathSync(tmpdir()); } catch { return tmpdir(); } };
-
 /** `defer` means the plugin does not decide: the request stays pending in the app for the human. */
 export async function onPermissionRequested(ctx: Ctx, agentId: string, request: PermissionLike): Promise<void> {
   const ident = ctx.identities.byAgent(agentId);
-  let vendor: "claude" | "codex" | undefined;
-  try { vendor = ident ? ctx.setup().vendor[ident.role] : undefined; } catch { vendor = undefined; } // setup not loaded: decide nothing new
-  const repo = ident ? ctx.projects.get(ident.project)?.repo : undefined;
-  // The Lead works on a copy in $TMPDIR (baseline, cache warm-up); Bash reads it already, so the Read tool needs no popup (final review M7).
-  const readRoots = ident && repo ? [repo, join(ctx.worktreeRoot, ident.project), ...(ident.role === "lead" || ident.role === "supervisor" ? [realTmp()] : [])] : [];
-  let modeId: string | null = null;
-  if (ident?.role === "supervisor") {
-    const modeRef = ctx.paseo().agents.ref(agentId);
-    // A cached mode may be stale: trust it only after a fresh refresh. Rejected or null (agent unknown) reads as Always Ask (permissions.ts modeOf).
-    const fresh = await modeRef.refresh().catch(() => null);
-    modeId = fresh ? modeRef.runtimeInfo?.modeId ?? null : null;
-  }
   const mcpAllowed = ident && (ident.role === "lead" || ident.role === "supervisor") ? Object.keys(ctx.config.mcp.allow[ident.role]) : [];
-  const decision = decidePermission(request, ident, { deniedRoots: ctx.stateDirs, vendor, readRoots, modeId, hostRoot: ident?.role === "supervisor" ? repo : undefined, mcpAllowed });
+  const decision = decidePermission(request, ident, { mcpAllowed });
   if (decision.action === "defer" && ident) ctx.pendingPermissions.set(agentId, { name: request.name ?? request.kind ?? "permission", since: ctx.now().getTime() });
   if (decision.action === "ignore" || decision.action === "defer" || !ident) return;
   const ref = ctx.paseo().agents.ref(agentId);

@@ -254,29 +254,18 @@ describe("permissions, archive, tick", () => {
     await reconcile(w.ctx);
     expect(w.ctx.pendingPermissions.get("lead-1")?.name).toBe("Read");
   });
-  it("denies reserved commands and state-dir access, allows a Claude Peer's sandboxed shell, and leaves outside reads to the human", async () => {
+  it("denies a Peer's paseo CLI at once and leaves a Lead's push to the human", async () => {
     const w = world();
-    await onPermissionRequested(w.ctx, "peer-1", { id: "r1", name: "Bash", input: { command: "git push" } });
-    await onPermissionRequested(w.ctx, "peer-1", { id: "r2", name: "Read", input: { file_path: join(w.home, "identities.json") } });
-    await onPermissionRequested(w.ctx, "peer-1", { id: "r3", name: "Bash", input: { command: "make bench" } });
-    await onPermissionRequested(w.ctx, "peer-1", { id: "r4", name: "Read", input: { file_path: "/etc/hosts" } });
-    await w.ctx.router.flush();
-    expect(w.paseo.responses.map((r) => `${r.requestId}:${r.behavior}`)).toEqual(["r1:deny", "r2:deny", "r3:allow", "r4:deny"]);
-    expect(w.paseo.responses.find((r) => r.requestId === "r4")?.message).toMatch(/slp_ask/);
+    await onPermissionRequested(w.ctx, "peer-1", { id: "r1", name: "Bash", input: { command: "paseo ls" } });
+    await onPermissionRequested(w.ctx, "lead-1", { id: "r2", name: "Bash", input: { command: "git push" } });
+    expect(w.paseo.responses.map((r) => `${r.requestId}:${r.behavior}`)).toEqual(["r1:deny"]);
     expect(w.ctx.pendingPermissions.has("peer-1")).toBe(false);
-    expect(w.paseo.sent).toEqual([]);
+    expect(w.ctx.pendingPermissions.has("lead-1")).toBe(true);
   });
   it("retires the identity of an archived agent", () => {
     const w = world();
     onAgentArchived(w.ctx, "sup-1");
     expect(w.ctx.identities.byAgent("sup-1")).toBeNull();
-  });
-  it("lets the Lead read its $TMPDIR copy without a popup, a Peer still not (final review M7)", async () => {
-    const w = world();
-    const copy = join(tmpDir(), "baseline"); mkdirSync(copy); writeFileSync(join(copy, "a.ts"), "x\n");
-    await onPermissionRequested(w.ctx, "lead-1", { id: "t1", name: "Read", input: { file_path: join(copy, "a.ts") } });
-    await onPermissionRequested(w.ctx, "peer-1", { id: "t2", name: "Read", input: { file_path: join(copy, "a.ts") } });
-    expect(w.paseo.responses.map((r) => `${r.requestId}:${r.behavior}`)).toEqual(["t1:allow", "t2:deny"]);
   });
   it("records a permission left to the human until it is resolved", async () => {
     const w = world();
@@ -784,23 +773,10 @@ describe("rev 5.15: smoke 2026-11-22 fixes", () => {
   });
 });
 
-describe("permission decisions by role and mode (rev 5.16)", () => {
-  it("reads the Supervisor's current mode on each permission request", async () => {
+describe("permission decisions by role (rev 5.17)", () => {
+  it("leaves a Supervisor's request pending for the human", async () => {
     const { ctx, paseo } = makeCtx();
     bound(ctx, { role: "supervisor", project: "demo", feature: null, task: null, reviewCommit: null, parentAgentId: null }, "sup-1");
-    paseo.modeOf.set("sup-1", "default");
-    await onPermissionRequested(ctx, "sup-1", { id: "q1", name: "Bash", input: { command: "pnpm add zod" } });
-    expect(paseo.responses.find((r) => r.requestId === "q1")).toBeUndefined();
-    expect(ctx.pendingPermissions.has("sup-1")).toBe(true);
-    paseo.modeOf.set("sup-1", "acceptEdits");
-    await onPermissionRequested(ctx, "sup-1", { id: "q2", name: "Bash", input: { command: "pnpm add zod" } });
-    expect(paseo.responses.find((r) => r.requestId === "q2")).toMatchObject({ behavior: "allow" });
-  });
-  it("treats a mode it cannot read as Always Ask: refresh() rejecting defers pnpm add", async () => {
-    const { ctx, paseo } = makeCtx();
-    bound(ctx, { role: "supervisor", project: "demo", feature: null, task: null, reviewCommit: null, parentAgentId: null }, "sup-1");
-    paseo.modeOf.set("sup-1", "bypassPermissions");
-    paseo.failRefresh.add("sup-1");
     await onPermissionRequested(ctx, "sup-1", { id: "q1", name: "Bash", input: { command: "pnpm add zod" } });
     expect(paseo.responses.find((r) => r.requestId === "q1")).toBeUndefined();
     expect(ctx.pendingPermissions.has("sup-1")).toBe(true);

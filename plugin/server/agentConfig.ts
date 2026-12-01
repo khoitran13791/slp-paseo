@@ -1,6 +1,7 @@
-import { existsSync, lstatSync, mkdirSync, readdirSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, lstatSync, mkdirSync, openSync, readdirSync, readlinkSync, readSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { expandHome, type SlpConfig } from "./config";
 import { currentBranch, gitCommonDir, headOf, hooksPathOf, protectedPathsIn, secretFilesIn, trackedFiles } from "./git";
 import type { Identity, IdentityRegistry } from "./identity";
@@ -30,13 +31,52 @@ const asRecord = (v: unknown): Record<string, unknown> => (v && typeof v === "ob
  * What a Claude Supervisor or Lead may reach beyond its cwd (spec §4 rev 5.16). `root`: the repo root (Supervisor) or the worktree (Lead).
  * `secretRoots`: `root` and the registered repo's main checkout, where the human's real .env lives (final review C1).
  */
-export interface HostScope { root: string; secretRoots: string[]; domains: string[]; caches: string[]; secretFiles: string[]; protectedPaths: string[]; worktreeRoot: string }
+export interface HostScope { root: string; secretRoots: string[]; domains: string[]; caches: string[]; secretFiles: string[]; protectedPaths: string[]; worktreeRoot: string; runsCode: string[] }
 
 export function hostScope(root: string, config: SlpConfig, worktreeRoot: string, repo: string = root): HostScope {
   const files = trackedFiles(root);
   const reach = detectRegistries(files, config.sandbox.registryDomains);
   const secretRoots = [...new Set([root, repo])];
-  return { root, secretRoots, ...reach, secretFiles: [...new Set(secretRoots.flatMap(secretFilesIn))], protectedPaths: protectedPathsIn(root, files, hooksPathOf(root)), worktreeRoot };
+  return { root, secretRoots, ...reach, secretFiles: [...new Set(secretRoots.flatMap(secretFilesIn))], protectedPaths: protectedPathsIn(root, files, hooksPathOf(root)), worktreeRoot, runsCode: codeThePluginRuns(config) };
+}
+
+/** The plugin package's real path (it is loaded in place, R1); null when the loader gives no module URL. */
+function pluginRoot(): string | null {
+  try { return realpathSync(join(dirname(fileURLToPath(import.meta.url)), "..")); } catch { return null; }
+}
+/** `cmd` as spawn finds it: a name with a slash as it is, otherwise the first executable file on PATH. */
+function onPath(cmd: string, pathEnv: string): string | null {
+  for (const c of cmd.includes("/") ? [cmd] : pathEnv.split(delimiter).filter(Boolean).map((d) => join(d, cmd))) {
+    try { const st = statSync(c); if (st.isFile() && st.mode & 0o111) return c; } catch { /* next */ }
+  }
+  return null;
+}
+function envNodeScript(file: string): boolean {
+  let fd: number | null = null;
+  try {
+    fd = openSync(file, "r");
+    const buf = Buffer.alloc(128);
+    return /^#!\s*\/usr\/bin\/env\s+(-S\s+)?node(\s|$)/.test(buf.subarray(0, readSync(fd, buf, 0, 128, 0)).toString("utf8"));
+  } catch { return false; } finally { if (fd !== null) closeSync(fd); }
+}
+/**
+ * Code the plugin runs outside every sandbox (final review I2, ruling R40): its own package, and git, the verify runner and the host
+ * runner as PATH resolves them (where PATH finds them and their real path), the npm package a resolved script lives in, and the node
+ * an env-node script runs on. Resolved once per create or host run; a binary PATH lacks is skipped.
+ */
+export function codeThePluginRuns(config: SlpConfig, pathEnv = process.env.PATH ?? "", root: string | null = pluginRoot()): string[] {
+  const out = new Set<string>(root ? [root] : []);
+  for (const cmd of new Set(["git", config.sandbox.runner[0]!, config.sandbox.hostRunner[0]!])) {
+    const found = onPath(cmd, pathEnv);
+    if (!found) continue;
+    let real: string;
+    try { real = realpathSync(found); } catch { continue; }
+    out.add(found); out.add(real);
+    const pkg = /^(.*?\/node_modules\/(?:@[^/]+\/)?[^/]+)\//.exec(real)?.[1];
+    if (pkg) out.add(pkg);
+    if (envNodeScript(real)) { const node = onPath("node", pathEnv); if (node) { try { out.add(realpathSync(node)); } catch { /* skipped */ } } }
+  }
+  return [...out];
 }
 
 export function claudeSandbox(ident: Identity, config: SlpConfig, cwd: string, stateDirs: string[], scope?: HostScope): Record<string, unknown> {
@@ -86,7 +126,7 @@ export function claudeDenyRules(scope: HostScope, hardDeny: readonly string[]): 
     // commit/merge in the main checkout (spec §4: allowed by mode). Only the parts of .git that run code or reach SLP worktrees.
     ...[".git/hooks", ".git/worktrees", ".git/modules"].flatMap((d) => [`Edit(${a(join(scope.root, d))})`, `Edit(${a(join(scope.root, d))}/**)`]),
     `Edit(${a(join(scope.root, ".git", "config"))})`, `Edit(${a(join(scope.root, ".git", "config.worktree"))})`,
-    ...scope.protectedPaths.flatMap((p) => [`Edit(${a(p)})`, `Edit(${a(p)}/**)`]),
+    ...[...scope.protectedPaths, ...scope.runsCode].flatMap((p) => [`Edit(${a(p)})`, `Edit(${a(p)}/**)`]),
     ...HOME_RUNS_CODE.files.map((f) => `Edit(${a(join(homedir(), f))})`),
     ...HOME_RUNS_CODE.dirs.flatMap((d) => [`Edit(${a(join(homedir(), d))})`, `Edit(${a(join(homedir(), d))}/**)`]),
     ...LOOPBACK_HOSTS.map((h) => `WebFetch(domain:${h})`),
@@ -152,7 +192,7 @@ export function ensureRunnerHome(dir: string, denyRead: string[]): string {
 
 /** Known limit (spike H2): Node 22 built-in fetch ignores the proxy env vars, so it has no network in this sandbox. */
 /** The wide sandbox for slp_host_run (spec §4 rev 5.16, H2): every domain but loopback, writes under $HOME, and no ~/.slp, ~/.paseo, ~/.ssh, ~/.config/gh. Peer worktrees stay read-only (R28). */
-export function ensureHostRunnerHome(dir: string, denyRead: string[], worktreeRoot: string, repo: string): string {
+export function ensureHostRunnerHome(dir: string, denyRead: string[], worktreeRoot: string, repo: string, runsCode: readonly string[] = []): string {
   const deny = [...new Set([...denyRead, ...["~/.slp", "~/.paseo", "~/.ssh", "~/.config/gh"].map(expandHome)])];
   const q = JSON.stringify;
   // Files that run code later outside every sandbox stay read-only inside the home-wide "write" (R29). "deny" below still beats "read".
@@ -161,6 +201,7 @@ export function ensureHostRunnerHome(dir: string, denyRead: string[], worktreeRo
     ...HOME_RUNS_CODE.files.map((f) => join(homedir(), f)), ...HOME_RUNS_CODE.dirs.map((d) => join(homedir(), d)),
     ...[...GIT_RUNS_CODE, ".git/info"].map((p) => join(repo, p)),
     ...protectedPathsIn(repo, trackedFiles(repo), hooksPathOf(repo)),
+    ...runsCode,
   ])].filter((p) => !deny.includes(p));
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   writeFileSync(join(dir, "config.toml"), [

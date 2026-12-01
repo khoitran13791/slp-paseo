@@ -1,8 +1,9 @@
-import { lstatSync, mkdirSync, readFileSync, readlinkSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, lstatSync, mkdirSync, readFileSync, readlinkSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { bindSession, claudeDenyRules, claudeSandbox, ensureCodexHome, ensureHostRunnerHome, ensureRunnerHome, findSuperpowersDir, hostScope, roleEnv, secretEnvBlanks, sessionOpen, stripCodexSandbox, transformCreate } from "../server/agentConfig";
+import { bindSession, claudeDenyRules, codeThePluginRuns, claudeSandbox, ensureCodexHome, ensureHostRunnerHome, ensureRunnerHome, findSuperpowersDir, hostScope, roleEnv, secretEnvBlanks, sessionOpen, stripCodexSandbox, transformCreate } from "../server/agentConfig";
 import { parseSlpConfig } from "../server/config";
 import { headOf, trustRepo } from "../server/git";
 import { IdentityRegistry, type Identity } from "../server/identity";
@@ -239,6 +240,39 @@ describe("sessionOpen (rev 5.10 F6)", () => {
   });
 });
 
+const PLUGIN_ROOT = realpathSync(join(dirname(fileURLToPath(import.meta.url)), ".."));
+describe("code the plugin runs outside every sandbox (final review I2)", () => {
+  /** A temp PATH: git as a plain script, codex linked into a fake node_modules package with an env-node shebang, and a node. */
+  function fakePath(): { bin: string; pkg: string } {
+    const root = tmpDir(); const bin = join(root, "bin"); const pkg = join(root, "lib", "node_modules", "@acme", "runner");
+    mkdirSync(bin); mkdirSync(join(pkg, "bin"), { recursive: true });
+    const exe = (p: string, body: string) => { writeFileSync(p, body); chmodSync(p, 0o755); };
+    exe(join(bin, "git"), "#!/bin/sh\n");
+    exe(join(bin, "node"), "#!/bin/sh\n");
+    exe(join(pkg, "bin", "runner.js"), "#!/usr/bin/env node\nconsole.log(1)\n");
+    symlinkSync("../lib/node_modules/@acme/runner/bin/runner.js", join(bin, "codex"));
+    return { bin, pkg };
+  }
+  it("protects the plugin root, git, the runner's package and the node an env-node script runs on; skips what PATH lacks", () => {
+    const { bin, pkg } = fakePath();
+    const cfg = parseSlpConfig({ sandbox: { runner: ["missing-runner", "x"] } });
+    const out = codeThePluginRuns(cfg, bin, "/plugin/root");
+    expect(out).toEqual(["/plugin/root", join(bin, "git"), join(bin, "codex"), join(pkg, "bin", "runner.js"), pkg, join(bin, "node")]);
+  });
+  it("does not add node for a binary that is not an env-node script", () => {
+    const { bin } = fakePath();
+    expect(codeThePluginRuns(parseSlpConfig({ sandbox: { runner: ["git"], hostRunner: ["git"] } }), bin, "/p")).toEqual(["/p", join(bin, "git")]);
+  });
+  it("puts them in the Supervisor's and the Lead's Edit deny rules, and in the host profile as read", () => {
+    const { d, repo } = deps();
+    const deny = (transformCreate({ config: { provider: "slp-supervisor", cwd: repo } }, d).config.providerOptions as { settings: { permissions: { deny: string[] } } }).settings.permissions.deny;
+    expect(deny).toEqual(expect.arrayContaining([`Edit(/${PLUGIN_ROOT})`, `Edit(/${PLUGIN_ROOT}/**)`]));
+    const repo0 = initRepo(); trustRepo(repo0);
+    const toml = readFileSync(join(ensureHostRunnerHome(join(tmpDir(), "host"), [], "/wts", repo0, ["/plugin/root", "/bin/codex.js"]), "config.toml"), "utf8");
+    for (const p of ["/plugin/root", "/bin/codex.js"]) expect(toml).toContain(`${JSON.stringify(p)} = "read"`);
+  });
+});
+
 describe("rev 5.16 host scope", () => {
   it("gives the Supervisor the host sandbox at the repo root, deny rules, and no forced mode", () => {
     const { d, repo } = deps();
@@ -276,6 +310,7 @@ describe("rev 5.16 host scope", () => {
     expect(po.sandbox.network).toEqual({ allowedDomains: ["registry.npmjs.org", "registry.yarnpkg.com"], allowLocalBinding: false, strictAllowlist: true });
     const root = d.projects.get("demo")!.repo;
     expect(po.sandbox.filesystem.denyRead).toContain(join(root, ".env"));
+    expect(po.settings.permissions.deny).toContain(`Edit(/${PLUGIN_ROOT}/**)`);
     expect(po.settings.permissions.deny).toEqual(expect.arrayContaining([`Read(/${root}/**/.env)`, `Edit(/${root}/**/.env)`, `Read(/${join(root, ".env")})`, `Read(/${realpathSync(wt)}/**/.env)`, `Read(/${STATE[0]}/**)`, `Edit(//home/u/.slp-worktrees/**)`]));
   });
   it("leaves the Peer-impl sandbox as before rev 5.16", () => {

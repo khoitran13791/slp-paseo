@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { ensureCodexHome, ensureHostRunnerHome, ensureRunnerHome, findSuperpowersDir, sessionOpen, transformCreate, type CreateRequest, type SessionOpenRequest } from "./agentConfig";
+import { codeThePluginRuns, ensureCodexHome, ensureHostRunnerHome, ensureRunnerHome, findSuperpowersDir, sessionOpen, transformCreate, type CreateRequest, type SessionOpenRequest } from "./agentConfig";
 import { expandHome, loadSlpConfig, slpHome, type SlpConfig } from "./config";
 import type { Ctx, PaseoLike } from "./context";
 import { onClosedSendFailed, reconcile, tick } from "./hooks";
@@ -53,7 +53,7 @@ export function createRuntime(): Runtime {
     run, hostRun: (cwd, command, timeoutSec) => {
       // One profile per repo (it lists that repo's hook and config paths), so two features on different repos do not race on one file.
       const dir = join(home, "codex-host", createHash("sha256").update(cwd).digest("hex").slice(0, 12));
-      return makeRunSandboxed({ CODEX_HOME: ensureHostRunnerHome(dir, stateDirs, worktreeRoot, cwd) }, { inheritEnv: true })(config.sandbox.hostRunner, cwd, command, timeoutSec);
+      return makeRunSandboxed({ CODEX_HOME: ensureHostRunnerHome(dir, stateDirs, worktreeRoot, cwd, codeThePluginRuns(config)) }, { inheritEnv: true })(config.sandbox.hostRunner, cwd, command, timeoutSec);
     }, now: () => new Date(), toolCalls: new Map(), turnStarts: new Map(), flags: { checkpointAsked: new Set(), challengeNudged: new Set(), humanReminded: new Set() }, stateDirs, worktreeRoot,
     pendingPermissions: new Map(), log: (message, error) => console.error(`[slp] ${message}`, error ?? ""),
     refreshSetup,

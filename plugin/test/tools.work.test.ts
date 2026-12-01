@@ -971,6 +971,15 @@ describe("checkHostCommits (rev 5.16)", () => {
     expect(told(r, "supervisor")).toMatch(/did not come through SLP[\s\S]*If they are yours, tell the human in one line/);
     expect(told(r, "lead")).toMatch(/not on origin yet/);
   });
+  it("still records a remote-mode commit when the remote-tracking ref is gone", async () => {
+    const r = await withLeadAndPlan();
+    const sup = r.ctx.identities.byAgent("sup-1")!;
+    checkHostCommits(r.ctx, sup);
+    sh(r.repo, "git", ["update-ref", "-d", "refs/remotes/origin/main"]);
+    sh(r.repo, "git", ["commit", "-q", "--allow-empty", "-m", "deps"]);
+    checkHostCommits(r.ctx, sup);
+    expect(r.events().find((e) => e.kind === "host_commit")?.data.commitCount).toBe(1);
+  });
   it("caps the stored and shown commits and files at 10 with +N more, keeping the counts (final review I4)", async () => {
     const r = await withLeadAndPlan(TASKS, (w) => sh(w.repo, "git", ["remote", "remove", "origin"]));
     const sup = r.ctx.identities.byAgent("sup-1")!;

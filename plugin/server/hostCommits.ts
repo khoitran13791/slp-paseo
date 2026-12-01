@@ -30,7 +30,9 @@ export function checkHostCommits(ctx: Ctx, ident: Identity): void {
   const prev = last ? String(last.data.head) : null;
   if (prev === null) { appendPlugin(ctx, ident.project, feature, { kind: "ops", data: { type: "host_base", branch, head } }); return; }
   if (prev === head) return;
-  const range = [`${prev}..${head}`, ...(remote ? ["--not", `refs/remotes/${base}`] : [])];
+  // A remote-tracking ref that is gone excludes nothing; a failing log must not hide the Supervisor's commits.
+  const tracking = remote && git(repo, ["rev-parse", "--verify", "--quiet", `refs/remotes/${base}`], true).code === 0;
+  const range = [`${prev}..${head}`, ...(tracking ? ["--not", `refs/remotes/${base}`] : [])];
   const commits = git(repo, ["log", "--format=%h %s", ...range], true).stdout.trim().split("\n").filter(Boolean);
   // Nothing left (a pull): move the silent mark so the next check starts here, and tell nobody.
   if (!commits.length) { appendPlugin(ctx, ident.project, feature, { kind: "ops", data: { type: "host_base", branch, head } }); return; }

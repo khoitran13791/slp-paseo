@@ -1,9 +1,10 @@
 import { existsSync, lstatSync, mkdirSync, readdirSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expandHome, type SlpConfig } from "./config";
-import { currentBranch, gitCommonDir, headOf } from "./git";
+import { currentBranch, gitCommonDir, headOf, hooksPathOf, protectedPathsIn, secretFilesIn, trackedFiles } from "./git";
 import type { Identity, IdentityRegistry } from "./identity";
 import type { ProjectRegistry } from "./projects";
+import { detectRegistries } from "./registries";
 import { ROLE_PROVIDER, roleOfProvider, type Role, type RoleSetup, type Vendor } from "./roles";
 
 interface McpToolRef { kind: "mcp"; server: string; tool: string }
@@ -18,20 +19,68 @@ export interface AgentConfigDeps {
   claudePluginDir: string | null;
   /** CODEX_HOME for Codex roles; may create it (ensureCodexHome). */
   codexHome(): string;
+  /** Where Paseo puts SLP worktrees; Supervisor and Lead may not edit there. */
+  worktreeRoot: string;
 }
 
 const asRecord = (v: unknown): Record<string, unknown> => (v && typeof v === "object" ? (v as Record<string, unknown>) : {});
 
-export function claudeSandbox(ident: Identity, config: SlpConfig, cwd: string, stateDirs: string[]): Record<string, unknown> {
+/** What a Claude Supervisor or Lead may reach beyond its cwd (spec §4 rev 5.16). `root`: the repo root (Supervisor) or the worktree (Lead). */
+export interface HostScope { root: string; domains: string[]; caches: string[]; secretFiles: string[]; protectedPaths: string[]; worktreeRoot: string }
+
+export function hostScope(root: string, config: SlpConfig, worktreeRoot: string): HostScope {
+  const files = trackedFiles(root);
+  const reach = detectRegistries(files, config.sandbox.registryDomains);
+  return { root, ...reach, secretFiles: secretFilesIn(root), protectedPaths: protectedPathsIn(root, files, hooksPathOf(root)), worktreeRoot };
+}
+
+export function claudeSandbox(ident: Identity, config: SlpConfig, cwd: string, stateDirs: string[], scope?: HostScope): Record<string, unknown> {
+  const hardDeny = [...new Set([...stateDirs, ...config.sandbox.denyRead.map(expandHome)])];
+  const base = { enabled: true, failIfUnavailable: true, allowUnsandboxedCommands: false };
+  // strictAllowlist: an unlisted host is refused, not asked about (Bypass and Auto would approve the ask; spike 2026-12).
+  if (scope && ident.role === "supervisor") {
+    // autoAllowBashIfSandboxed false: every Bash call reaches the plugin, which decides by mode (H6).
+    return { ...base, autoAllowBashIfSandboxed: false,
+      filesystem: { allowWrite: [scope.root, ...scope.caches], denyWrite: [join(scope.root, ".git", "hooks"), join(scope.root, ".git", "config"), ...scope.protectedPaths], denyRead: [...new Set([...hardDeny, ...scope.secretFiles])] },
+      network: { allowedDomains: scope.domains, allowLocalBinding: false, strictAllowlist: true } };
+  }
+  if (scope && ident.role === "lead") {
+    return { ...base, autoAllowBashIfSandboxed: true,
+      filesystem: { allowWrite: scope.caches, denyWrite: [cwd], denyRead: [...new Set([...hardDeny, ...scope.secretFiles])] },
+      network: { allowedDomains: scope.domains, allowLocalBinding: false, strictAllowlist: true } };
+  }
   const impl = ident.role === "peer-impl";
-  return {
-    enabled: true,
-    failIfUnavailable: true,
-    autoAllowBashIfSandboxed: true,
-    allowUnsandboxedCommands: false,
-    filesystem: { denyWrite: [impl ? join(cwd, ".git") : cwd], denyRead: [...new Set([...stateDirs, ...config.sandbox.denyRead.map(expandHome)])] },
-    network: { allowedDomains: impl ? config.sandbox.claudeAllowedDomains : [], allowLocalBinding: false },
-  };
+  return { ...base, autoAllowBashIfSandboxed: true,
+    filesystem: { denyWrite: [impl ? join(cwd, ".git") : cwd], denyRead: hardDeny },
+    network: { allowedDomains: impl ? config.sandbox.claudeAllowedDomains : [], allowLocalBinding: false } };
+}
+
+const SECRET_GLOBS = [".env", ".env.local", ".env.*.local", ".env.development", ".env.production", ".env.staging", ".env.test", "*.pem", "*.key", "*.p12", "id_rsa*", "id_ed25519*", "id_ecdsa*", "credentials.json"];
+const LOOPBACK_HOSTS = ["localhost", "127.0.0.1", "0.0.0.0", "[::1]"];
+/**
+ * Claude Code permission rules ("//" starts an absolute path). They hold where the plugin sees no request (Bypass), and Read, Write,
+ * Edit and WebFetch do not run in the OS sandbox (spec §4 rev 5.16, H8). Only Read and Edit rules: Edit also blocks the Write tool.
+ * SLP worktrees: no edits; reading them stays as before.
+ */
+export function claudeDenyRules(scope: HostScope, hardDeny: readonly string[]): string[] {
+  const a = (p: string) => `/${p}`;
+  return [...new Set([
+    // A path may be a file (~/.npmrc) or a folder (~/.ssh): deny both spellings.
+    ...hardDeny.flatMap((d) => [`Read(${a(d)})`, `Read(${a(d)}/**)`, `Edit(${a(d)})`, `Edit(${a(d)}/**)`]),
+    `Edit(${a(scope.worktreeRoot)}/**)`,
+    ...scope.secretFiles.flatMap((f) => [`Read(${a(f)})`, `Edit(${a(f)})`]),
+    ...SECRET_GLOBS.flatMap((g) => [`Read(${a(scope.root)}/**/${g})`, `Edit(${a(scope.root)}/**/${g})`]),
+    `Edit(${a(scope.root)}/.git/**)`,
+    ...scope.protectedPaths.flatMap((p) => [`Edit(${a(p)})`, `Edit(${a(p)}/**)`]),
+    ...LOOPBACK_HOSTS.map((h) => `WebFetch(domain:${h})`),
+  ])];
+}
+
+const SECRET_ENV = /(_KEY|_TOKEN|_SECRET|_PASSWORD)$/i;
+const KEEP_ENV = /^(ANTHROPIC_|CLAUDE_)|^SLP_TOKEN$/;
+/** Keys exported in the human's shell reach every agent's env, and the sandbox cannot hide env (spec §4 rev 5.16, H4). */
+export function secretEnvBlanks(env: NodeJS.ProcessEnv): Record<string, string> {
+  return Object.fromEntries(Object.keys(env).filter((k) => SECRET_ENV.test(k) && !KEEP_ENV.test(k)).map((k) => [k, ""]));
 }
 
 /**
@@ -52,8 +101,9 @@ export const CLAUDE_ISOLATION_ENV = { CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_
 export const CLAUDE_DISALLOWED_TOOLS = ["Agent", "Task", "AskUserQuestion"];
 
 /** A role's process env. Paseo saves agent config but not env overrides, so this runs at create and at every session open (spec §7.1 rev 5.10). */
-export function roleEnv(vendor: Vendor, codexHome: () => string): Record<string, string> {
-  return vendor === "claude" ? { ...CLAUDE_ISOLATION_ENV } : { CODEX_HOME: codexHome() };
+export function roleEnv(role: Role, vendor: Vendor, codexHome: () => string, env: NodeJS.ProcessEnv = process.env): Record<string, string> {
+  if (vendor !== "claude") return { CODEX_HOME: codexHome() };
+  return { ...(role === "supervisor" || role === "lead" ? secretEnvBlanks(env) : {}), ...CLAUDE_ISOLATION_ENV };
 }
 
 const CODEX_CONFIG = "# Written by the SLP plugin before each Codex role starts. No MCP servers and no trusted projects:\n# the agent gets only what Paseo passes for its session.\n";
@@ -132,13 +182,24 @@ export function transformCreate(req: CreateRequest, deps: AgentConfigDeps): Crea
   recordPlacement(ident, cwd, deps.identities);
   const vendor = deps.setup().vendor[role];
   const base = asRecord(req.config.providerOptions);
+  const hostRole = vendor === "claude" && (role === "supervisor" || role === "lead");
+  // A Supervisor may start in a subfolder (spec §7.4); its host sandbox and rules use the repo root. A failing git call here fails create (closed).
+  const scopeRoot = role === "supervisor" ? deps.projects.get(ident.project)?.repo ?? cwd : cwd;
+  const scope = hostRole ? hostScope(scopeRoot, deps.config, deps.worktreeRoot) : undefined;
+  const hardDeny = [...new Set([...deps.stateDirs, ...deps.config.sandbox.denyRead.map(expandHome)])];
+  const settings = asRecord(base.settings);
+  const perms = asRecord(settings.permissions);
+  const allowed = hostRole ? deps.config.mcp.allow[role as "supervisor" | "lead"] : {};
+  const reserved = Object.keys(allowed).find((n) => ["paseo", "slp"].includes(n.toLowerCase()));
+  if (reserved) throw new Error(`SLP: mcp.allow.${role} in ~/.slp/config.json defines "${reserved}"; that name belongs to Paseo or SLP. Remove it.`);
   const providerOptions = vendor === "claude"
     ? {
-        ...base, sandbox: claudeSandbox(ident, deps.config, cwd, deps.stateDirs), ...claudeIsolation(cwd, deps.claudePluginDir, base.extraArgs),
+        ...base, sandbox: claudeSandbox(ident, deps.config, cwd, deps.stateDirs, scope), ...claudeIsolation(cwd, deps.claudePluginDir, base.extraArgs),
+        ...(scope ? { settings: { ...settings, permissions: { ...perms, deny: [...new Set([...(Array.isArray(perms.deny) ? (perms.deny as string[]) : []), ...claudeDenyRules(scope, hardDeny)])] } } } : {}),
         disallowedTools: [...new Set([...(Array.isArray(base.disallowedTools) ? (base.disallowedTools as string[]) : []), ...CLAUDE_DISALLOWED_TOOLS])],
       }
     : { ...stripCodexSandbox(base), approval_policy: "on-request", sandbox_workspace_write: { network_access: false } };
-  const runtimeEnv = roleEnv(vendor, deps.codexHome);
+  const runtimeEnv = roleEnv(role, vendor, deps.codexHome);
   const preapproved: McpToolRef[] = deps.toolNames(role).map((tool) => ({ kind: "mcp", server: "slp", tool }));
   return {
     ...req,
@@ -147,11 +208,11 @@ export function transformCreate(req: CreateRequest, deps: AgentConfigDeps): Crea
       ...req.config,
       // Codex: no modeId and no sandbox_mode, so Paseo sends no legacy sandbox at thread or turn start and the CODEX_HOME
       // default_permissions profile (deny ~/.slp, ~/.paseo) decides (paseo 0.12 codex-app-server-agent.ts; spike 2026-10-23).
-      ...(vendor === "claude" ? { modeId: "default" } : { modeId: undefined }),
+      ...(vendor === "codex" ? { modeId: undefined } : role === "supervisor" ? {} : { modeId: "default" }),
       systemPrompt: deps.promptFor(ident),
       providerOptions,
       toolPolicy: { preapproved: [...(req.config.toolPolicy?.preapproved ?? []), ...preapproved] },
-      mcpServers: { ...req.config.mcpServers, slp: { type: "http", url: deps.mcpUrl(), headers: { Authorization: `Bearer ${token}` }, alwaysLoad: true } },
+      mcpServers: { ...req.config.mcpServers, ...allowed, slp: { type: "http", url: deps.mcpUrl(), headers: { Authorization: `Bearer ${token}` }, alwaysLoad: true } },
     },
   };
 }
@@ -169,5 +230,5 @@ export function sessionOpen(req: SessionOpenRequest, deps: { identities: Identit
   bindSession(req, deps.identities);
   const role = roleOfProvider(req.provider);
   if (!role) return undefined;
-  return { ...req, env: { ...req.env, ...roleEnv(deps.setup().vendor[role], deps.codexHome) } };
+  return { ...req, env: { ...req.env, ...roleEnv(role, deps.setup().vendor[role], deps.codexHome) } };
 }

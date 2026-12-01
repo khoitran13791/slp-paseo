@@ -92,7 +92,7 @@ export function createRuntime(): Runtime {
         promptFor: (ident) => promptFor(ident, { task: ident.feature && ident.task ? deriveFeature(ident.feature, ctx.stores.feature(ident.project, ident.feature).all()).tasks.get(ident.task) ?? null : null }),
         toolNames: (role) => tools.filter((t) => t.roles.includes(role)).map((t) => t.name),
         stateDirs, claudePluginDir,
-        codexHome,
+        codexHome, worktreeRoot: ctx.worktreeRoot,
       });
     },
     // The timer only ticks once a Paseo client exists; a plugin reload leaves none until the first hook (T21 row 24).

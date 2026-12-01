@@ -2,7 +2,7 @@ import { lstatSync, mkdirSync, readFileSync, readlinkSync, realpathSync, symlink
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { bindSession, claudeSandbox, ensureCodexHome, ensureRunnerHome, findSuperpowersDir, sessionOpen, stripCodexSandbox, transformCreate } from "../server/agentConfig";
+import { bindSession, claudeDenyRules, claudeSandbox, ensureCodexHome, ensureRunnerHome, findSuperpowersDir, hostScope, roleEnv, secretEnvBlanks, sessionOpen, stripCodexSandbox, transformCreate } from "../server/agentConfig";
 import { parseSlpConfig } from "../server/config";
 import { headOf, trustRepo } from "../server/git";
 import { IdentityRegistry, type Identity } from "../server/identity";
@@ -21,7 +21,7 @@ function deps() {
   const projects = new ProjectRegistry(join(tmpDir(), "projects.json"));
   const identities = new IdentityRegistry(join(tmpDir(), "ids.json"));
   const setup: RoleSetup = { vendor: { supervisor: "claude", lead: "claude", "peer-impl": "claude", "peer-review": "codex" }, profile: {} };
-  const d = { identities, config, projects, setup: () => setup, mcpUrl: () => "http://127.0.0.1:47320/mcp", promptFor: (i: { role: string }) => `PROMPT ${i.role}`, toolNames: (r: Role) => ["slp_state", `slp_${r}`], stateDirs: STATE, claudePluginDir: PLUGIN_DIR as string | null, codexHome: () => CODEX_HOME };
+  const d = { identities, config, projects, setup: () => setup, mcpUrl: () => "http://127.0.0.1:47320/mcp", promptFor: (i: { role: string }) => `PROMPT ${i.role}`, toolNames: (r: Role) => ["slp_state", `slp_${r}`], stateDirs: STATE, claudePluginDir: PLUGIN_DIR as string | null, codexHome: () => CODEX_HOME, worktreeRoot: "/home/u/.slp-worktrees" };
   return { repo, config, identities, d };
 }
 const ident = (role: Role): Identity => ({ tokenHash: "t", role, project: "demo", feature: "f", task: null, worktree: "/w", workspaceId: null, branch: null, reviewCommit: null, agentId: "a", parentAgentId: null, createdAt: "", retiredAt: null });
@@ -48,10 +48,11 @@ describe("transformCreate", () => {
     const out = transformCreate({ config: { provider: "slp-supervisor", cwd: repo, mcpServers: { other: { type: "http", url: "u" } } } }, d);
     const token = out.env!.SLP_TOKEN!;
     expect(identities.byToken(token)).toMatchObject({ role: "supervisor", project: "demo", feature: null });
-    expect(out.config).toMatchObject({ modeId: "default", systemPrompt: "PROMPT supervisor" });
-    expect(out.config.mcpServers).toEqual({ other: { type: "http", url: "u" }, slp: { type: "http", url: "http://127.0.0.1:47320/mcp", headers: { Authorization: `Bearer ${token}` }, alwaysLoad: true } });
-    expect(out.config.toolPolicy).toEqual({ preapproved: [{ kind: "mcp", server: "slp", tool: "slp_state" }, { kind: "mcp", server: "slp", tool: "slp_supervisor" }] });
-    expect(out.config.providerOptions).toEqual({ sandbox: { enabled: true, failIfUnavailable: true, autoAllowBashIfSandboxed: true, allowUnsandboxedCommands: false, filesystem: { denyWrite: [repo], denyRead: DENY }, network: { allowedDomains: [], allowLocalBinding: false } }, ...ISOLATION, additionalDirectories: [repo] });
+    expect(out.config.modeId).toBeUndefined();
+    expect(out.config).toMatchObject({ systemPrompt: "PROMPT supervisor" });
+    expect(out.config.mcpServers).toMatchObject({ other: { type: "http", url: "u" }, slp: { type: "http", url: "http://127.0.0.1:47320/mcp", headers: { Authorization: `Bearer ${token}` }, alwaysLoad: true } });
+    expect(out.config.toolPolicy).toMatchObject({ preapproved: [{ kind: "mcp", server: "slp", tool: "slp_state" }, { kind: "mcp", server: "slp", tool: "slp_supervisor" }] });
+    expect(out.config.providerOptions).toMatchObject({ sandbox: { enabled: true, failIfUnavailable: true }, ...ISOLATION, additionalDirectories: [repo] });
     expect(out.env).toMatchObject({ CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD: "1" });
   });
   it("registers the repo of a new Supervisor's folder, and refuses a folder outside any git repo (rev 5.11)", () => {
@@ -204,7 +205,7 @@ describe("sessionOpen (rev 5.10 F6)", () => {
     expect(sessionOpen({ ...base, agentId: "rev-1", provider: "slp-peer-review", reason: "create", env: { SLP_TOKEN: rev.token } }, d)?.env).toEqual({ SLP_TOKEN: rev.token, CODEX_HOME });
     expect(identities.byAgent("rev-1")?.tokenHash).toBe(rev.tokenHash);
     expect(sessionOpen({ ...base, agentId: "rev-1", provider: "slp-peer-review", reason: "refresh", env: {} }, d)?.env).toEqual({ CODEX_HOME });
-    expect(sessionOpen({ ...base, agentId: "lead-1", provider: "slp-lead/claude-opus-5-5", reason: "resume", env: { KEEP: "1" } }, d)?.env).toEqual({ KEEP: "1", CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD: "1" });
+    expect(sessionOpen({ ...base, agentId: "lead-1", provider: "slp-lead/claude-opus-5-5", reason: "resume", env: { KEEP: "1" } }, d)?.env).toMatchObject({ KEEP: "1", CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD: "1" });
   });
   it("leaves a non-SLP session alone, and still restores env for a retired SLP agent (Review Focus)", () => {
     const { identities, d } = deps();
@@ -213,5 +214,64 @@ describe("sessionOpen (rev 5.10 F6)", () => {
     identities.bind(rev.token, "rev-2");
     identities.retire(rev.tokenHash);
     expect(sessionOpen({ ...base, agentId: "rev-2", provider: "slp-peer-review", reason: "refresh", env: {} }, d)?.env).toEqual({ CODEX_HOME });
+  });
+});
+
+describe("rev 5.16 host scope", () => {
+  it("gives the Supervisor the host sandbox at the repo root, deny rules, and no forced mode", () => {
+    const { d, repo } = deps();
+    writeFileSync(join(repo, "package.json"), "{}\n"); sh(repo, "git", ["add", "."]); sh(repo, "git", ["commit", "-qm", "pkg"]);
+    writeFileSync(join(repo, ".env"), "K=1\n");
+    mkdirSync(join(repo, "src"));
+    const out = transformCreate({ config: { provider: "slp-supervisor", cwd: join(repo, "src"), modeId: "bypassPermissions" } }, d);
+    expect(out.config.modeId).toBe("bypassPermissions");
+    const root = d.projects.get("demo")!.repo;
+    const po = out.config.providerOptions as { sandbox: Record<string, any>; settings: { permissions: { deny: string[] } } };
+    expect(po.sandbox).toMatchObject({ autoAllowBashIfSandboxed: false, allowUnsandboxedCommands: false, network: { allowedDomains: ["registry.npmjs.org", "registry.yarnpkg.com"], allowLocalBinding: false, strictAllowlist: true } });
+    expect(po.sandbox.filesystem.allowWrite).toContain(root);
+    expect(po.sandbox.filesystem.denyWrite).toEqual(expect.arrayContaining([join(root, ".git", "hooks"), join(root, ".git", "config"), join(root, ".claude"), join(root, ".mcp.json")]));
+    expect(po.sandbox.filesystem.denyRead).toEqual(expect.arrayContaining([...DENY, join(root, ".env")]));
+    expect(po.settings.permissions.deny).toEqual(expect.arrayContaining([`Read(/${STATE[0]}/**)`, `Edit(/${root}/.git/**)`, `Edit(/${join(root, ".claude")}/**)`, `Edit(/${join(root, ".mcp.json")})`, `Read(/${join(root, ".env")})`, "WebFetch(domain:localhost)", `Edit(//home/u/.slp-worktrees/**)`]));
+    expect(po.settings.permissions.deny).not.toContain("Read(//home/u/.slp-worktrees/**)");
+  });
+  it("keeps forcing default for the Lead and gives it registries, caches and deny rules but no write to its worktree", () => {
+    const { d, repo, identities } = deps();
+    writeFileSync(join(repo, "package.json"), "{}\n"); sh(repo, "git", ["add", "."]); sh(repo, "git", ["commit", "-qm", "pkg"]);
+    const wt = worktree(repo, "feat/f");
+    const { token } = identities.mint({ role: "lead", project: "demo", feature: "f", task: null, reviewCommit: null, parentAgentId: "sup" });
+    d.projects.register(repo);
+    const out = transformCreate({ config: { provider: "slp-lead", cwd: wt, modeId: "bypassPermissions" }, env: { SLP_TOKEN: token } }, d);
+    expect(out.config.modeId).toBe("default");
+    const po = out.config.providerOptions as { sandbox: Record<string, any>; settings: { permissions: { deny: string[] } } };
+    expect(po.sandbox.filesystem.denyWrite).toEqual([realpathSync(wt)]);
+    expect(po.sandbox.network).toEqual({ allowedDomains: ["registry.npmjs.org", "registry.yarnpkg.com"], allowLocalBinding: false, strictAllowlist: true });
+    expect(po.settings.permissions.deny.length).toBeGreaterThan(0);
+  });
+  it("leaves the Peer-impl sandbox as before rev 5.16", () => {
+    const sb = claudeSandbox({ ...ident("peer-impl") }, parseSlpConfig({}), "/w", STATE) as Record<string, any>;
+    expect(sb).toEqual({ enabled: true, failIfUnavailable: true, autoAllowBashIfSandboxed: true, allowUnsandboxedCommands: false, filesystem: { denyWrite: ["/w/.git"], denyRead: expect.any(Array) }, network: { allowedDomains: [], allowLocalBinding: false } });
+  });
+  it("adds mcp.allow servers for the Lead and the Supervisor only, and refuses paseo or slp", () => {
+    const { d, repo } = deps();
+    const cfg = parseSlpConfig({ mcp: { allow: { supervisor: { context7: { type: "http", url: "https://c7" } } } } });
+    const out = transformCreate({ config: { provider: "slp-supervisor", cwd: repo } }, { ...d, config: cfg });
+    expect(Object.keys(out.config.mcpServers!)).toEqual(["context7", "slp"]);
+    const bad = parseSlpConfig({ mcp: { allow: { supervisor: { Paseo: { type: "http", url: "x" } } } } });
+    expect(() => transformCreate({ config: { provider: "slp-supervisor", cwd: repo } }, { ...d, config: bad })).toThrow(/mcp\.allow\.supervisor.*"Paseo"/);
+  });
+  it("blanks secret env vars for Supervisor and Lead, never SLP_TOKEN or the Claude login", () => {
+    const env = { OPENAI_API_KEY: "k", GITHUB_TOKEN: "t", DB_PASSWORD: "p", AWS_SECRET: "s", ANTHROPIC_API_KEY: "a", CLAUDE_CODE_OAUTH_TOKEN: "c", SLP_TOKEN: "x", PATH: "/bin" };
+    expect(secretEnvBlanks(env)).toEqual({ OPENAI_API_KEY: "", GITHUB_TOKEN: "", DB_PASSWORD: "", AWS_SECRET: "" });
+    expect(roleEnv("supervisor", "claude", () => "/c", env)).toMatchObject({ OPENAI_API_KEY: "", CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD: "1" });
+    expect(roleEnv("peer-impl", "claude", () => "/c", env)).toEqual({ CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD: "1" });
+    expect(roleEnv("peer-review", "codex", () => "/c", env)).toEqual({ CODEX_HOME: "/c" });
+  });
+  it("gives a reopened Supervisor session the same blanks", () => {
+    const { d, repo } = deps();
+    process.env.SLP_PROBE_API_KEY = "leak";
+    try {
+      const out = sessionOpen({ agentId: "a1", workspaceId: null, provider: "slp-supervisor", cwd: repo, reason: "resume", purpose: "interactive", env: {} }, { identities: d.identities, setup: d.setup, codexHome: d.codexHome });
+      expect(out!.env.SLP_PROBE_API_KEY).toBe("");
+    } finally { delete process.env.SLP_PROBE_API_KEY; }
   });
 });

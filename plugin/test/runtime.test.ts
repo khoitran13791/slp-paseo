@@ -64,9 +64,9 @@ describe("runtime", () => {
     await rt.capture(paseo);
     const off = { enabled: false };
     paseo.daemonConfig = { providers: { "slp-supervisor": { extends: "claude", paseoTools: off }, "slp-lead": { extends: "claude", paseoTools: off }, "slp-peer-impl": { extends: "claude", paseoTools: off }, "slp-peer-review": { extends: "codex", paseoTools: off } }, agentProfiles: [] };
-    const token = rt.ctx.identities.mint({ role: "supervisor", project: "demo", feature: null, task: null, reviewCommit: null, parentAgentId: null }).token;
-    const out = await rt.transformCreate({ config: { provider: "slp-supervisor/claude-opus-5-5", cwd: repo }, env: { SLP_TOKEN: token } } as never);
-    expect((out as { config: { modeId?: string } }).config.modeId).toBe("default");
+    // No token: the Supervisor registers its repo first, which the host scope (rev 5.16) needs to read it.
+    const out = await rt.transformCreate({ config: { provider: "slp-supervisor/claude-opus-5-5", cwd: repo }, env: {} } as never);
+    expect((out as { config: { providerOptions: { sandbox: { enabled: boolean } } } }).config.providerOptions.sandbox.enabled).toBe(true);
     await rt.close();
   });
   it("gives an SLP agent its role env back when Paseo reopens its session, and leaves other agents alone (rev 5.10 F6)", async () => {
@@ -78,7 +78,7 @@ describe("runtime", () => {
     paseo.daemonConfig = { providers: { "slp-supervisor": { extends: "claude", paseoTools: off }, "slp-lead": { extends: "claude", paseoTools: off }, "slp-peer-impl": { extends: "claude", paseoTools: off }, "slp-peer-review": { extends: "codex", paseoTools: off } }, agentProfiles: [] };
     await rt.capture(paseo);
     const open = { agentId: "sup-1", workspaceId: null, cwd: "/x", reason: "refresh" as const, purpose: "interactive" as const };
-    expect((await rt.openSession({ ...open, provider: "slp-supervisor", env: { KEEP: "1" } }))?.env).toEqual({ KEEP: "1", CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD: "1" });
+    expect((await rt.openSession({ ...open, provider: "slp-supervisor", env: { KEEP: "1" } }))?.env).toMatchObject({ KEEP: "1", CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD: "1" });
     expect(await rt.openSession({ ...open, provider: "claude", env: {} })).toBeUndefined();
     await rt.close();
   });

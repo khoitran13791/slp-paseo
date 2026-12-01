@@ -1,7 +1,7 @@
 import { chmodSync, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { addWorktree, changedFiles, commitAll, commitTrailer, currentBranch, filesOutside, git, headOf, hookFile, hooksDir, isProtectedPath, isSensitivePath, mergeNoHooks, nestedRepos, NoChangesError, removeWorktree, resolveBaseBranch, startMerge, trackedChanges, trustRepo, unsafeGitDrivers, UntrustedGitDirError } from "../server/git";
+import { addWorktree, changedFiles, commitAll, commitTrailer, currentBranch, filesOutside, git, headOf, hookFile, hooksDir, isProtectedPath, isSensitivePath, mergeNoHooks, nestedRepos, NoChangesError, protectedPathsIn, removeWorktree, resolveBaseBranch, secretFilesIn, startMerge, trackedChanges, trustRepo, unsafeGitDrivers, UntrustedGitDirError } from "../server/git";
 import { initRepo, sh, tmpDir } from "./helpers";
 
 function withHusky(repo: string, marker: string): void {
@@ -313,5 +313,28 @@ describe("resolveBaseBranch (rev 5.11)", () => {
   it("names what it tried when no branch fits", () => {
     const { r } = withRemote();
     expect(() => resolveBaseBranch(r, "origin")).toThrow(/tried origin\/HEAD, the upstream of the current branch, origin\/main and origin\/master/);
+  });
+});
+
+describe("rev 5.16: secrets and protected paths", () => {
+  it("treats .env templates as committable and every other .env file as secret", () => {
+    for (const p of [".env.example", "web/.env.sample", ".env.template"]) expect(isSensitivePath(p)).toBe(false);
+    for (const p of [".env", ".env.local", "web/.env.production", "key.pem", "id_ed25519"]) expect(isSensitivePath(p)).toBe(true);
+  });
+  it("finds secret files whether tracked, untracked or ignored, without walking ignored folders", () => {
+    const repo = initRepo(); trustRepo(repo);
+    writeFileSync(join(repo, ".gitignore"), ".env\nnode_modules/\n");
+    writeFileSync(join(repo, ".env"), "K=1\n");
+    writeFileSync(join(repo, ".env.example"), "K=\n");
+    mkdirSync(join(repo, "web")); writeFileSync(join(repo, "web", ".env.local"), "K=2\n");
+    mkdirSync(join(repo, "node_modules", "x"), { recursive: true }); writeFileSync(join(repo, "node_modules", "x", ".env"), "K=3\n");
+    sh(repo, "git", ["add", ".gitignore", ".env.example"]); sh(repo, "git", ["commit", "-qm", "c"]);
+    expect(secretFilesIn(repo).sort()).toEqual([join(repo, ".env"), join(repo, "web", ".env.local")]);
+  });
+  it("lists the protected paths: the fixed ones at the root, the hooks dir, and deeper ones found in tracked files", () => {
+    const root = "/r";
+    const out = protectedPathsIn(root, ["pkg/a/.claude/settings.json", "tools/.mcp.json", "src/x.ts"], ".husky");
+    expect(out).toEqual(expect.arrayContaining(["/r/.husky", "/r/.githooks", "/r/.claude", "/r/.codex", "/r/paseo.json", "/r/.mcp.json", "/r/pkg/a/.claude", "/r/tools/.mcp.json"]));
+    expect(out).not.toContain("/r/src/x.ts");
   });
 });

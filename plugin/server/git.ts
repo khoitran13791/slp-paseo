@@ -85,7 +85,33 @@ export function nestedRepos(worktree: string): string[] {
 }
 
 const SENSITIVE = [/^\.env(\..*)?$/, /\.pem$/, /\.key$/, /^id_(rsa|ed25519|ecdsa)(\.pub)?$/, /\.p12$/, /^credentials\.json$/];
-export const isSensitivePath = (p: string): boolean => SENSITIVE.some((re) => re.test(basename(p)));
+/** Rev 5.16: env templates hold no secret and are host chores the human wants committed. */
+const ENV_TEMPLATE = /^\.env\.(example|sample|template)$/;
+export const isSensitivePath = (p: string): boolean => {
+  const b = basename(p);
+  return !ENV_TEMPLATE.test(b) && SENSITIVE.some((re) => re.test(b));
+};
+
+/** Secret files present now, tracked, untracked or ignored; --directory keeps an ignored folder (node_modules/) as one entry, unwalked. */
+export function secretFilesIn(root: string): string[] {
+  const list = (args: string[]) => git(root, ["ls-files", "-z", ...args]).stdout.split("\0").filter((p) => p && !p.endsWith("/"));
+  const all = new Set([...list([]), ...list(["--others", "--exclude-standard"]), ...list(["--others", "--ignored", "--exclude-standard", "--directory"])]);
+  return [...all].filter(isSensitivePath).map((p) => join(root, p));
+}
+
+const PROTECTED_DIRS = [".husky", ".githooks", ".claude", ".codex"];
+const PROTECTED_FILES = ["paseo.json", ".mcp.json"];
+/** Absolute protected paths for a sandbox's denyWrite: the fixed names at the root (present or not), the hooks dir, and deeper ones among `files`. */
+export function protectedPathsIn(root: string, files: readonly string[], hookDir: string | null): string[] {
+  const out = new Set([...PROTECTED_DIRS, ...PROTECTED_FILES, ...(hookDir && hookDir !== "." ? [hookDir] : [])].map((p) => join(root, p)));
+  for (const f of files) {
+    const segs = f.split("/");
+    const i = segs.findIndex((s) => PROTECTED_DIRS.includes(s.toLowerCase()));
+    if (i >= 0) out.add(join(root, ...segs.slice(0, i + 1)));
+    else if (PROTECTED_FILES.includes(segs[segs.length - 1]!.toLowerCase())) out.add(join(root, f));
+  }
+  return [...out];
+}
 
 /** Repo-relative core.hooksPath (husky: ".husky"); null when unset or absolute. Read without the hooksPath override. */
 export function hooksDir(cwd: string): string | null {

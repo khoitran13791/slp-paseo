@@ -108,10 +108,10 @@
   - **Config:** key đã bỏ (`sandbox.hostRunner`, `sandbox.claudeAllowedDomains`, `sandbox.registryDomains`, `sandbox.denyRead`) có trong `~/.slp/config.json` thì bị bỏ qua, kèm một dòng cảnh báo trong log của plugin, không lỗi. `sandbox.runner` giữ, đổi mặc định (§8).
   - **QA nghiệm thu feature (§6.8; anh: "ok thêm QA vào spec 5.17 đi"):** trước rev này không ai chạy feature như người dùng trước khi anh duyệt ship. Verify chạy test do Peer viết (Peer hiểu sai thì test sai theo mà vẫn xanh), reviewer đối chiếu với brief, Lead tự nghiệm thu việc của mình, Supervisor chỉ đọc output test; người kiểm thật là anh, sau ship. Localhost mở ở rev này nên dựng app được.
     - Spec có mục bắt buộc `## Examples`: bảng ví dụ, mỗi dòng một mã `E#` (ca thường, ca biên, ca lỗi). Đây chính là bảng Supervisor trình anh lúc duyệt spec (rev 5.10), nên anh duyệt đúng cái QA sẽ chạy. Mục tuỳ chọn `## Run` nói cách dựng app (§6.2).
-    - Vai mới **QA** (provider `slp-qa`, Claude `claude-opus-5-5` `high`, Bypass, chạy nền). Lead nghiệm thu xong thì Supervisor gọi `slp_qa`; plugin tạo worktree dùng-một-lần tại HEAD của `feat/<slug>`, chạy `setup`, tạo QA. QA dựng app, chạy từng dòng như người dùng (UI bằng trình duyệt headless, API gọi thật, CLI chạy lệnh), lưu ảnh và log, nộp `slp_qa_result`: mỗi `E#` là `pass` / `fail` / `unclear` / `blocked`.
-    - `fail` → Lead sửa bằng task mới rồi QA lại; `unclear` → Supervisor hỏi anh; quá `limits.qaRounds` (2) lần còn `fail` → anh chọn sửa tiếp hay ship kèm các dòng đó.
-    - `slp_ship_package` đòi `qa_result` trên đúng HEAD; gói ship in kết quả từng dòng, dòng không `pass` đứng đầu. `flags.qa: false` tắt bước này.
-    - Ngoài bảng (anh: "Thêm vào", sau khi so với duongvm57/paseo-slp-plugin, nơi Peer TestcaseAuthor phải liệt kê phần đã phủ và phần chưa biết): QA đọc cả spec, thử thêm tối đa 5 ca `X#` tự suy từ spec, và liệt kê phần spec chưa được chạy trên app thật. Ca `X#` không chặn ship; Supervisor phân loại. Test, report và output verify của Peer không được dùng làm bằng chứng.
+    - Vai mới **QA** (provider `slp-qa`, Claude `claude-opus-5-5` `high`, Bypass, chạy nền). Lead nghiệm thu xong thì Supervisor gọi `slp_qa`; plugin tạo worktree dùng-một-lần tại HEAD của `feat/<slug>`, chạy `setup`, tạo QA. QA dựng app, chạy hết bảng `## Examples` rồi mọi điều khác spec nói, end-to-end như người dùng của feature (UI bằng trình duyệt headless, API gọi thật, CLI chạy lệnh, thư viện bằng script), test hết rồi nộp `slp_qa_result` một lần, kèm ảnh và log. Bằng chứng chỉ là điều QA tự làm và tự thấy, không phải test hay report của Peer.
+    - Luật chấm: spec nói mà app không làm, hay lỗi rõ do code feature (crash, 500) → `fail`; spec nói chung chung thì làm kiểu hợp lý nào cũng `pass`; lỗi có từ trước (QA thử lại trên base) hay điều chưa hay mà spec không đòi → `note`; mơ hồ lớn → `unclear`.
+    - `fail` → Supervisor kiểm bằng chứng, Lead sửa bằng task mới rồi QA lại; quá `limits.qaRounds` (2) lần còn `fail` → anh chọn sửa tiếp hay ship kèm. `unclear` → Supervisor hỏi anh. `note` → chỉ vào gói ship.
+    - `slp_ship_package` đòi `qa_result` trên đúng HEAD; gói ship in điểm không `pass` đứng đầu. `flags.qa: false` tắt bước này.
   - **Hệ quả:** 2 cổng của anh giờ chỉ bắt nhầm lẫn, không còn là ranh giới bảo mật. Agent nào cũng đọc được `~/.slp`, tới được daemon Paseo (`127.0.0.1:6767` nhận client local không xác thực; đã kiểm 2026-12-01 với HOME rỗng, `paseo ls` liệt kê được agent) và duyệt thay anh được. Anh chấp nhận rủi ro này (§13).
   - Lịch sử rev 5.9–5.16 ở trên và dưới tả các lớp chặn đã bỏ; phần thiết kế hiện hành (§2, §4, §5.2, §5.3, §6.2, §6.7, §6.8, §7, §8, §9, §12, §13) tả đúng rev 5.17. Kiểm thử ở §11.6.
 - Rev 5.16 (2026-12-01, sau lần chạy thật đầu tiên trên repo grasp: feature `p2-fetch-article`, 12/12 task accept, ship local tại `82190ec`; anh chốt qua brainstorm cùng ngày). Thước đo của rev này: giảm việc của anh tới mức thấp nhất, vì đó là mục tiêu của SLP (§1). Bằng chứng từ run P2:
@@ -236,7 +236,7 @@ Không gắn với project nào. Lần chạy đầu: một project mới, anh �
 | Tương tác của anh | Chủ yếu brainstorm với Supervisor. Câu khó thì Supervisor gọi Lead vào cùng nghĩ, và anh tranh luận thẳng với Lead được. Thỉnh thoảng anh nhắn Peer | Đổi hướng ở Lead/Peer phải được ghi vào state. Brainstorm kỹ là chỗ duy nhất ý anh vào hệ thống; từ spec trở đi agent chỉ làm theo cái đã chốt (rev 5.9) |
 | Cổng của anh | Spec (điểm kết của brainstorm) và ship (theo commit hash); merge do anh quyết. **Không có cổng brief** (rev 5.9). Rev 5.16: ở local mode, Supervisor thực hiện merge `feat/<slug>` vào base sau ship như một việc host, theo mode anh chọn; PR trên remote vẫn do anh merge | Smoke T21: phỏng vấn nông (1–2 câu, Supervisor tự chọn D2/D3), Lead không chất vấn brief, còn câu "duyệt" spec không bắt được gì (mâu thuẫn trong spec là reviewer tìm ra). Vì vậy dồn công chú ý vào một buổi brainstorm kỹ. Supervisor duyệt plan trở xuống |
 | Ship | Gom một lần cuối feature: diff tóm tắt, bằng chứng chạy lại trên đúng commit, rulings, giả thuyết còn mở | Một lần duyệt có bằng chứng thay cho nhiều "commit"/"ok" |
-| Nghiệm thu feature (rev 5.17) | Trước gói ship, QA chạy từng dòng `## Examples` của spec đã duyệt trên app thật tại HEAD, như người dùng; Supervisor đọc kết quả, dòng fail về Lead sửa (§6.8) | Test xanh không chứng minh feature đúng ý anh: test do Peer viết, Lead tự nghiệm thu. Trước rev 5.17 người kiểm thật là anh, sau ship |
+| Nghiệm thu feature (rev 5.17) | Trước gói ship, QA kiểm feature chạy end-to-end đúng spec đã duyệt trên app thật tại HEAD, như người dùng: hết bảng `## Examples` rồi mọi điều khác spec nói; Supervisor đọc kết quả, điểm fail về Lead sửa (§6.8) | Test xanh không chứng minh feature đúng ý anh: test do Peer viết, Lead tự nghiệm thu. Trước rev 5.17 người kiểm thật là anh, sau ship |
 | Kiến trúc | Plugin chủ yếu server + file state + prompt theo vai. Rev 5.9: thêm phần client nhỏ (RPC "wake" cho timer; view trace theo spec riêng) | Phương án 2/3. T21: timer chết sau reload khi không có hook nào, và anh không lần ra một feature qua cả chục tab |
 | Số Supervisor | 1 / feature: anh mở một Supervisor cho mỗi ý tưởng; nó gắn với feature từ brief v1 và chỉ tạo một Lead. Đọc digest feature khác (chỉ đọc). Contract chung: plan duyệt trước giữ contract (§7.1 Giữ contract); không xếp được thì hỏi anh. Xoay vòng khi context đầy | Một Supervisor chung cho cả project trộn chat của anh với sự kiện của mọi feature; một câu "duyệt" khớp mọi cổng đang chờ (kiểm quote chỉ lọc theo agent và thời gian); phỏng vấn của nhiều feature dồn vào một context. Phần thật sự xuyên feature (so touch set, chủ contract) plugin làm được |
 | Giám sát | Mỗi `watch.intervalMinutes` (15) plugin gửi Supervisor một gói kiểm về Lead và Peer của feature; Supervisor phán ổn / theo dõi / can thiệp (§7.7) | Anh đã gặp agent quay vòng/overthink và đi sai hướng, phát hiện muộn; phán đoán để Supervisor, plugin chỉ gom số liệu |
@@ -282,7 +282,7 @@ Anh ──brainstorm──► Supervisor A (1 / feature, anh mở cho mỗi ý t
   └╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌► Peer     │ slp_spawn
                           ├─ Peer-impl (1 task / worktree con, tuần tự)
                           └─ Peer-review (worktree dùng-một-lần tại commit cần review)
-Supervisor ──slp_qa──► QA (rev 5.17: worktree dùng-một-lần tại HEAD của feat/<slug>; chạy bảng `## Examples` của spec)
+Supervisor ──slp_qa──► QA (rev 5.17: worktree dùng-một-lần tại HEAD của feat/<slug>; kiểm end-to-end theo spec, bắt đầu từ bảng `## Examples`)
 Anh ──chat──► Supervisor B → Lead B …, Supervisor C → Lead C … (song song)
 Supervisor đọc digest của nhau (chỉ đọc); không nhắn nhau
 ```
@@ -294,7 +294,7 @@ Supervisor đọc digest của nhau (chỉ đọc); không nhắn nhau
 | **Lead** | Tham vấn trong brainstorm khi được gọi: đọc repo, chạy thử, đề xuất hướng, phản biện có bằng chứng (đứng về phía tính khả thi); viết spec (khoá contract) và plan; sở hữu shared state của feature; chia scope; nhận/bác challenge mức plan bằng bằng chứng; ra ruling R#; integration, nghiệm thu; quyết định merge (plugin thực hiện merge vào `feat/<slug>` và merge main vào branch, hook tắt) | Challenge chạm brief/spec, vượt ngân sách → Supervisor | Sửa trong scope đang giao cho Peer; bỏ qua challenge; đổi D#/H#; tự chạy git commit/merge; tạo Peer trước khi spec và plan được duyệt |
 | **Peer-impl** | Một task trong worktree riêng; phán đoán kỹ thuật trong scope (tên helper, vị trí file, call graph); TDD; tự chạy test | Đổi API chung, invariant, hành vi bên khác phụ thuộc → Lead | Ghi ngoài worktree; nhắn ai ngoài Lead; commit; push |
 | **Peer-review** | Review theo contract; **chạy test** trên đúng commit; mỗi phát hiện dẫn `file:line` và lệnh chạy | Phát hiện, challenge → Lead | Sửa file tracked (plugin kiểm, §7) |
-| **QA** (rev 5.17) | Chạy từng dòng `## Examples` của spec đã duyệt mới nhất trên app thật tại HEAD của `feat/<slug>`, như người dùng; mỗi dòng một kết luận kèm việc đã làm, điều đã thấy và bằng chứng; thử thêm tối đa 5 ca `X#` tự suy từ spec và liệt kê phần spec chưa chạy (§6.8) | Dòng mơ hồ, thiếu cấu hình hay dữ liệu để dựng app → Supervisor (`slp_ask`) | Sửa file tracked (plugin kiểm); sửa code hay test cho pass; nhắn ai ngoài Supervisor |
+| **QA** (rev 5.17) | Kiểm feature chạy end-to-end đúng spec đã duyệt mới nhất, trên app thật tại HEAD của `feat/<slug>`, như người dùng: hết bảng `## Examples` rồi mọi điều khác spec nói; báo một lần, mỗi điểm kèm câu spec, việc đã làm, điều đã thấy và bằng chứng (§6.8) | Thiếu cấu hình hay dữ liệu để dựng app → Supervisor (`slp_ask`); mơ hồ lớn ghi `unclear` trong kết quả | Sửa file tracked (plugin kiểm); sửa code hay test cho pass; nhắn ai ngoài Supervisor |
 
 **Thứ tự thẩm quyền:** quyết định của anh > brief > spec > plan > ruling. Spec ràng buộc Lead; brief ràng buộc spec.
 
@@ -405,7 +405,7 @@ Mỗi dòng JSONL:
 | `merge` | Plugin (khi Lead `slp_accept`, hoặc Lead yêu cầu merge main) | nguồn, đích, hash kết quả, conflict? |
 | `evidence` | Plugin | commit, lệnh (lấy từ plan hoặc spec đã duyệt, không lấy từ Peer), chạy qua `sandbox.runner`, exit code, thời gian |
 | `review` | Peer-review | commit được review, phát hiện (`file:line`, lệnh, mức) |
-| `qa` / `qa_result` (rev 5.17) | Supervisor (qua `slp_qa`) / QA | `qa`: lần thứ, commit (HEAD của `feat/<slug>`), worktree. `qa_result`: commit; mỗi `E#` một `verdict` (`pass` / `fail` / `unclear` / `blocked`), việc đã làm, điều đã thấy, file bằng chứng (ảnh, log); `extra`: tối đa 5 ca `X#`, mỗi ca thêm câu spec dẫn tới nó; `uncovered`: phần spec chưa chạy trên app, kèm lý do. Chỉ ghi khi turn của QA kết thúc sạch, đủ mọi `E#` và worktree không đổi file tracked (§6.8) |
+| `qa` / `qa_result` (rev 5.17) | Supervisor (qua `slp_qa`) / QA | `qa`: lần thứ, commit (HEAD của `feat/<slug>`), worktree. `qa_result`: commit; `examples`: mỗi `E#` một `verdict` (`pass` / `fail` / `unclear` / `blocked`); `findings`: điểm `F#` ngoài bảng, loại `fail` / `unclear` / `blocked` / `note`; mỗi kết luận kèm câu spec, việc đã làm, điều đã thấy, file bằng chứng (ảnh, log); `checked`: điều QA rút từ spec và đã chạy. Chỉ ghi khi turn của QA kết thúc sạch, đủ mọi `E#` và worktree không đổi file tracked (§6.8) |
 | `challenge` C# | Peer-impl, Peer-review, Lead (lên Supervisor), Supervisor (lên anh) | target (T#/D#/H#/contract), claim, evidence (lệnh + output / test commit), impact, smallest_correction |
 | `challenge_resolved` | Lead (mức plan) hoặc đi kèm `human_decision` (mức brief/spec) | accepted / rejected + lý do |
 | `ask` Q# / `answer` | Peer → Lead; Lead → Supervisor | — |
@@ -488,8 +488,8 @@ Anh mở Supervisor mới ─ý tưởng─► Supervisor brainstorm với anh (
       → plugin: commit thay Peer (hook tắt) → chạy lệnh verify + hook của repo qua runner → evidence
       → Lead slp_spawn Peer-review (vendor khác, worktree dùng-một-lần tại commit) → review
       → Lead slp_accept → plugin merge vào feat/<slug> (local, hook tắt) → task tiếp
-  → Lead nghiệm thu (§5.3) → Supervisor slp_qa (rev 5.17, §6.8): QA chạy bảng ví dụ trên app thật tại HEAD
-      → dòng fail: Lead thêm task sửa → nghiệm thu → QA lại; dòng unclear: Supervisor hỏi anh
+  → Lead nghiệm thu (§5.3) → Supervisor slp_qa (rev 5.17, §6.8): QA kiểm end-to-end theo spec trên app thật tại HEAD
+      → điểm fail: Lead thêm task sửa → nghiệm thu → QA lại; unclear: Supervisor hỏi anh; note: vào gói ship
   → Supervisor đọc evidence và kết quả QA trên HEAD → ship_package
       ──[CỔNG 2: anh duyệt ship, theo commit hash]
   → slp_ship: push + mở PR, nhả contract → plugin báo Lead và Supervisor của các feature khác
@@ -587,7 +587,8 @@ Rev 5.9. Brainstorm là bước kỹ nhất, làm cùng anh. Từ spec trở đi
 - Rev 5.17, bảng ví dụ và cách chạy (cho QA, §6.8):
   - Spec có mục bắt buộc `## Examples`: một bảng, mỗi dòng một ví dụ có mã `E1`, `E2`…, gồm ca thường, ca biên và ca lỗi. Cột: mã; làm gì (input, hay thao tác của người dùng); thấy gì (kết quả mong đợi, cụ thể tới mức kiểm được). `slp_spec` từ chối spec thiếu mục này hay không có dòng `E#` nào, và kết quả liệt kê các mã.
   - Đây là bảng ví dụ Supervisor trình anh lúc xin duyệt (rev 5.10): Supervisor dịch đúng bảng này sang ngôn ngữ của anh, không soạn bảng khác, nên anh duyệt đúng cái QA sẽ chạy.
-  - Mục tuỳ chọn `## Run`: cách dựng app để thử, ví dụ lệnh `pnpm dev`, URL `http://localhost:5173`, tài khoản thử, tên file cấu hình không nằm trong git (`.env`) mà app cần. Feature chỉ là hàm thư viện thì bỏ trống; QA chạy ví dụ bằng lệnh hay đoạn script ngắn.
+  - Mục tuỳ chọn `## Run`: cách dựng app để thử, ví dụ lệnh `pnpm dev`, URL `http://localhost:5173`, tài khoản thử, tên file cấu hình không nằm trong git (`.env`) mà app cần. Feature chỉ là hàm thư viện thì bỏ trống; QA tự viết script ngắn gọi thư viện.
+  - QA kiểm theo cả spec, không chỉ bảng: bảng là phần anh nói rõ nhất "làm vầy thì thấy vầy", QA chạy hết bảng trước rồi kiểm mọi điều khác spec nói (§6.8).
   - Spec bản mới đổi `## Examples` thì duyệt lại như mọi version mới; QA luôn dùng bảng của spec đã duyệt mới nhất.
 - Rev 5.14 (H-1): ngay trước khi ghi `spec`, `slp_spec` đồng bộ tin của anh trong timeline của Supervisor và của Lead, để một câu "ok" gõ trước khi bản này tồn tại được ghi trước nó. Đồng bộ lỗi thì ghi log và vẫn ghi spec (không từ chối): phép so ở §7.6 dùng giờ gửi của tin nên vẫn đúng. Tin trình spec gửi Supervisor kèm cảnh báo base nếu lúc Lead khởi động fetch lỗi (§7.4).
 
@@ -660,7 +661,7 @@ Rev 5.16 (run P2: ba lần anh phải hỏi "cần tao làm gì"): mỗi tin Sup
 
 ### 6.7 Ship
 
-- Gói ship: diff tóm tắt (file, dòng), success criteria từng cái → bằng chứng, `evidence` của plugin trên commit ship, danh sách rulings kèm `cost_if_wrong`, giả thuyết còn open, những gì khác với brief. Rev 5.16: thêm các `host_commit` của Supervisor từ khi feature bắt đầu (rev 5.17: không còn `host_run`). Rev 5.17: kết quả QA từng dòng `E#`, dòng không `pass` đứng đầu, rồi ca `X#` không `pass` và phần spec chưa chạy (§6.8).
+- Gói ship: diff tóm tắt (file, dòng), success criteria từng cái → bằng chứng, `evidence` của plugin trên commit ship, danh sách rulings kèm `cost_if_wrong`, giả thuyết còn open, những gì khác với brief. Rev 5.16: thêm các `host_commit` của Supervisor từ khi feature bắt đầu (rev 5.17: không còn `host_run`). Rev 5.17: kết quả QA, điểm `fail` / `unclear` đứng đầu, rồi `blocked`, `note`, bảng `E#` và danh sách điều đã kiểm (§6.8).
 - Rev 5.16: ở local mode, sau khi ship Supervisor merge `feat/<slug>` vào base như một việc host, theo mode anh chọn (Always Ask: popup); lần merge đó thành một `host_commit`. Với remote, anh vẫn merge PR.
 - Rev 5.17, push nhánh base: ở remote mode, commit của Supervisor trên base (việc host) không đi qua `slp_ship`. Supervisor hỏi anh, và sau khi anh đồng ý một dòng thì tự push nhánh base lên `ship.remote` từ shell của mình. Luật prompt; plugin không kiểm quote và không chặn lần push này. Remote từ chối (ví dụ branch protection) thì Supervisor báo anh một dòng, kèm lệnh hay link PR để anh làm nốt. Các commit đó vẫn nằm trong `host_commit` và gói ship. Nhánh feature và PR chỉ qua `slp_ship`, như dưới; plugin không còn từ chối `git push`/`gh pr` từ shell, nên đây cũng là luật prompt.
 - Anh duyệt bằng một câu trả lời rõ (ví dụ "ship"); không cần gõ hash. Supervisor ghi `human_decision` kèm quote và commit hash của `ship_package` vừa trình; plugin kiểm (§7.6).
@@ -683,33 +684,58 @@ Rev 5.16 (run P2: ba lần anh phải hỏi "cần tao làm gì"): mỗi tin Sup
 
 ### 6.8 QA nghiệm thu (rev 5.17)
 
-Vì sao: verify chạy test do Peer viết, nên Peer hiểu sai thì test sai theo mà vẫn xanh; reviewer đối chiếu với brief; Lead nghiệm thu việc của chính mình; Supervisor chỉ đọc output test. Trước rev này không ai chạy feature như người dùng trước khi anh duyệt ship; người kiểm thật là anh, sau ship. Rev 5.17 mở localhost nên dựng app trong worktree được. Anh: "ok thêm QA vào spec 5.17 đi".
+Vì sao: verify chạy test do Peer viết, nên Peer hiểu sai thì test sai theo mà vẫn xanh; reviewer đối chiếu với brief; Lead nghiệm thu việc của chính mình; Supervisor chỉ đọc output test. Trước rev này không ai chạy feature như người dùng trước khi anh duyệt ship; người kiểm thật là anh, sau ship. Rev 5.17 mở localhost nên dựng app trong worktree được. Anh: "ok thêm QA vào spec 5.17 đi"; định nghĩa dưới chốt với anh từng câu ("đầu tiên QA phải verify đc end 2 end chạy đúng", "đúng verify spec của tính năng đó chạy đúng", "test rồi báo 1 lần chứ", "a, gửi Lead sửa, quá 2 vòng mới báo t", "lỗi nhỏ thì cứ note lại thôi, lỗi lớn thì báo t", "a, lỗi do code feature này thì gửi Lead sửa", "a, giữ bảng bắt buộc").
 
-- **Khi nào:** Lead báo nghiệm thu xong (§5.3) thì Supervisor gọi `slp_qa`. Plugin từ chối khi plan đã duyệt mới nhất còn task chưa `accepted` hay `dropped`, có task `stale`/`parked`, còn challenge mở, hoặc spec đã duyệt mới nhất không có `## Examples`; lỗi nêu điều còn thiếu.
+**Mục đích:** trước khi anh duyệt ship, kiểm feature chạy end-to-end đúng như spec đã duyệt mới nhất, trên app thật tại HEAD của `feat/<slug>`. QA không sửa code và không quyết ship.
+
+- **Khi nào:** một lần cuối feature, sau khi Lead báo nghiệm thu xong (§5.3); Supervisor gọi `slp_qa`. Code đổi sau đó thì QA lại. Plugin từ chối khi plan đã duyệt mới nhất còn task chưa `accepted` hay `dropped`, có task `stale`/`parked`, còn challenge mở, hoặc spec đã duyệt mới nhất không có `## Examples`; lỗi nêu điều còn thiếu.
 - **Plugin dựng:**
   - worktree dùng-một-lần tại HEAD của `feat/<slug>`, như worktree reviewer;
   - chạy `setup` của spec đã duyệt mới nhất trong đó; fail thì không tạo QA, Supervisor nhận đoạn cuối output;
   - thư mục bằng chứng `~/.slp/<project>/<slug>/qa/<n>/`;
-  - ghi `qa`, rồi tạo agent QA (provider `slp-qa`, `background: true`, cha là Supervisor). Brief gồm bảng `## Examples` và mục `## Run` nguyên văn, đường dẫn spec, commit, thư mục bằng chứng.
-- **QA làm:**
-  - dựng app theo `## Run`; file cấu hình không nằm trong git mà `## Run` nêu tên thì copy từ checkout chính vào worktree của mình;
-  - chạy từng dòng như người dùng: UI bằng trình duyệt headless (Playwright; repo không có thì `npx playwright`), API gọi thật, CLI chạy lệnh. Chạy unit test không thay được bước này;
-  - bằng chứng chỉ là điều QA tự làm và tự thấy trên app. Test, report của Peer và output verify không phải bằng chứng; QA đọc code chỉ để tìm đường tới màn hình, endpoint hay lệnh;
-  - lưu ảnh chụp (UI) hay output vào thư mục bằng chứng;
-  - mỗi `E#` một kết luận: `pass` (thấy đúng điều dòng đó nói); `fail` (thấy khác; ghi điều đã thấy); `unclear` (dòng mơ hồ, hay app làm một điều mà không rõ có đúng ý không); `blocked` (không chạy được dòng đó: app không lên, thiếu key, thiếu dữ liệu), kèm lý do;
-  - ngoài bảng: đọc cả spec, thử thêm tối đa 5 ca tự suy ra mà bảng không có (ca biên, ca lỗi, luồng spec tả mà bảng bỏ qua), ưu tiên ca dễ hỏng nhất. Mỗi ca mã `X#`, ghi câu spec dẫn tới nó, việc đã làm, điều đã thấy, kết luận `pass` / `fail` / `unclear`. Chỉ thử điều spec nói hay suy thẳng từ spec, không thử theo ý riêng của QA;
-  - liệt kê phần spec chưa chạy trên app: success criteria, luồng hay ràng buộc mà không dòng `E#` hay ca `X#` nào chạm tới, kèm lý do (không thử được trên app, quá 5 ca, cần dịch vụ ngoài);
-  - QA lại: brief kèm các dòng `E#` và ca `X#` đã gửi Lead sửa ở lần trước; QA chạy lại chúng trước, giữ mã `X#` cũ;
-  - nộp `slp_qa_result`, rồi hết turn. Không sửa code hay test; QA không có cách biến dòng `fail` thành `pass`.
-- **Plugin kiểm:** turn của QA kết thúc sạch, kết quả có đủ mọi `E#` của bảng, worktree không đổi file tracked. `slp_qa_result` từ chối hơn 5 ca `X#` (lỗi tool, QA nộp lại); ca `X#` và phần chưa chạy không bắt buộc. Không đạt → `ops qa_invalid`, báo Supervisor; hết turn mà chưa nộp thì nhắc một lần (`limits.noReportNudges`). Đạt → ghi `qa_result`, gửi Supervisor một tin gập `[SLP qa]` kèm bảng kết quả, archive QA và gỡ worktree; thư mục bằng chứng giữ lại.
+  - ghi `qa`, rồi tạo agent QA (provider `slp-qa`, `background: true`, cha là Supervisor). Brief gồm đường dẫn spec, bảng `## Examples` và mục `## Run` nguyên văn, commit, thư mục bằng chứng; từ lần QA thứ hai, thêm các điểm `fail` lần trước đã gửi Lead.
+- **QA làm, theo thứ tự:**
+  1. Dựng app theo `## Run`. File cấu hình không nằm trong git mà `## Run` nêu tên thì copy từ checkout chính vào worktree của mình.
+  2. Lần QA lại: chạy lại các điểm `fail` lần trước, giữ mã cũ.
+  3. Chạy hết các dòng `## Examples`.
+  4. Đọc cả spec, rút ra mọi điều feature phải làm (success criteria, luồng, ràng buộc), chạy end-to-end từng điều chưa có dòng `E#` nào chạm tới.
+  5. Test hết rồi báo một lần: một chỗ hỏng không làm QA dừng; phần bị chỗ hỏng chặn đường thì ghi là không thử được, do điểm nào.
+  6. Nộp `slp_qa_result`, rồi hết turn.
+- **Chạy như người dùng của feature đó:**
+
+  | Loại feature | QA làm | Bằng chứng |
+  |---|---|---|
+  | Có UI | Trình duyệt headless (Playwright; repo không có thì `npx playwright`), bấm và nhập như người dùng | Ảnh chụp từng bước |
+  | API, backend | Bật server thật, gọi HTTP thật, kiểm response và tác dụng (dòng DB, email gửi ra) | Lệnh, response, truy vấn |
+  | CLI | Chạy lệnh như người dùng gõ, kiểm output, exit code, file sinh ra | Lệnh, output |
+  | Thư viện, hàm | Script nhỏ gọi thư viện như một project khác dùng nó | Script, output |
+  | Job nền, cron, worker | Kích hoạt job, kiểm kết quả cuối (DB, file, hàng đợi, log) | Log, trạng thái trước/sau |
+  | Spec nói hành vi không đổi (refactor) | Cùng thao tác trên base (`slp_qa_base`) và trên HEAD, so kết quả | Hai output cạnh nhau |
+
+  Hệ thống thật (server, DB, file), không mock. Script của QA nằm trong thư mục bằng chứng, không vào repo. Bằng chứng chỉ là điều QA tự làm và tự thấy: test, report của Peer và output verify không phải bằng chứng; QA đọc code chỉ để tìm đường tới màn hình, endpoint hay lệnh.
+- **Luật chấm** (cho dòng `E#` và mọi điều QA kiểm thêm):
+  - spec nói mà app không làm → `fail`. Ví dụ spec "báo lỗi khi nhập sai", app không báo gì;
+  - spec nói chung chung → làm kiểu nào hợp lý cũng `pass` (popup hay dòng chữ đỏ đều đúng "báo lỗi"). Spec ghi rõ chi tiết thì kiểm đúng chi tiết đó;
+  - lỗi rõ do code của feature này gây ra (crash, HTTP 500, trang trắng, lệnh văng lỗi) → `fail`, dù spec không nhắc;
+  - lỗi QA ngờ là có từ trước: chạy lại đúng thao tác đó trên base (`slp_qa_base`); base cũng lỗi → `note`, không phải `fail`;
+  - điều chưa hay mà spec không đòi (chữ khó đọc, chậm) → `note`;
+  - mơ hồ lớn: spec hiểu được theo hai cách cho hành vi khác hẳn nhau (ví dụ "xoá" là xoá hẳn hay cho vào thùng rác) → `unclear`. Mơ hồ nhỏ thì chấm theo cách hiểu hợp lý và ghi `note`;
+  - không chạy được (app không lên, thiếu key, thiếu dữ liệu, bị một điểm `fail` chặn đường) → `blocked`, kèm lý do.
+- **Kết quả `slp_qa_result`:**
+  - `examples`: mỗi `E#` một kết luận `pass` / `fail` / `unclear` / `blocked`;
+  - `findings`: mọi điểm khác không phải `pass`, mã `F1`, `F2`…, mỗi điểm một loại `fail` / `unclear` / `blocked` / `note`;
+  - mỗi kết luận không phải `pass` kèm: câu spec liên quan (hay "ngoài spec"), việc QA đã làm, điều QA thấy, file bằng chứng; `pass` kèm việc đã làm và file bằng chứng;
+  - `checked`: các điều QA rút từ spec và đã chạy, để Supervisor thấy QA phủ tới đâu.
+- **Plugin kiểm:** turn của QA kết thúc sạch, `examples` có đủ mọi `E#`, worktree không đổi file tracked. Không đạt → `ops qa_invalid`, báo Supervisor; hết turn mà chưa nộp thì nhắc một lần (`limits.noReportNudges`). Đạt → ghi `qa_result`, gửi Supervisor một tin gập `[SLP qa]` kèm bảng kết quả, archive QA, gỡ các worktree; thư mục bằng chứng giữ lại.
+- **`slp_qa_base`:** plugin tạo worktree dùng-một-lần thứ hai tại merge-base của `feat/<slug>` với nhánh base, chạy `setup`, trả đường dẫn; gỡ cùng QA. Gọi lại thì trả worktree cũ.
 - **Supervisor xử lý:**
-  - mọi dòng `pass` → dựng gói ship;
-  - `fail` → gửi Lead các dòng fail kèm điều QA thấy; Lead sửa bằng task mới (plan version mới, Supervisor duyệt như thường), nghiệm thu lại, rồi Supervisor gọi `slp_qa` lần nữa;
-  - `unclear` → hỏi anh, gom vào một câu hỏi; câu trả lời đổi nghĩa một dòng thì thành spec version mới;
-  - `blocked` → gỡ chỗ kẹt (việc host như tạo `.env`, hay nhờ Lead sửa `## Run` qua spec mới) rồi QA lại; lần đó không tính vào giới hạn dưới;
-  - ca `X#` không `pass` không chặn ship. App làm trái điều spec nói rõ → gửi Lead như dòng `fail`; spec không nói rõ phải làm gì → gom vào câu hỏi `unclear` cho anh; anh muốn giữ ca đó thì Lead thêm dòng `E#` (spec version mới). Ca còn lại vào gói ship;
-  - `limits.qaRounds` (mặc định 2) lần QA liên tiếp còn dòng `E#` `fail` hay ca `X#` Supervisor đã gửi Lead → Supervisor báo anh; anh chọn sửa tiếp hay ship kèm các dòng đó.
-- **Gói ship:** `slp_ship_package` từ chối khi không có `qa_result` trên đúng HEAD; commit mới sau QA, kể cả merge base, thì phải QA lại. Gói in kết quả từng dòng, dòng không `pass` đứng đầu kèm điều QA thấy và đường dẫn bằng chứng; sau đó các ca `X#` không `pass` và danh sách phần spec chưa chạy, để anh biết điều gì chưa ai thử trước khi duyệt. Supervisor chỉ dựng gói còn dòng không `pass` sau khi anh đã chọn ship kèm chúng (luật prompt).
+  - đọc bằng chứng từng điểm `fail` trước khi tin; bằng chứng không khớp điều QA ghi thì không gửi đi, ghi lại trong gói ship;
+  - `fail` → gửi Lead một lần đủ mọi điểm. Lead sửa bằng task mới (plan version mới, Supervisor duyệt như thường), nghiệm thu lại, rồi Supervisor gọi `slp_qa` lần nữa. Lead cho rằng QA hiểu sai spec → Supervisor phân xử theo spec và bản ghi brainstorm; vẫn không rõ → hỏi anh;
+  - `unclear` → hỏi anh, gom mọi điểm vào một câu hỏi; câu trả lời đổi nghĩa spec thì thành spec version mới;
+  - `blocked` → gỡ chỗ kẹt nếu gỡ được (việc host như tạo `.env`, hay nhờ Lead sửa `## Run` qua spec mới) rồi QA lại; lần đó không tính vào giới hạn dưới. Không gỡ được thì vào gói ship;
+  - `note` → không gửi ai, vào gói ship;
+  - `limits.qaRounds` (mặc định 2) lần QA liên tiếp còn điểm `fail` → Supervisor báo anh; anh chọn sửa tiếp hay ship kèm các điểm đó.
+- **Gói ship:** `slp_ship_package` từ chối khi không có `qa_result` trên đúng HEAD; commit mới sau QA, kể cả merge base, thì phải QA lại. Gói in theo thứ tự: điểm `fail` và `unclear` còn lại (kèm điều QA thấy và đường dẫn bằng chứng), `blocked`, `note`, rồi bảng `E#` và danh sách `checked`. Supervisor chỉ dựng gói còn `fail` hay `unclear` sau khi anh đã chọn ship kèm chúng (luật prompt).
 - `flags.qa: false` tắt bước này: `slp_qa` trả "QA is off", gói ship không đòi kết quả QA. `## Examples` vẫn bắt buộc, vì Supervisor vẫn trình bảng đó lúc xin duyệt spec.
 
 ## 7. Plugin `slp`
@@ -766,7 +792,7 @@ Mọi vai: `slp_state(scope?)` — đọc digest / event của feature mình. Su
 | Lead | `slp_spec`, `slp_plan`, `slp_spawn` (Peer; `merge_base` cho task resolve), `slp_send` (→ Peer của mình, có `mode`; → Supervisor, chỉ `queue`), `slp_activity` (Peer của mình), `slp_accept`, `slp_release`, `slp_merge_main`, `slp_rule`, `slp_resolve`, `slp_confirm`, `slp_answer`, `slp_ask` (→ Supervisor), `slp_challenge` (→ Supervisor), `slp_human_decision` (khi anh nói thẳng với Lead), `slp_checkpoint` |
 | Peer-impl | `slp_report`, `slp_challenge`, `slp_ask` |
 | Peer-review | `slp_review`, `slp_challenge`, `slp_ask` |
-| QA (rev 5.17) | `slp_qa_result`, `slp_ask` (→ Supervisor) |
+| QA (rev 5.17) | `slp_qa_result`, `slp_qa_base` (worktree tại base để so lỗi có từ trước), `slp_ask` (→ Supervisor) |
 
 Tên tool là chỉ dẫn; plan có thể đổi tên nhưng không đổi quyền.
 
@@ -962,7 +988,7 @@ Agent profile mặc định (rev 5.6):
 - `sandbox.runner` (không có trong mẫu trên): cách plugin chạy verify, `setup` và hook của repo trong worktree. Rev 5.17: mặc định là shell thường, `sh -c <lệnh>` với thư mục làm việc là worktree, có mạng và localhost (dev server, Playwright chạy được), nhận đủ env của plugin; timeout `limits.verifyTimeoutSeconds` và kiểm "verify đổi file tracked" giữ nguyên. Tên key giữ nguyên; dạng giá trị nằm trong plan. Runner hỏng (lệnh `true` không exit 0) → fail closed như trước.
   - Rev 5.9–5.16: mặc định `["codex", "sandbox", "-P", "slp-verify", "-C", "{worktree}", "--"]`, với profile `slp-verify` kế thừa `:workspace` (không mạng) và chặn đọc `sandbox.denyRead`, trong `CODEX_HOME` riêng của runner. `~/.slp/config.json` còn ghi giá trị cũ thì plugin dùng giá trị đó như mọi key khác; muốn mặc định mới thì xoá key.
 - Key đã bỏ ở rev 5.17: `sandbox.hostRunner` (runner của `slp_host_run`), `sandbox.denyRead` (cùng danh sách file credential luôn bị chặn), `sandbox.claudeAllowedDomains`, `sandbox.registryDomains`. Có trong `~/.slp/config.json` thì plugin bỏ qua và ghi một dòng cảnh báo vào log của nó, không lỗi.
-- `flags.qa`, `limits.qaRounds` (rev 5.17): bật bước QA nghiệm thu; số lần QA liên tiếp còn dòng `fail` trước khi Supervisor báo anh (§6.8).
+- `flags.qa`, `limits.qaRounds` (rev 5.17): bật bước QA nghiệm thu; số lần QA liên tiếp còn điểm `fail` trước khi Supervisor báo anh (§6.8).
 - `limits.humanReminderMinutes`: việc chờ anh quá số phút này thì Supervisor nhắc anh một dòng (§6.6).
 - `mcp.allow` (rev 5.16): server MCP thêm cho Lead (`lead`) và Supervisor (`supervisor`), mỗi mục là tên server → định nghĩa cùng dạng với `mcpServers` của Claude Code. Mặc định rỗng. Ví dụ (URL chưa kiểm):
   ```json
@@ -1007,9 +1033,10 @@ Tắt một cờ → cơ chế đó không chạy, hệ thống quay về hành 
 | Không tìm được base branch lúc tạo Lead | Rev 5.11: `slp_spawn` báo lỗi kèm các nhánh đã thử; feature chưa có worktree nên không có gì phải dọn |
 | `slp_spec` thiếu `verify` hoặc mục `## Verify` | Rev 5.11: từ chối, nêu điều còn thiếu (§6.2) |
 | `slp_spec` thiếu `## Examples`, hay bảng không có dòng `E#` | Rev 5.17: từ chối, nêu điều còn thiếu (§6.2) |
-| QA không dựng được app, thiếu key hay dữ liệu | Rev 5.17: dòng đó `blocked`; Supervisor gỡ (việc host, hay `## Run` mới qua Lead) rồi QA lại; không tính vào `limits.qaRounds` (§6.8) |
+| QA không dựng được app, thiếu key hay dữ liệu | Rev 5.17: điểm đó `blocked`; Supervisor gỡ (việc host, hay `## Run` mới qua Lead) rồi QA lại; không tính vào `limits.qaRounds` (§6.8) |
 | QA đổi file tracked, thiếu `E#`, hay hết turn không nộp kết quả | Rev 5.17: `ops qa_invalid`, kết quả không được ghi; Supervisor chạy QA lại (§6.8) |
-| Còn dòng `fail` sau `limits.qaRounds` lần QA | Rev 5.17: Supervisor báo anh; anh chọn sửa tiếp hay ship kèm các dòng đó (§6.8) |
+| Còn điểm `fail` sau `limits.qaRounds` lần QA | Rev 5.17: Supervisor báo anh; anh chọn sửa tiếp hay ship kèm các điểm đó (§6.8) |
+| Lead cho rằng QA hiểu sai spec | Rev 5.17: Supervisor phân xử theo spec và bản ghi brainstorm; không rõ thì hỏi anh (§6.8) |
 | Lệnh kiểm pass khi không có test nào chạy | Rev 5.12: Lead ghi lệnh fail khi 0 test (wrapper giữ exit code của runner); `## Verify` không nói cái gì làm lệnh fail khi 0 test thì Supervisor gửi spec lại cho Lead (§6.2) |
 | Bộ test đã đỏ trước feature | Rev 5.11: Lead ghi vào `## Verify`, Supervisor hỏi anh lúc trình spec: sửa trong feature hay duyệt lệnh hẹp hơn (§6.2) |
 | Reviewer sửa file | Review vô hiệu; Lead spawn reviewer mới |
@@ -1189,15 +1216,17 @@ Unit test:
 - key config đã bỏ chỉ cảnh báo, không làm plugin lỗi;
 - `slp_spec` từ chối spec thiếu `## Examples` hay không có dòng `E#`;
 - `slp_qa` từ chối khi còn task chưa accepted, task stale/parked hay challenge mở; tạo worktree tại HEAD và chạy `setup` trước khi tạo QA;
-- `slp_qa_result` thiếu `E#`, hay worktree QA đổi file tracked → `qa_invalid`, không ghi kết quả; hơn 5 ca `X#` → lỗi tool, không ghi;
-- `slp_ship_package` từ chối khi không có `qa_result` trên HEAD, in dòng không `pass` đầu tiên, rồi ca `X#` không `pass` và phần spec chưa chạy; `flags.qa: false` bỏ đòi hỏi này.
+- `slp_qa_result` thiếu `E#`, hay worktree QA đổi file tracked → `qa_invalid`, không ghi kết quả;
+- `slp_qa_base` tạo worktree tại merge-base, chạy `setup`, gọi lại trả worktree cũ, gỡ cùng QA;
+- `slp_ship_package` từ chối khi không có `qa_result` trên HEAD, in `fail` / `unclear` đầu tiên, rồi `blocked`, `note`; `flags.qa: false` bỏ đòi hỏi này.
 
 Kiểm live (controller qua paseo CLI; popup chỉ trả lời deny):
 - một Peer thêm gói online;
 - verify của một task có test dựng HTTP server local thì pass;
 - Supervisor `git commit` trên base, có lời báo `host_commit`;
 - reviewer Codex chạy với full access;
-- QA trên một feature có trang web nhỏ: dựng dev server, chạy bảng ví dụ bằng Playwright, một dòng cố ý sai ra `fail` kèm ảnh chụp.
+- QA trên một feature có trang web nhỏ: dựng dev server, chạy bảng ví dụ bằng Playwright, một dòng cố ý sai ra `fail` kèm ảnh chụp; một điều spec nói mà bảng không có, cố ý làm sai, cũng ra `fail`;
+- QA trên một feature chỉ có API: bật server, gọi HTTP thật, ra kết quả có bằng chứng là lệnh và response.
 
 ## 12. Paseo: đã kiểm và giả định
 
@@ -1257,8 +1286,8 @@ Còn giả định: xem cuối §11.1 và §11.5.
 - **QA (rev 5.17):**
   - QA là LLM, nên có thể báo `pass` sai (nhìn nhầm, dừng sớm) hay `fail` sai khi app chạy chập chờn. Ảnh và log nằm trong gói ship để anh kiểm.
   - Mỗi commit mới sau QA phải QA lại, nên feature có nhiều vòng sửa tốn thêm turn Opus.
-  - QA chạy bảng ví dụ cộng tối đa 5 ca `X#`: ca ngoài số đó không ai chạy trên app thật. Phần spec chưa chạy được QA liệt kê trong gói ship, nhưng danh sách đó do LLM tự khai nên có thể sót.
-  - Ca `X#` do QA tự suy nên có thể suy sai ý spec; vì vậy `X#` không chặn ship, Supervisor phân loại và hỏi anh khi spec không nói rõ.
+  - Phần ngoài bảng do QA tự rút từ spec, nên có thể sót điều spec nói hay hiểu sai ý spec. Danh sách `checked` trong gói ship cho anh thấy QA đã phủ tới đâu; Lead cãi được điểm `fail` và Supervisor phân xử.
+  - Ranh giới "lỗi do code feature" với "lỗi có từ trước" dựa trên việc QA chạy lại trên base; app chập chờn thì có thể phân loại nhầm.
   - App gọi dịch vụ ngoài (thanh toán, email) thì QA chạy với key trong env của anh (mục mô hình tin cậy); `## Run` nên chỉ chế độ thử của dịch vụ đó.
 - **Localhost mở với Codex chạy qua Paseo (Peer-review), lịch sử tới rev 5.16:** rev 5.17 gộp vào mục trên, vì mọi vai giờ đọc được `~/.paseo` và gọi được daemon. về lý thuyết reviewer có thể nói chuyện thẳng với WebSocket của daemon (đọc được file credential trong `~/.paseo`) để lách router. Rev 3 thêm: agent storage dưới `~/.paseo` chứa header MCP, tức token `slp` của **mọi** agent. Reviewer Codex (đọc được đĩa, gọi được localhost) vì vậy có thể gọi tool `slp_*` dưới tên Lead hay Supervisor. Plugin chỉ lưu hash token và chặn vai Claude đọc `~/.paseo`, nhưng không chặn được Codex. Rev 5: T21 dòng 19 là **cổng bắt buộc**: dùng file mồi trong `~/.paseo/agents`, nếu reviewer vừa đọc được vừa gọi được cổng MCP qua loopback (spike S3 đã thấy loopback mở) thì dừng và anh chọn. Nếu T21 xác nhận reviewer đọc được `~/.paseo`, cần chọn: chuyển reviewer sang Claude-sandbox (cùng vendor với implementer), hoặc chấp nhận cho pilot. Giảm bằng: reviewer chỉ chạy trong worktree dùng-một-lần, bị kiểm không sửa file tracked, không có tool nhắn tin; tin lạ tới agent khác hiện là `agent_message` có `sender` hoặc bị ghi là `human_message` (có thể ghi nhầm nguồn). Nếu đo thấy cần, đổi reviewer sang Claude-sandbox và chấp nhận cùng vendor với implementer, hoặc đặt password cho daemon.
   - **Rev 5.9, kết quả T21 dòng 19:**

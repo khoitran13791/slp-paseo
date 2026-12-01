@@ -1,8 +1,8 @@
 import { createHash } from "node:crypto";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { codeThePluginRuns, ensureCodexHome, ensureHostRunnerHome, ensureRunnerHome, findSuperpowersDir, sessionOpen, transformCreate, type CreateRequest, type SessionOpenRequest } from "./agentConfig";
-import { denyReadPaths, loadSlpConfig, slpHome, type SlpConfig } from "./config";
+import { codeThePluginRuns, ensureCodexHome, LEGACY_HOST_RUNNER, ensureHostRunnerHome, ensureRunnerHome, findSuperpowersDir, sessionOpen, transformCreate, type CreateRequest, type SessionOpenRequest } from "./agentConfig";
+import { loadSlpConfig, slpHome, type SlpConfig } from "./config";
 import type { Ctx, PaseoLike } from "./context";
 import { onClosedSendFailed, reconcile, tick } from "./hooks";
 import { SeenIds, TimelineMarks } from "./human";
@@ -30,8 +30,8 @@ export function createRuntime(): Runtime {
   let setupPromise: Promise<RoleSetup> | null = null;
   const worktreeRoot = process.env.SLP_WORKTREES ?? join(homedir(), ".slp-worktrees");
   const stateDirs = [home, process.env.PASEO_HOME ?? join(homedir(), ".paseo")]; // SLP worktrees live in ~/.slp-worktrees, outside both
-  const denyRead = [...new Set([...stateDirs, ...denyReadPaths(config)])];
-  const run = makeRunSandboxed({ CODEX_HOME: ensureRunnerHome(join(home, "codex-runner"), denyRead) });
+  // An older config.json may still name codex sandbox -P slp-verify as the runner; its profile keeps the state dirs denied.
+  const run = makeRunSandboxed(config.sandbox.runner[0] === "codex" ? { CODEX_HOME: ensureRunnerHome(join(home, "codex-runner"), stateDirs) } : {});
   const claudePluginDir = config.runtime.claudePluginDir ?? findSuperpowersDir(process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), ".claude"));
   if (!claudePluginDir) console.error("[slp] Superpowers not found in Claude Code's plugin cache; Claude roles start without it. Set runtime.claudePluginDir in ~/.slp/config.json.");
   const identities = new IdentityRegistry(join(home, "identities.json"));
@@ -53,7 +53,7 @@ export function createRuntime(): Runtime {
     run, hostRun: (cwd, command, timeoutSec) => {
       // One profile per repo (it lists that repo's hook and config paths), so two features on different repos do not race on one file.
       const dir = join(home, "codex-host", createHash("sha256").update(cwd).digest("hex").slice(0, 12));
-      return makeRunSandboxed({ CODEX_HOME: ensureHostRunnerHome(dir, stateDirs, worktreeRoot, cwd, codeThePluginRuns(config)) }, { inheritEnv: true })(config.sandbox.hostRunner, cwd, command, timeoutSec);
+      return makeRunSandboxed({ CODEX_HOME: ensureHostRunnerHome(dir, stateDirs, worktreeRoot, cwd, codeThePluginRuns(config)) })(LEGACY_HOST_RUNNER, cwd, command, timeoutSec);
     }, now: () => new Date(), toolCalls: new Map(), turnStarts: new Map(), flags: { checkpointAsked: new Set(), challengeNudged: new Set(), humanReminded: new Set() }, stateDirs, worktreeRoot,
     pendingPermissions: new Map(), log: (message, error) => console.error(`[slp] ${message}`, error ?? ""),
     refreshSetup,
@@ -85,7 +85,7 @@ export function createRuntime(): Runtime {
     void setupPromise.then(() => { if (!reconciled) { reconciled = true; return reconcile(ctx); } }).catch((e) => console.error("[slp] reconcile failed", e));
   }
 
-  const codexHome = () => ensureCodexHome(join(home, "codex-home"), process.env.CODEX_HOME ?? join(homedir(), ".codex"), denyRead);
+  const codexHome = () => ensureCodexHome(join(home, "codex-home"), process.env.CODEX_HOME ?? join(homedir(), ".codex"), stateDirs);
 
   return {
     ctx, capture,

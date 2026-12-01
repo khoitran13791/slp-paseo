@@ -119,17 +119,6 @@ describe("transformCreate", () => {
     expect((out.config.providerOptions as { additionalDirectories: unknown }).additionalDirectories).toEqual([realpathSync(wt)]);
     expect(identities.byToken(impl.token)).toMatchObject({ worktree: realpathSync(wt), branch: "slp/f/T1-1" });
   });
-  it("gives a Peer-impl no network by default and only the domains the human opts in to, and denies writing the .git link and reading state dirs (rev 5.14, M-13)", () => {
-    const { d, identities, repo } = deps();
-    const wt0 = worktree(repo, "slp/f/T1-0");
-    const first = transformCreate({ config: { provider: "slp-peer-impl/claude-sonnet-5", cwd: wt0 }, env: { SLP_TOKEN: identities.mint(peerMeta).token } }, d);
-    expect((first.config.providerOptions as { sandbox: { network: unknown } }).sandbox.network).toEqual({ allowedDomains: [], allowLocalBinding: false });
-    d.config.sandbox.claudeAllowedDomains = ["registry.npmjs.org", "pypi.org", "files.pythonhosted.org"];
-    const wt = worktree(repo, "slp/f/T1-1");
-    const peer = identities.mint(peerMeta);
-    const out = transformCreate({ config: { provider: "slp-peer-impl/claude-sonnet-5", cwd: wt }, env: { SLP_TOKEN: peer.token } }, d);
-    expect((out.config.providerOptions as { sandbox: unknown }).sandbox).toEqual({ enabled: true, failIfUnavailable: true, autoAllowBashIfSandboxed: true, allowUnsandboxedCommands: false, filesystem: { denyWrite: [join(wt, ".git")], denyRead: DENY }, network: { allowedDomains: ["registry.npmjs.org", "pypi.org", "files.pythonhosted.org"], allowLocalBinding: false } });
-  });
   it("drops sandbox and profile keys that a Codex request brings in", () => {
     expect(stripCodexSandbox({ sandbox_mode: "danger-full-access", default_permissions: ":danger", permissions: {}, model_reasoning_effort: "high" })).toEqual({ model_reasoning_effort: "high" });
   });
@@ -182,11 +171,6 @@ describe("ensureCodexHome", () => {
     expect(toml).toContain('"/wts" = "read"');
     for (const p of ["/s/.slp", "/s/state", ...[".slp", ".paseo", ".ssh", ".config/gh"].map((d) => join(homedir(), d))]) expect(toml).toContain(`${JSON.stringify(p)} = "deny"`);
     expect(toml).not.toContain("auth.json");
-  });
-  it("adds sandbox.denyRead and the built-in credential paths to the Claude sandbox's denyRead", () => {
-    const cfg = parseSlpConfig({ sandbox: { denyRead: ["~/.slp", "~/.ssh"] } }); // a config.json written before the credential list
-    const sb = claudeSandbox(ident("lead"), cfg, "/w", ["/state/.slp"]) as { filesystem: { denyRead: string[] } };
-    expect(sb.filesystem.denyRead).toEqual(["/state/.slp", ...[".slp", ".ssh", ...CREDS].map((p) => join(homedir(), p))]);
   });
   it("denies the credential paths and the new secret names to the Lead's file tools too (final review I3)", () => {
     const { d, repo, identities } = deps();
@@ -272,8 +256,12 @@ describe("code the plugin runs outside every sandbox (final review I2)", () => {
     expect(out).toEqual(["/plugin/root", join(bin, "git"), join(bin, "codex"), join(pkg, "bin", "runner.js"), pkg, join(bin, "node")]);
   });
   it("does not add node for a binary that is not an env-node script", () => {
+    const bin = join(tmpDir(), "bin"); mkdirSync(bin); writeFileSync(join(bin, "git"), "#!/bin/sh\n"); chmodSync(join(bin, "git"), 0o755);
+    expect(codeThePluginRuns(parseSlpConfig({ sandbox: { runner: ["git"] } }), bin, "/p")).toEqual(["/p", join(bin, "git")]);
+  });
+  it("copes with the new empty runner default: no runner entry, no crash (rev 5.17)", () => {
     const { bin } = fakePath();
-    expect(codeThePluginRuns(parseSlpConfig({ sandbox: { runner: ["git"], hostRunner: ["git"] } }), bin, "/p")).toEqual(["/p", join(bin, "git")]);
+    expect(() => codeThePluginRuns(parseSlpConfig({}), bin, "/p")).not.toThrow();
   });
   it("protects both the PATH entry and the real file of a symlinked node, and ignores relative PATH entries", () => {
     const { bin } = fakePath();

@@ -6,11 +6,21 @@ import { expandHome, loadSlpConfig, parseSlpConfig } from "../server/config";
 import { tmpDir } from "./helpers";
 
 describe("parseSlpConfig", () => {
-  it("defaults the runner to the slp-verify profile and denies the state dirs to every sandbox", () => {
+  it("defaults to a plain shell runner, QA on and two QA rounds (rev 5.17)", () => {
     const c = parseSlpConfig({});
-    expect(c.sandbox.runner).toEqual(["codex", "sandbox", "-P", "slp-verify", "-C", "{worktree}", "--"]);
-    expect(c.sandbox.denyRead).toEqual(["~/.slp", "~/.paseo", "~/.npmrc", "~/.pypirc", "~/.ssh", "~/.aws", "~/.config/gh"]);
+    expect(c.sandbox).toEqual({ runner: [] });
+    expect(c.flags.qa).toBe(true);
+    expect(c.limits.qaRounds).toBe(2);
     expect(expandHome("~/.ssh")).toBe(join(homedir(), ".ssh"));
+  });
+  it("ignores the removed sandbox keys with one warning, and keeps an old runner value (rev 5.17)", () => {
+    const dir = tmpDir(); const file = join(dir, "config.json");
+    writeFileSync(file, JSON.stringify({ sandbox: { runner: ["codex", "sandbox", "-P", "slp-verify", "-C", "{worktree}", "--"], hostRunner: ["x"], denyRead: ["~/.ssh"], registryDomains: [], claudeAllowedDomains: [] } }));
+    const logs: string[] = [];
+    const c = loadSlpConfig(file, (m) => logs.push(m));
+    expect(c.sandbox).toEqual({ runner: ["codex", "sandbox", "-P", "slp-verify", "-C", "{worktree}", "--"] });
+    expect(logs).toHaveLength(1);
+    expect(logs[0]).toMatch(/sandbox\.hostRunner, sandbox\.claudeAllowedDomains, sandbox\.registryDomains, sandbox\.denyRead .*no longer used \(rev 5\.17/);
   });
   it("takes ship.openPr as true, false or \"auto\" (rev 5.14, gate E4)", () => {
     for (const v of [true, false, "auto"] as const) expect(parseSlpConfig({ ship: { openPr: v } }).ship.openPr).toBe(v);
@@ -18,12 +28,9 @@ describe("parseSlpConfig", () => {
   });
   it("applies every default from the spec", () => {
     const c = parseSlpConfig({});
-    expect(c.flags).toEqual({ ask: true, evidenceCheck: true, touchSetGuard: true, crossVendorReview: true, supervisorPlanApproval: true, autoResume: true, watch: true });
-    expect(c.limits).toEqual({ resumeMaxAttempts: 6, challengeAnswerMinutes: 30, noReportNudges: 1, verifyTimeoutSeconds: 900, maxCommitFiles: 500, humanReminderMinutes: 30, maxWriters: 2 });
-    expect(c.sandbox.runner).toEqual(["codex", "sandbox", "-P", "slp-verify", "-C", "{worktree}", "--"]);
-    // Rev 5.14 (M-13): no registry for the Peer unless the human opts in, and the common secret files are denied.
-    expect(c.sandbox.claudeAllowedDomains).toEqual([]);
-    expect(c.sandbox.denyRead).toEqual(["~/.slp", "~/.paseo", "~/.npmrc", "~/.pypirc", "~/.ssh", "~/.aws", "~/.config/gh"]);
+    expect(c.flags).toEqual({ ask: true, evidenceCheck: true, touchSetGuard: true, crossVendorReview: true, supervisorPlanApproval: true, autoResume: true, watch: true, qa: true });
+    expect(c.limits).toEqual({ resumeMaxAttempts: 6, challengeAnswerMinutes: 30, noReportNudges: 1, verifyTimeoutSeconds: 900, maxCommitFiles: 500, humanReminderMinutes: 30, maxWriters: 2, qaRounds: 2 });
+    expect(c.sandbox.runner).toEqual([]);
     expect(c.rotation).toEqual({ contextRatio: 0.6, maxTurns: 200 });
     expect(c.watch).toEqual({ intervalMinutes: 15, packToolCalls: 10 });
     expect(c.mcp.port).toBe(47320);
@@ -55,9 +62,8 @@ describe("loadSlpConfig (rev 5.11)", () => {
   });
 });
 
-it("defaults registryDomains and mcp.allow to empty, and parses an mcp.allow entry (rev 5.16)", () => {
+it("defaults mcp.allow to empty, and parses an mcp.allow entry (rev 5.16)", () => {
   const d = parseSlpConfig({});
-  expect(d.sandbox.registryDomains).toEqual([]);
   expect(d.mcp.allow).toEqual({ lead: {}, supervisor: {} });
   expect(d.mcp.port).toBe(47320);
   const c = parseSlpConfig({ mcp: { allow: { lead: { context7: { type: "http", url: "https://mcp.context7.com/mcp" } } } } });

@@ -4,17 +4,14 @@ export interface SandboxResult { exitCode: number | null; timedOut: boolean; std
 export type RunFn = (runner: readonly string[], worktree: string, command: string, timeoutSec: number) => Promise<SandboxResult>;
 
 const TAIL = 4000;
-/** The runner and the command get these and nothing else: the plugin's own environment can hold tokens, and stderr goes back to a Peer. */
-const ENV_KEYS = ["PATH", "HOME", "USER", "LOGNAME", "SHELL", "LANG", "LC_ALL", "LC_CTYPE", "TMPDIR", "TERM"];
-const minimalEnv = (extra: Record<string, string>): NodeJS.ProcessEnv => ({ ...Object.fromEntries(ENV_KEYS.filter((k) => process.env[k] !== undefined).map((k) => [k, process.env[k]])), CI: "1", ...extra });
 const tail = (s: string) => (s.length > TAIL ? s.slice(-TAIL) : s);
 
 export function runnerArgv(runner: readonly string[], worktree: string, command: string): string[] {
   return [...runner.map((a) => a.replaceAll("{worktree}", worktree)), "sh", "-c", command];
 }
 
-/** extraEnv: what the runner itself needs, such as CODEX_HOME for its permission profile (spec §8). */
-export function makeRunSandboxed(extraEnv: Record<string, string> = {}, opts: { inheritEnv?: boolean } = {}): RunFn {
+/** Rev 5.17: the command gets the plugin's env (tests may need keys) plus CI=1 and extraEnv (CODEX_HOME for an old codex runner value). */
+export function makeRunSandboxed(extraEnv: Record<string, string> = {}): RunFn {
   return (runner, worktree, command, timeoutSec) => {
     const argv = runnerArgv(runner, worktree, command);
     const started = Date.now();
@@ -29,7 +26,7 @@ export function makeRunSandboxed(extraEnv: Record<string, string> = {}, opts: { 
         child.stdout.destroy(); child.stderr.destroy();
         resolve({ exitCode, timedOut, stdoutTail: out, stderrTail: err, durationMs: Date.now() - started });
       };
-      const child = spawn(argv[0]!, argv.slice(1), { cwd: worktree, stdio: ["ignore", "pipe", "pipe"], detached: true, env: opts.inheritEnv ? { ...process.env, ...extraEnv } : minimalEnv(extraEnv) });
+      const child = spawn(argv[0]!, argv.slice(1), { cwd: worktree, stdio: ["ignore", "pipe", "pipe"], detached: true, env: { ...process.env, CI: "1", ...extraEnv } });
       const killGroup = (sig: NodeJS.Signals) => { try { process.kill(-child.pid!, sig); } catch { /* already gone */ } };
       after(timeoutSec * 1000, () => {
         timedOut = true; killGroup("SIGTERM");

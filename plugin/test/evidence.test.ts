@@ -221,10 +221,11 @@ describe("runSetup (rev 5.13)", () => {
     expect(run).toHaveBeenCalledWith(FAKE_RUNNER, repo, "mkdir -p deps && touch deps/x", 900);
     expect(store.all().at(-1)!.data).toMatchObject({ type: "setup", ok: true, exitCode: 0, command: "mkdir -p deps && touch deps/x", role: "peer-impl" });
   });
-  it("fails on a non-zero exit, with the output tail and a hint about the package cache", async () => {
+  it("fails on a non-zero exit, with the output tail (rev 5.17: no cache hint)", async () => {
     const { repo, store, deps } = setup();
     const out = await runSetup(deps, "f", repo, "echo ERR_PNPM_NO_OFFLINE_TARBALL >&2; exit 1", {});
-    expect(out).toMatch(/setup `echo .*` failed \(exit 1\)[\s\S]*ERR_PNPM_NO_OFFLINE_TARBALL[\s\S]*main checkout/);
+    expect(out).toMatch(/setup `echo .*` failed \(exit 1\)[\s\S]*ERR_PNPM_NO_OFFLINE_TARBALL/);
+    expect(out).not.toMatch(/main checkout/);
     expect(store.all().at(-1)!.data).toMatchObject({ type: "setup", ok: false, exitCode: 1 });
   });
   it("fails when it leaves untracked files .gitignore does not cover, such as a package store in the worktree", async () => {

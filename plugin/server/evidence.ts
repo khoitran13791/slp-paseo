@@ -173,7 +173,7 @@ export async function processChallengeEvidence(deps: PipelineDeps, task: TaskSta
 }
 
 /**
- * Spec §7 rev 5.13: installs the repo's dependencies through the runner (no network, offline from the machine's cache).
+ * Spec §7 rev 5.13: installs the repo's dependencies through the runner (rev 5.17: with network).
  * It must leave the tree as it found it apart from ignored files: a package store it leaves in the worktree would be committed
  * with the Peer's work, and a changed lockfile would be tested under the commit's name. Returns null when it passed.
  */
@@ -196,7 +196,7 @@ export async function runSetup(deps: PipelineDeps, feature: string, worktree: st
   deps.store.append({ feature, kind: "ops", by_role: "plugin", by_agent: null, data: { ...data, type: "setup", command, worktree, ok: problem === null, exitCode: r.exitCode, timedOut: r.timedOut, durationMs: r.durationMs, stdoutTail: r.stdoutTail, stderrTail: r.stderrTail, summary: problem ? `setup failed: ${problem}` : "setup ok" } }, deps.now());
   if (!problem) return null;
   const tailText = `${r.stdoutTail}\n${r.stderrTail}`.trim().slice(-800);
-  return `setup \`${command}\` failed (${problem})${tailText ? `:\n${tailText}` : ""}\nIf a package is missing from this machine's cache, install the dependencies once in the main checkout, then retry.`;
+  return `setup \`${command}\` failed (${problem})${tailText ? `:\n${tailText}` : ""}`;
 }
 
 export async function verifyFeature(deps: PipelineDeps, feature: string, leadWorktree: string, commands: readonly string[], setup?: string | null): Promise<{ commit: string; ok: boolean; stderrTail: string; reason?: string; runnerError?: string; setupError?: string }> {

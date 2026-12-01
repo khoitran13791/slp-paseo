@@ -13,6 +13,7 @@ export const SlpConfigSchema = z.object({
     supervisorPlanApproval: z.boolean().default(true),
     autoResume: z.boolean().default(true),
     watch: z.boolean().default(true),
+    qa: z.boolean().default(true),
   }).prefault({}),
   limits: z.object({
     resumeMaxAttempts: z.number().int().nonnegative().default(6),
@@ -22,18 +23,13 @@ export const SlpConfigSchema = z.object({
     maxCommitFiles: z.number().int().positive().default(500),
     humanReminderMinutes: z.number().positive().default(30),
     maxWriters: z.number().int().positive().default(2),
+    qaRounds: z.number().int().positive().default(2),
   }).prefault({}),
   models: z.object({ allowed: z.array(z.string()).default([]) }).prefault({}),
   sandbox: z.object({
-    runner: z.array(z.string()).min(1).default(["codex", "sandbox", "-P", "slp-verify", "-C", "{worktree}", "--"]),
-    /** Rev 5.16: slp_host_run's wide sandbox; {worktree} is the main checkout. */
-    hostRunner: z.array(z.string()).min(1).default(["codex", "sandbox", "-P", "slp-host", "-C", "{worktree}", "--"]),
-    // Rev 5.14 (M-13): empty, so the Peer reaches no registry unless the human adds one. Dependencies come from setup, run offline in the runner.
-    claudeAllowedDomains: z.array(z.string()).default([]),
-    // Rev 5.16: company registries the Supervisor and the Lead reach on every repo, next to the ones a manifest opens (spec §8).
-    registryDomains: z.array(z.string().min(1)).default([]),
-    /** No SLP sandbox (Claude roles, Codex reviewer, verify runner) may read these (spec §8); rev 5.14 adds publish tokens, SSH keys, cloud and gh credentials. */
-    denyRead: z.array(z.string().min(1)).default(["~/.slp", "~/.paseo", "~/.npmrc", "~/.pypirc", "~/.ssh", "~/.aws", "~/.config/gh"]),
+    // Rev 5.17 (spec §8): [] runs `sh -c <command>` in the worktree, with network, localhost and the plugin's env. A runner argv
+    // from an older config.json (codex sandbox -P slp-verify …) still works: the command is appended after it.
+    runner: z.array(z.string()).default([]),
   }).prefault({}),
   rotation: z.object({
     contextRatio: z.number().gt(0).lte(1).default(0.6),
@@ -60,10 +56,13 @@ export type SlpConfig = z.infer<typeof SlpConfigSchema>;
 
 export const expandHome = (p: string): string => (p === "~" || p.startsWith("~/") ? join(homedir(), p.slice(1)) : p);
 
-/** Credential files every SLP sandbox denies on top of sandbox.denyRead, so a config.json written before them gets them too (final review I3, ruling R38). */
-export const CREDENTIAL_PATHS = ["~/.cargo/credentials", "~/.cargo/credentials.toml", "~/.gem/credentials", "~/.git-credentials", "~/.netrc", "~/.docker/config.json", "~/.kube", "~/.config/gcloud", "~/.azure"];
-/** sandbox.denyRead plus CREDENTIAL_PATHS, home expanded. */
-export const denyReadPaths = (config: SlpConfig): string[] => [...new Set([...config.sandbox.denyRead, ...CREDENTIAL_PATHS].map(expandHome))];
+/** Removed in Task 3 with its callers (agentConfig). Rev 5.17: no config key feeds it any more. */
+export const CREDENTIAL_PATHS = ["~/.slp", "~/.paseo", "~/.npmrc", "~/.pypirc", "~/.ssh", "~/.aws", "~/.config/gh", "~/.cargo/credentials", "~/.cargo/credentials.toml", "~/.gem/credentials", "~/.git-credentials", "~/.netrc", "~/.docker/config.json", "~/.kube", "~/.config/gcloud", "~/.azure"];
+/** Removed in Task 3. The built-in list, home expanded; sandbox.denyRead is gone. */
+export const denyReadPaths = (_config: SlpConfig): string[] => [...new Set(CREDENTIAL_PATHS.map(expandHome))];
+
+/** Keys rev 5.17 removed (spec §8): zod drops them; the human hears it once. */
+const REMOVED_SANDBOX_KEYS = ["hostRunner", "claudeAllowedDomains", "registryDomains", "denyRead"];
 
 export function slpHome(): string {
   return process.env.SLP_HOME ?? join(homedir(), ".slp");
@@ -86,5 +85,8 @@ export function loadSlpConfig(file = join(slpHome(), "config.json"), log: (messa
     const cap = capped.length ? ` The maxWriters of ${capped.join(", ")} is ignored too: the writer cap is limits.maxWriters now (default 2, one value for every project); set it in ${file} to keep another cap.` : "";
     log(`projects in ${file} is no longer used (rev 5.11): SLP registers a repo when a Supervisor starts in it; base branch and verify belong to each feature.${cap}`);
   }
+  const sandboxKeys = raw && typeof raw.sandbox === "object" && raw.sandbox !== null ? Object.keys(raw.sandbox as Record<string, unknown>) : [];
+  const gone = REMOVED_SANDBOX_KEYS.filter((k) => sandboxKeys.includes(k));
+  if (gone.length) log(`${gone.map((k) => `sandbox.${k}`).join(", ")} in ${file} ${gone.length > 1 ? "are" : "is"} no longer used (rev 5.17: SLP runs no sandbox and keeps no deny or domain lists); the plugin ignores ${gone.length > 1 ? "them" : "it"}. Remove ${gone.length > 1 ? "them" : "it"} to silence this.`);
   return parseSlpConfig(raw);
 }

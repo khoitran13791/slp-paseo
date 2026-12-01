@@ -11,12 +11,16 @@ describe("sandbox runner", () => {
     const r = await run(FAKE_RUNNER, tmpDir(), 'printf %s "$CODEX_HOME"', 10);
     expect(r.stdoutTail).toBe("/x/codex-runner");
   });
-  it("passes the plugin's environment only with inheritEnv (slp_host_run)", async () => {
-    process.env.SLP_PROBE_X = "probe-1";
-    try {
-      expect((await makeRunSandboxed({}, { inheritEnv: true })(FAKE_RUNNER, tmpDir(), "echo $SLP_PROBE_X", 10)).stdoutTail.trim()).toBe("probe-1");
-      expect((await makeRunSandboxed({})(FAKE_RUNNER, tmpDir(), "echo $SLP_PROBE_X", 10)).stdoutTail.trim()).toBe("");
-    } finally { delete process.env.SLP_PROBE_X; }
+  it("runs a plain shell in the worktree with network and localhost: a server the command starts answers (rev 5.17)", async () => {
+    const dir = tmpDir();
+    const js = 'const h=require("http");const s=h.createServer((q,r)=>r.end("pong")).listen(0,"127.0.0.1",()=>h.get("http://127.0.0.1:"+s.address().port,(r)=>{let b="";r.on("data",(d)=>b+=d);r.on("end",()=>{console.log(b);s.close()})}))';
+    const r = await runSandboxed([], dir, `node -e '${js}' && pwd`, 30);
+    expect(r.exitCode).toBe(0);
+    expect(r.stdoutTail).toBe(`pong\n${dir}\n`);
+  });
+  it("passes the plugin's env to the command (rev 5.17)", async () => {
+    process.env.SLP_TEST_KEY = "k1";
+    try { expect((await runSandboxed([], tmpDir(), 'echo "$SLP_TEST_KEY $CI"', 30)).stdoutTail).toBe("k1 1\n"); } finally { delete process.env.SLP_TEST_KEY; }
   });
   it("substitutes {worktree} and appends sh -c", () => {
     expect(runnerArgv(["codex", "sandbox", "-P", ":workspace", "-C", "{worktree}", "--"], "/w", "npm test"))
@@ -51,19 +55,6 @@ describe("sandbox runner", () => {
     expect(r).toMatchObject({ exitCode: 0, timedOut: false });
     expect(r.stdoutTail).toContain("started");
     expect(r.durationMs).toBeLessThan(3000);
-  });
-  it("runs the command with a minimal environment, not the plugin's own", async () => {
-    process.env.SLP_SECRET_TEST = "x";
-    try {
-      const r = await runSandboxed(FAKE_RUNNER, tmpDir(), "printenv SLP_SECRET_TEST || true; echo done", 10);
-      expect(r.exitCode).toBe(0);
-      expect(r.stdoutTail).toBe("done\n");
-      const env = await runSandboxed(FAKE_RUNNER, tmpDir(), "env", 10);
-      const keys = env.stdoutTail.split("\n").filter(Boolean).map((l) => l.slice(0, l.indexOf("=")));
-      expect(keys).toContain("PATH");
-      expect(keys).toContain("CI");
-      expect(keys.filter((k) => !["PATH", "HOME", "USER", "LOGNAME", "SHELL", "LANG", "LC_ALL", "LC_CTYPE", "TMPDIR", "TERM", "CI", "PWD", "SHLVL", "_", "OLDPWD"].includes(k))).toEqual([]);
-    } finally { delete process.env.SLP_SECRET_TEST; }
   });
   it("reports a missing runner binary as a failure, not a pass", async () => {
     const r = await runSandboxed(["/nonexistent/runner"], tmpDir(), "true", 5);

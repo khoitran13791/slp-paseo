@@ -33,9 +33,12 @@ const asRecord = (v: unknown): Record<string, unknown> => (v && typeof v === "ob
  */
 export interface HostScope { root: string; secretRoots: string[]; domains: string[]; caches: string[]; secretFiles: string[]; protectedPaths: string[]; worktreeRoot: string; runsCode: string[] }
 
+/** The old slp-host runner, kept only until Task 3/5 delete its users (hostRun, codeThePluginRuns). */
+export const LEGACY_HOST_RUNNER = ["codex", "sandbox", "-P", "slp-host", "-C", "{worktree}", "--"];
+
 export function hostScope(root: string, config: SlpConfig, worktreeRoot: string, repo: string = root): HostScope {
   const files = trackedFiles(root);
-  const reach = detectRegistries(files, config.sandbox.registryDomains);
+  const reach = detectRegistries(files, []);
   const secretRoots = [...new Set([root, repo])];
   return { root, secretRoots, ...reach, secretFiles: [...new Set(secretRoots.flatMap(secretFilesIn))], protectedPaths: protectedPathsIn(root, files, hooksPathOf(root)), worktreeRoot, runsCode: codeThePluginRuns(config) };
 }
@@ -74,7 +77,7 @@ function envNodeScript(file: string): boolean {
  */
 export function codeThePluginRuns(config: SlpConfig, pathEnv = process.env.PATH ?? "", root: string | null = pluginRoot()): string[] {
   const out = new Set<string>(root ? [root] : []);
-  for (const cmd of new Set(["git", config.sandbox.runner[0]!, config.sandbox.hostRunner[0]!])) {
+  for (const cmd of new Set(["git", ...(config.sandbox.runner[0] ? [config.sandbox.runner[0]] : []), LEGACY_HOST_RUNNER[0]!])) { // LEGACY_HOST_RUNNER: removed in Task 3/5
     const found = onPath(cmd, pathEnv);
     if (!found) continue;
     let real: string;
@@ -105,7 +108,7 @@ export function claudeSandbox(ident: Identity, config: SlpConfig, cwd: string, s
   const impl = ident.role === "peer-impl";
   return { ...base, autoAllowBashIfSandboxed: true,
     filesystem: { denyWrite: [impl ? join(cwd, ".git") : cwd], denyRead: hardDeny },
-    network: { allowedDomains: impl ? config.sandbox.claudeAllowedDomains : [], allowLocalBinding: false } };
+    network: { allowedDomains: [], allowLocalBinding: false } };
 }
 
 /** Parts of a main checkout's .git that run code or reach SLP worktrees (hooks, config, worktree admin dirs, submodules); the rest stays writable for the Supervisor's own git. */

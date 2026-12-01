@@ -56,11 +56,6 @@ export type SlpConfig = z.infer<typeof SlpConfigSchema>;
 
 export const expandHome = (p: string): string => (p === "~" || p.startsWith("~/") ? join(homedir(), p.slice(1)) : p);
 
-/** Removed in Task 3 with its callers (agentConfig). Rev 5.17: no config key feeds it any more. */
-export const CREDENTIAL_PATHS = ["~/.slp", "~/.paseo", "~/.npmrc", "~/.pypirc", "~/.ssh", "~/.aws", "~/.config/gh", "~/.cargo/credentials", "~/.cargo/credentials.toml", "~/.gem/credentials", "~/.git-credentials", "~/.netrc", "~/.docker/config.json", "~/.kube", "~/.config/gcloud", "~/.azure"];
-/** Removed in Task 3. The built-in list, home expanded; sandbox.denyRead is gone. */
-export const denyReadPaths = (_config: SlpConfig): string[] => [...new Set(CREDENTIAL_PATHS.map(expandHome))];
-
 /** Keys rev 5.17 removed (spec §8): zod drops them; the human hears it once. */
 const REMOVED_SANDBOX_KEYS = ["hostRunner", "claudeAllowedDomains", "registryDomains", "denyRead"];
 

@@ -1,6 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { type Dirent, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync } from "node:fs";
-import { homedir } from "node:os";
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, posix } from "node:path";
 import { matchTouch } from "./touch";
 
@@ -77,9 +76,6 @@ function porcelain(worktree: string, untracked: "all" | "no"): string[] {
 export const changedFiles = (worktree: string): string[] => porcelain(worktree, "all");
 export const trackedChanges = (worktree: string): string[] => porcelain(worktree, "no");
 
-/** Repo-relative paths of tracked files (rev 5.16: which manifests a repo has). */
-export const trackedFiles = (root: string): string[] => git(root, ["ls-files", "-z"]).stdout.split("\0").filter(Boolean);
-
 /** Nested repositories: gitlinks in the index, or new directories with their own .git. Git would run their own config (filters, fsmonitor) outside the sandbox, so the plugin never stages them. */
 export function nestedRepos(worktree: string): string[] {
   const linked = git(worktree, ["ls-files", "-s", "-z"]).stdout.split("\0").filter((l) => l.startsWith("160000 ")).map((l) => l.slice(l.indexOf("\t") + 1));
@@ -96,67 +92,6 @@ export const isSensitivePath = (p: string): boolean => {
   const b = basename(p);
   return !ENV_TEMPLATE.test(b) && SENSITIVE.some((re) => re.test(b));
 };
-
-/** Folders the secret walk never enters: dependency, build and cache trees, which hold copies, not the human's secrets. */
-const WALK_SKIP = new Set(["node_modules", ".git", ".venv", "venv", "__pycache__", "dist", "build", "target", ".next", ".turbo", ".cache", "coverage", "vendor", ".gradle", ".pnpm-store"]);
-/** Entries one secretFilesIn call may visit; beyond it the Claude Code glob deny rules still cover the file tools. */
-const WALK_BUDGET = 20_000;
-
-/** Recursive walk of one collapsed folder (a wholly ignored dir or an untracked nested repo). Symlinks are not followed. */
-function walkSecrets(root: string, rel: string, budget: { left: number }, found: Set<string>): void {
-  if (budget.left <= 0) return;
-  let entries: Dirent[];
-  try { entries = readdirSync(join(root, rel), { withFileTypes: true }); } catch { return; }
-  for (const e of entries) {
-    if (budget.left-- <= 0) return;
-    const child = join(rel, e.name);
-    if (e.isDirectory()) { if (!WALK_SKIP.has(e.name)) walkSecrets(root, child, budget, found); }
-    else if (e.isFile() && isSensitivePath(e.name)) found.add(join(root, child));
-  }
-}
-
-/**
- * Secret files present now: tracked, untracked or ignored. git lists a wholly ignored or untracked-nested folder as one `dir/`
- * entry, so each such folder is then walked on disk (skip list above, budget WALK_BUDGET).
- */
-export function secretFilesIn(root: string): string[] {
-  const list = (args: string[]) => git(root, ["ls-files", "-z", ...args]).stdout.split("\0").filter(Boolean);
-  const listed = new Set([...list([]), ...list(["--others", "--exclude-standard"]), ...list(["--others", "--ignored", "--exclude-standard", "--directory"])]);
-  const found = new Set<string>();
-  for (const p of listed) if (!p.endsWith("/") && isSensitivePath(p)) found.add(join(root, p));
-  const budget = { left: WALK_BUDGET };
-  for (const p of listed) {
-    if (!p.endsWith("/")) continue;
-    const dir = p.slice(0, -1);
-    if (!WALK_SKIP.has(basename(dir))) walkSecrets(root, dir, budget, found);
-  }
-  return [...found];
-}
-
-const PROTECTED_DIRS = [".husky", ".githooks", ".claude", ".codex"];
-const PROTECTED_FILES = ["paseo.json", ".mcp.json"];
-/** Absolute protected paths for a sandbox's denyWrite: the fixed names at the root (present or not), the hooks dir, and deeper ones among `files`. */
-export function protectedPathsIn(root: string, files: readonly string[], hookDir: string | null): string[] {
-  // An absolute core.hooksPath is taken as it is; a relative one is under the root.
-  const hookPath = hookDir && hookDir !== "." ? (isAbsolute(hookDir) ? posix.normalize(hookDir) : join(root, hookDir)) : null;
-  const out = new Set([...[...PROTECTED_DIRS, ...PROTECTED_FILES].map((p) => join(root, p)), ...(hookPath ? [hookPath] : [])]);
-  for (const f of files) {
-    const segs = f.split("/");
-    const i = segs.findIndex((s) => PROTECTED_DIRS.includes(s.toLowerCase()));
-    if (i >= 0) out.add(join(root, ...segs.slice(0, i + 1)));
-    else if (PROTECTED_FILES.includes(segs[segs.length - 1]!.toLowerCase())) out.add(join(root, f));
-  }
-  return [...out];
-}
-
-/** core.hooksPath as configured: absolute kept, relative normalized as hooksDir does; null when unset. */
-export function hooksPathOf(root: string): string | null {
-  const v = run(root, ["config", "--get", "core.hooksPath"], true, ["-c", "core.fsmonitor=false"]).stdout.trim();
-  if (!v) return null;
-  // git expands a leading ~ to the home directory; an unexpanded value would be joined under the repo root.
-  if (v === "~" || v.startsWith("~/")) return posix.normalize(join(homedir(), v.slice(1)));
-  return isAbsolute(v) ? posix.normalize(v) : posix.normalize(v).replace(/\/$/, "") || ".";
-}
 
 /** Repo-relative core.hooksPath (husky: ".husky"); null when unset or absolute. Read without the hooksPath override. */
 export function hooksDir(cwd: string): string | null {

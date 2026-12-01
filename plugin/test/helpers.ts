@@ -154,7 +154,7 @@ export function makeCtx(over: Record<string, unknown> = {}): { ctx: Ctx; paseo: 
     paseo: () => paseo, run: runSandboxed, hostRun: async () => { throw new Error("hostRun not stubbed in this test"); }, now: () => new Date(), toolCalls: new Map(), turnStarts: new Map(), flags: { checkpointAsked: new Set(), challengeNudged: new Set(), humanReminded: new Set() }, stateDirs: [home], worktreeRoot: tmpDir("slp-wts-"),
     pendingPermissions: new Map(), log: () => undefined,
   };
-  paseo.beforeCreate = (req) => transformCreate(req, { identities, config, projects, setup: () => TEST_SETUP, mcpUrl: () => "http://127.0.0.1:1/mcp", promptFor: (i) => `PROMPT ${i.role}`, toolNames: () => [], stateDirs: [], claudePluginDir: null, codexHome: () => pjoin(home, "codex-home"), worktreeRoot: ctx.worktreeRoot });
+  paseo.beforeCreate = (req) => transformCreate(req, { identities, config, projects, setup: () => TEST_SETUP, mcpUrl: () => "http://127.0.0.1:1/mcp", promptFor: (i) => `PROMPT ${i.role}`, toolNames: () => [], claudePluginDir: null, codexHome: () => pjoin(home, "codex-home") });
   paseo.onSessionOpen = (agentId, env) => bindSession({ agentId, env }, identities);
   return { ctx, paseo, repo, home, config, origin };
 }

@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { codeThePluginRuns, ensureCodexHome, LEGACY_HOST_RUNNER, ensureHostRunnerHome, ensureRunnerHome, findSuperpowersDir, sessionOpen, transformCreate, type CreateRequest, type SessionOpenRequest } from "./agentConfig";
+import { ensureCodexHome, ensureRunnerHome, findSuperpowersDir, sessionOpen, transformCreate, type CreateRequest, type SessionOpenRequest } from "./agentConfig";
 import { loadSlpConfig, slpHome, type SlpConfig } from "./config";
 import type { Ctx, PaseoLike } from "./context";
 import { onClosedSendFailed, reconcile, tick } from "./hooks";
@@ -50,11 +50,7 @@ export function createRuntime(): Runtime {
     marks: new TimelineMarks(join(home, "timeline-marks.json"), (e) => console.error("[slp] could not write timeline-marks.json; keeping marks in memory", e)),
     setup: () => { if (!setup) throw new Error("SLP: role setup not loaded yet"); return setup; },
     paseo: () => { if (!paseo) throw new Error("SLP: no Paseo client captured yet"); return paseo; },
-    run, hostRun: (cwd, command, timeoutSec) => {
-      // One profile per repo (it lists that repo's hook and config paths), so two features on different repos do not race on one file.
-      const dir = join(home, "codex-host", createHash("sha256").update(cwd).digest("hex").slice(0, 12));
-      return makeRunSandboxed({ CODEX_HOME: ensureHostRunnerHome(dir, stateDirs, worktreeRoot, cwd, codeThePluginRuns(config)) })(LEGACY_HOST_RUNNER, cwd, command, timeoutSec);
-    }, now: () => new Date(), toolCalls: new Map(), turnStarts: new Map(), flags: { checkpointAsked: new Set(), challengeNudged: new Set(), humanReminded: new Set() }, stateDirs, worktreeRoot,
+    run, hostRun: async () => { throw new Error("slp_host_run was removed in rev 5.17"); }, now: () => new Date(), toolCalls: new Map(), turnStarts: new Map(), flags: { checkpointAsked: new Set(), challengeNudged: new Set(), humanReminded: new Set() }, stateDirs, worktreeRoot,
     pendingPermissions: new Map(), log: (message, error) => console.error(`[slp] ${message}`, error ?? ""),
     refreshSetup,
   };
@@ -85,7 +81,7 @@ export function createRuntime(): Runtime {
     void setupPromise.then(() => { if (!reconciled) { reconciled = true; return reconcile(ctx); } }).catch((e) => console.error("[slp] reconcile failed", e));
   }
 
-  const codexHome = () => ensureCodexHome(join(home, "codex-home"), process.env.CODEX_HOME ?? join(homedir(), ".codex"), stateDirs);
+  const codexHome = () => ensureCodexHome(join(home, "codex-home"), process.env.CODEX_HOME ?? join(homedir(), ".codex"));
 
   return {
     ctx, capture,
@@ -97,8 +93,7 @@ export function createRuntime(): Runtime {
         identities, config, projects, setup: () => ctx.setup(), mcpUrl: () => `http://127.0.0.1:${config.mcp.port}/mcp`,
         promptFor: (ident) => promptFor(ident, { task: ident.feature && ident.task ? deriveFeature(ident.feature, ctx.stores.feature(ident.project, ident.feature).all()).tasks.get(ident.task) ?? null : null }),
         toolNames: (role) => tools.filter((t) => t.roles.includes(role) && t.preapprove !== false).map((t) => t.name),
-        stateDirs, claudePluginDir,
-        codexHome, worktreeRoot: ctx.worktreeRoot,
+        claudePluginDir, codexHome,
       });
     },
     // The timer only ticks once a Paseo client exists; a plugin reload leaves none until the first hook (T21 row 24).

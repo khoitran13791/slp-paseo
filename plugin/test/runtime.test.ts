@@ -66,7 +66,7 @@ describe("runtime", () => {
     paseo.daemonConfig = { providers: { "slp-supervisor": { extends: "claude", paseoTools: off }, "slp-lead": { extends: "claude", paseoTools: off }, "slp-peer-impl": { extends: "claude", paseoTools: off }, "slp-peer-review": { extends: "codex", paseoTools: off } }, agentProfiles: [] };
     // No token: the Supervisor registers its repo first, which the host scope (rev 5.16) needs to read it.
     const out = await rt.transformCreate({ config: { provider: "slp-supervisor/claude-opus-5-5", cwd: repo }, env: {} } as never);
-    expect((out as { config: { providerOptions: { sandbox: { enabled: boolean } } } }).config.providerOptions.sandbox.enabled).toBe(true);
+    expect((out as { config: { providerOptions: { sandbox: { enabled: boolean } } } }).config.providerOptions.sandbox.enabled).toBe(false);
     await rt.close();
   });
   it("gives an SLP agent its role env back when Paseo reopens its session, and leaves other agents alone (rev 5.10 F6)", async () => {

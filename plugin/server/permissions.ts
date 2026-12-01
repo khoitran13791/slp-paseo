@@ -42,16 +42,63 @@ const ALWAYS_ASK = [
 export const alwaysAsks = (command: string): boolean => readings(command).some((c) => ALWAYS_ASK.some((re) => re.test(c)));
 
 const READ_ONLY_HEADS = /^(cd|ls|cat|head|tail|wc|grep|rg|find|pwd|echo|which|stat|file|du|df|tree|jq|sort|uniq|cut|tr|awk|diff|basename|dirname|true|test|\[|sed|node\s+(-v|--version)|git(\s+-C\s+\S+)?\s+(status|log|diff|show|rev-parse|ls-files|describe|blame|shortlog|merge-base|remote(\s+-v)?$|branch(\s+(-a|-r|-v|-vv|--list|--show-current))*\s*$|tag(\s+(-l|--list))?\s*$))(\s|$)/;
-const WRITES = /[>`]|\$\(|<\(|\btee\b|-delete\b|-exec\b|-execdir\b|-ok\b|-okdir\b|-fprint|-fls\b|--output\b|--pre\b|--hostname-bin\b|\b(sort|tree)\b[^|;&]*\s-[a-zA-Z]*o/;
-/** sed -n with a print-range script only (w, e and s///w write or run); no -i later. */
+const WRITES = /[>`]|\$\(|<\(|\btee\b|-delete\b|-exec\b|-execdir\b|-ok\b|-okdir\b|-fprint|-fls\b|--output\b|--hostname-bin\b/;
+/** sed -n with a print-range script only (w, e and s///w write or run). */
 const SED_PRINT = /^sed\s+-n\s+(['"]?)(\$|\d+)(,(\$|\d+))?p\1(\s|$)/;
+const strip = (s: string): string => s.replace(/["'\\]/g, "");
+/**
+ * Per-head option allowlists (rev 5.16 fix round 2, ruling R25): a head that can write or run code through an option is read-only
+ * only with the options listed here. `raw` is the segment as typed, `tokens` the quote- and backslash-stripped words after the head.
+ */
+function headOk(head: string, raw: string, tokens: string[]): boolean {
+  switch (head) {
+    case "sort": {
+      for (let i = 0; i < tokens.length; i++) {
+        const t = tokens[i]!;
+        if (t === "-" || !t.startsWith("-")) continue;
+        if (/^-[rnufhVbs]+$/.test(t) || /^-[kt].+/.test(t)) continue;
+        if (t === "-k" || t === "-t") { i++; continue; }
+        return false;
+      }
+      return true;
+    }
+    case "uniq": return tokens.every((t) => /^-[cdui]+$/.test(t));
+    case "tree": {
+      for (let i = 0; i < tokens.length; i++) {
+        const t = tokens[i]!;
+        if (!t.startsWith("-")) continue;
+        if (["-a", "-d", "-f", "-C", "--noreport", "--dirsfirst"].includes(t)) continue;
+        if (t === "-L" || t === "-I") { i++; continue; }
+        return false;
+      }
+      return true;
+    }
+    case "sed": {
+      if (!SED_PRINT.test(raw) || !SED_PRINT.test(["sed", ...tokens].join(" "))) return false;
+      return !tokens.slice(2).some((t) => t.startsWith("-"));
+    }
+    case "awk": {
+      let i = 0;
+      for (; i < tokens.length && tokens[i]!.startsWith("-"); i++) {
+        const t = tokens[i]!;
+        if (t === "-F" || t === "-v") { i++; continue; }
+        if (/^-F./.test(t)) continue;
+        return false;
+      }
+      return !/\||system|getline|>|@include/.test(["awk", ...tokens].join(" "));
+    }
+    case "git": return !tokens.some((t) => /^--out(p(u(t)?)?)?(=|$)/.test(t));
+    case "rg": return !tokens.some((t) => /^--pre(-glob)?(=|$)/.test(t));
+    case "file": return !tokens.some((t) => /^-[a-zA-Z]*C/.test(t));
+    default: return true;
+  }
+}
 const segmentOk = (seg: string): boolean => {
   if (!READ_ONLY_HEADS.test(seg)) return false;
-  const head = seg.split(/\s+/)[0];
-  if (head === "sed") return SED_PRINT.test(seg) && !/\s(-[a-zA-Z]*i|--in-place)/.test(seg.replace(SED_PRINT, "sed "));
-  if (head === "awk") return !/\||system|getline|\s-[fi]|\s--(file|include|source)|>/.test(seg);
-  if (head === "uniq") return seg.split(/\s+/).slice(1).filter((t) => !t.startsWith("-")).length <= 1;
-  return true;
+  const stripped = strip(seg);
+  if (WRITES.test(stripped)) return false;
+  const [head, ...tokens] = stripped.split(/\s+/).filter(Boolean);
+  return headOk(head!, seg, tokens);
 };
 /** Quoted text is literal, so `grep -E 'a|b'` keeps its bar: the contents of balanced quotes are blanked before splitting. Null when quotes are unbalanced or escaped. */
 function blankQuoted(c: string): string | null {
@@ -69,9 +116,9 @@ function blankQuoted(c: string): string | null {
 /** Always Ask runs these without a popup: every segment starts with a reading command and nothing writes or substitutes. */
 export function isReadOnlyCommand(command: string): boolean {
   const c = command.replace(/\s*(2>&1|[12]?>\s*\/dev\/null)/g, "");
-  if (WRITES.test(c)) return false;
+  if (WRITES.test(c) || WRITES.test(strip(c))) return false;
   const blank = blankQuoted(c);
-  if (blank === null) return false;
+  if (blank === null || /[()]/.test(blank)) return false; // unquoted ( ) define functions or run subshells
   const segs: string[] = [];
   let from = 0;
   for (const m of blank.matchAll(/&&|\|\||[;|&\n]/g)) { segs.push(c.slice(from, m.index).trim()); from = m.index + m[0].length; }

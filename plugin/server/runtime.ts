@@ -81,7 +81,7 @@ export function createRuntime(): Runtime {
     void setupPromise.then(() => { if (!reconciled) { reconciled = true; return reconcile(ctx); } }).catch((e) => console.error("[slp] reconcile failed", e));
   }
 
-  const codexHome = () => ensureCodexHome(join(home, "codex-home"), process.env.CODEX_HOME ?? join(homedir(), ".codex"));
+  const codexHome = (supervisor = false) => ensureCodexHome(join(home, supervisor ? "codex-home-supervisor" : "codex-home"), process.env.CODEX_HOME ?? join(homedir(), ".codex"), !supervisor);
 
   return {
     ctx, capture,

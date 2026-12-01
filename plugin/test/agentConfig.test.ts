@@ -130,6 +130,13 @@ describe("ensureCodexHome", () => {
     expect(toml).not.toMatch(/permissions|default_permissions|mcp_servers/);
     expect(readlinkSync(join(dir, "auth.json"))).toBe(join(src, "auth.json"));
   });
+  it("leaves the human's sandbox and approval choice out of a Supervisor's Codex home", () => {
+    const src = tmpDir(); writeFileSync(join(src, "auth.json"), "{}");
+    const dir = join(tmpDir(), "codex-home-sup");
+    ensureCodexHome(dir, src, false);
+    expect(readFileSync(join(dir, "config.toml"), "utf8")).not.toMatch(/sandbox_mode|approval_policy/);
+    expect(readlinkSync(join(dir, "auth.json"))).toBe(join(src, "auth.json"));
+  });
   it("writes a runner home with the slp-verify profile (an old codex sandbox.runner config keeps working)", () => {
     const dir = ensureRunnerHome(join(tmpDir(), "runner"), ["/h/.slp"]);
     expect(readFileSync(join(dir, "config.toml"), "utf8")).toContain('[permissions.slp-verify]\nextends = ":workspace"');
@@ -216,7 +223,13 @@ describe("rev 5.17 trust model at create", () => {
     const dx = { ...d, setup: () => codexSetup };
     const sup = transformCreate({ config: { provider: "slp-supervisor", cwd: repo, modeId: "auto" } }, dx);
     expect(sup.config.modeId).toBe("auto");
-    expect(sup.config.providerOptions).toEqual({ approval_policy: "never" });
+    expect(sup.config.providerOptions).toEqual({});
+    const sup2 = transformCreate({ config: { provider: "slp-supervisor", cwd: repo, providerOptions: { sandbox_mode: "read-only", approval_policy: "on-request" } } }, dx);
+    expect(sup2.config.providerOptions).toEqual({ approval_policy: "on-request" });
+    // The Supervisor gets its own CODEX_HOME (no full-access lines); the other roles share the full-access one.
+    const seen: boolean[] = [];
+    transformCreate({ config: { provider: "slp-supervisor", cwd: repo } }, { ...dx, codexHome: (sv) => (seen.push(!!sv), CODEX_HOME) });
+    expect(seen).toEqual([true]);
     expect(roleIn(dx, repo).config.modeId).toBe(CODEX_FULL_ACCESS);
   });
   it("runs the Codex reviewer in full access with approval never and drops sandbox keys the caller brought", () => {

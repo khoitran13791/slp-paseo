@@ -17,7 +17,8 @@ export interface AgentConfigDeps {
   /** Superpowers, loaded back with --plugin-dir; null runs Claude roles without it. */
   claudePluginDir: string | null;
   /** CODEX_HOME for Codex roles; may create it (ensureCodexHome). */
-  codexHome(): string;
+  /** `supervisor`: the Supervisor's own home, without the full-access lines (it keeps the human's mode). */
+  codexHome(supervisor?: boolean): string;
 }
 
 const asRecord = (v: unknown): Record<string, unknown> => (v && typeof v === "object" ? (v as Record<string, unknown>) : {});
@@ -43,8 +44,8 @@ export const CLAUDE_DISALLOWED_TOOLS = ["Agent", "Task", "AskUserQuestion"];
 export const CODEX_FULL_ACCESS = "full-access";
 
 /** A role's process env. Paseo saves agent config but not env overrides, so this runs at create and at every session open (spec §7.1 rev 5.10). Rev 5.17 blanks no keys. */
-export function roleEnv(vendor: Vendor, codexHome: () => string): Record<string, string> {
-  return vendor === "claude" ? { ...CLAUDE_ISOLATION_ENV } : { CODEX_HOME: codexHome() };
+export function roleEnv(vendor: Vendor, codexHome: (supervisor?: boolean) => string, role?: Role): Record<string, string> {
+  return vendor === "claude" ? { ...CLAUDE_ISOLATION_ENV } : { CODEX_HOME: codexHome(role === "supervisor") };
 }
 
 const CODEX_CONFIG = "# Written by the SLP plugin before each Codex role starts. No MCP servers and no trusted projects:\n# the agent gets only what Paseo passes for its session.\n";
@@ -55,12 +56,12 @@ export function codexDenyProfile(name: string, denyRead: string[]): string {
 }
 
 /** A CODEX_HOME that shares only auth.json with the operator's Codex home (their MCP servers include computer use). */
-export function ensureCodexHome(dir: string, sourceHome: string): string {
+export function ensureCodexHome(dir: string, sourceHome: string, fullAccess = true): string {
   const auth = join(sourceHome, "auth.json");
   if (!existsSync(auth)) throw new Error(`SLP: ${auth} not found; log in to Codex before starting a Codex role.`);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   // Rewritten on every start: this also drops the trust entry Codex or Paseo adds while the reviewer runs (T21). Rev 5.17: full access.
-  writeFileSync(join(dir, "config.toml"), `${CODEX_CONFIG}sandbox_mode = "danger-full-access"\napproval_policy = "never"\n`);
+  writeFileSync(join(dir, "config.toml"), `${CODEX_CONFIG}${fullAccess ? 'sandbox_mode = "danger-full-access"\napproval_policy = "never"\n' : ""}`);
   const link = join(dir, "auth.json");
   let target: string | null = null;
   try { target = lstatSync(link).isSymbolicLink() ? readlinkSync(link) : ""; } catch { target = null; }
@@ -132,11 +133,11 @@ export function transformCreate(req: CreateRequest, deps: AgentConfigDeps): Crea
         ...base, sandbox: { enabled: false }, ...claudeIsolation(cwd, deps.claudePluginDir, base.extraArgs),
         disallowedTools: [...new Set([...(Array.isArray(base.disallowedTools) ? (base.disallowedTools as string[]) : []), ...CLAUDE_DISALLOWED_TOOLS])],
       }
-    : { ...stripCodexSandbox(base), approval_policy: "never" };
+    : { ...stripCodexSandbox(base), ...(role === "supervisor" ? {} : { approval_policy: "never" }) };
   const preapproved: McpToolRef[] = deps.toolNames(role).map((tool) => ({ kind: "mcp", server: "slp", tool }));
   return {
     ...req,
-    env: { ...req.env, ...roleEnv(vendor, deps.codexHome), SLP_TOKEN: token! },
+    env: { ...req.env, ...roleEnv(vendor, deps.codexHome, role), SLP_TOKEN: token! },
     config: {
       ...req.config,
       // Rev 5.17: the Supervisor keeps the human's mode for both vendors; every other role runs without prompts.
@@ -158,9 +159,9 @@ export function bindSession(req: { agentId: string; env: Record<string, string> 
 export interface SessionOpenRequest { agentId: string; workspaceId: string | null; provider: string; cwd: string; reason: "create" | "resume" | "refresh" | "import"; purpose: "interactive" | "history"; env: Record<string, string> }
 
 /** Binds the session's token, then gives an SLP role its env back: a reload opens the session without it (smoke rerun F6: the Codex reviewer resumed from ~/.codex and was lost). */
-export function sessionOpen(req: SessionOpenRequest, deps: { identities: IdentityRegistry; setup: () => RoleSetup; codexHome: () => string }): SessionOpenRequest | undefined {
+export function sessionOpen(req: SessionOpenRequest, deps: { identities: IdentityRegistry; setup: () => RoleSetup; codexHome: (supervisor?: boolean) => string }): SessionOpenRequest | undefined {
   bindSession(req, deps.identities);
   const role = roleOfProvider(req.provider);
   if (!role) return undefined;
-  return { ...req, env: { ...req.env, ...roleEnv(deps.setup().vendor[role], deps.codexHome) } };
+  return { ...req, env: { ...req.env, ...roleEnv(deps.setup().vendor[role], deps.codexHome, role) } };
 }

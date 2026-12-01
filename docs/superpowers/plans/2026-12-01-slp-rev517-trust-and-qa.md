@@ -95,7 +95,7 @@
   - Finding kinds are exactly `fail` / `unclear` / `blocked` / `note`.
   - Example ids match `^E\d+$`; finding ids match `^F\d+$`.
 - **QA paths:**
-  - The evidence folder is `~/.slp/<project>/<slug>/qa/<n>/`, i.e. `join(ctx.stores.featureDir(project, feature), "qa", String(n))`.
+  - The evidence folder is `~/.slp/<project>/features/<slug>/qa/<n>/`, i.e. `join(ctx.stores.featureDir(project, feature), "qa", String(n))`.
   - QA branch: `slp/<slug>/qa-<n>-<8 hex>`; base worktree branch: `slp/<slug>/qa-base-<n>-<8 hex>`.
   - The message to the Supervisor starts with `[SLP qa #<n> · <slug>]`.
 
@@ -1832,7 +1832,7 @@ Edit so that:
    - the spec needs `## Examples` (and optionally `## Run`);
    - QA runs before the ship package;
    - `flags.qa` and `limits.qaRounds` exist;
-   - the evidence lands in `~/.slp/<project>/<slug>/qa/<n>/`.
+   - the evidence lands in `~/.slp/<project>/features/<slug>/qa/<n>/`.
 5. The config section lists the removed keys and says they are ignored with a warning.
 
 - [ ] **Step 2: Cross-check the code against the spec**

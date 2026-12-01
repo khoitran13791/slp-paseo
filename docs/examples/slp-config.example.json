@@ -1,10 +1,7 @@
 {
   "models": { "allowed": ["claude-sonnet-5-5", "claude-opus-5-5"] },
   "ship": { "remote": "origin", "openPr": "auto" },
-  "limits": { "maxWriters": 2 },
-  "watch": { "intervalMinutes": 15 },
-  "sandbox": {
-    "claudeAllowedDomains": [],
-    "denyRead": ["~/.slp", "~/.paseo", "~/.npmrc", "~/.pypirc", "~/.ssh", "~/.aws", "~/.config/gh"]
-  }
+  "flags": { "qa": true },
+  "limits": { "maxWriters": 2, "qaRounds": 2 },
+  "watch": { "intervalMinutes": 15 }
 }

@@ -71,6 +71,8 @@ export class FakePaseo implements PaseoLike {
   statuses = new Map<string, string>();
   timelines = new Map<string, unknown[]>();
   epochs = new Map<string, string>();
+  /** The agent's current Paseo mode (SDK runtimeInfo.modeId); absent reads as null (rev 5.16). */
+  modeOf = new Map<string, string>();
   pendingOf = new Map<string, Array<{ id?: string; name?: string; kind?: string }>>();
   usageOf = new Map<string, { contextWindowUsedTokens: number; contextWindowMaxTokens: number }>();
   usage: unknown = [];
@@ -83,6 +85,7 @@ export class FakePaseo implements PaseoLike {
           if (self.failRefresh.has(id)) throw new Error("daemon unreachable");
           return self.gone.has(id) ? null : { agent: { id, status: self.statuses.get(id) ?? "idle", persistence: self.persistenceOf.get(id) ?? null, archivedAt: null } };
         },
+        get runtimeInfo() { return { modeId: self.modeOf.get(id) ?? null }; },
         get status() { return self.statuses.get(id) ?? "idle"; },
         get lastUsage() { return self.usageOf.get(id) ?? null; },
         get pendingPermissions() { return self.pendingOf.get(id) ?? null; },

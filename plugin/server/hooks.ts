@@ -243,7 +243,15 @@ export async function onPermissionRequested(ctx: Ctx, agentId: string, request: 
   try { vendor = ident ? ctx.setup().vendor[ident.role] : undefined; } catch { vendor = undefined; } // setup not loaded: decide nothing new
   const repo = ident ? ctx.projects.get(ident.project)?.repo : undefined;
   const readRoots = ident && repo ? [repo, join(ctx.worktreeRoot, ident.project)] : [];
-  const decision = decidePermission(request, ident, { deniedRoots: ctx.stateDirs, vendor, readRoots });
+  let modeId: string | null = null;
+  if (ident?.role === "supervisor") {
+    const modeRef = ctx.paseo().agents.ref(agentId);
+    // A cached mode may be stale: trust it only after a fresh refresh. Rejected or null (agent unknown) reads as Always Ask (permissions.ts modeOf).
+    const fresh = await modeRef.refresh().catch(() => null);
+    modeId = fresh ? modeRef.runtimeInfo?.modeId ?? null : null;
+  }
+  const mcpAllowed = ident && (ident.role === "lead" || ident.role === "supervisor") ? Object.keys(ctx.config.mcp.allow[ident.role]) : [];
+  const decision = decidePermission(request, ident, { deniedRoots: ctx.stateDirs, vendor, readRoots, modeId, hostRoot: ident?.role === "supervisor" ? repo : undefined, mcpAllowed });
   if (decision.action === "defer" && ident) ctx.pendingPermissions.set(agentId, { name: request.name ?? request.kind ?? "permission", since: ctx.now().getTime() });
   if (decision.action === "ignore" || decision.action === "defer" || !ident) return;
   const ref = ctx.paseo().agents.ref(agentId);

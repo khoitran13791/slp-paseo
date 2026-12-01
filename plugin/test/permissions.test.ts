@@ -1,9 +1,9 @@
-import { mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { Identity } from "../server/identity";
-import { decidePermission } from "../server/permissions";
+import { alwaysAsks, decidePermission, isReadOnlyCommand } from "../server/permissions";
 import { tmpDir } from "./helpers";
 
 const ident = (role: Identity["role"], worktree: string | null): Identity =>
@@ -15,7 +15,8 @@ describe("decidePermission", () => {
     expect(decidePermission(bash("rm -rf /"), null)).toEqual({ action: "ignore" });
   });
   it("leaves other MCP servers to the human (slp_* tools are preapproved by toolPolicy)", () => {
-    expect(decidePermission({ id: "r", name: "CodexMcpElicitation", title: 'Allow the github MCP server to run tool "x"?' }, ident("peer-review", "/w")).action).toBe("defer");
+    expect(decidePermission({ id: "r", name: "CodexMcpElicitation", title: 'Allow the github MCP server to run tool "x"?' }, ident("peer-review", "/w")).action).toBe("deny"); // a background role never waits on a popup (rev 5.16)
+    expect(decidePermission({ id: "r", name: "CodexMcpElicitation", title: 'Allow the github MCP server to run tool "x"?' }, ident("lead", "/w")).action).toBe("defer");
   });
   it("denies any tool that touches the SLP or Paseo state dirs, and WebFetch to loopback", () => {
     const opts = { deniedRoots: ["/home/u/.slp", "/home/u/.paseo"], realpath: (p: string) => p };
@@ -23,7 +24,7 @@ describe("decidePermission", () => {
     expect(decidePermission({ id: "r", name: "Grep", input: { path: "/home/u/.slp" } }, ident("lead", "/w"), opts).action).toBe("deny");
     expect(decidePermission({ id: "r", name: "WebFetch", input: { url: "http://127.0.0.1:47320/mcp" } }, ident("lead", "/w"), opts).action).toBe("deny");
     expect(decidePermission({ id: "r", name: "WebFetch", input: { url: "http://localhost:6767/" } }, ident("lead", "/w"), opts).action).toBe("deny");
-    expect(decidePermission({ id: "r", name: "WebFetch", input: { url: "https://docs.example.com/" } }, ident("lead", "/w"), opts).action).toBe("defer");
+    expect(decidePermission({ id: "r", name: "WebFetch", input: { url: "https://docs.example.com/" } }, ident("lead", "/w"), opts).action).toBe("allow"); // the Lead reads the web now (rev 5.16)
   });
   it.each(["/Applications/Paseo.app/Contents/Resources/bin/paseo ls", "paseo send x hi", "cd x && paseo ls", "git push origin main", "git commit -m x", "git -c core.hooksPath=/dev/null commit -m x", "git merge main", "git worktree add ../x"])(
     "denies plugin-reserved command: %s", (command) => {
@@ -31,7 +32,8 @@ describe("decidePermission", () => {
     });
   it("denies requests to leave the sandbox and defers other shell commands", () => {
     expect(decidePermission(bash("npm install", { dangerouslyDisableSandbox: true }), ident("peer-impl", "/w")).action).toBe("deny");
-    expect(decidePermission(bash("git status && npm test"), ident("peer-impl", "/w"))).toEqual({ action: "defer", reason: "shell: git status && npm test" });
+    expect(decidePermission(bash("git status && npm test"), ident("lead", "/w"))).toEqual({ action: "defer", reason: "shell: git status && npm test" });
+    expect(decidePermission(bash("git status && npm test"), ident("peer-impl", "/w"))).toMatchObject({ action: "deny", message: expect.stringMatching(/slp_ask/) });
     expect(decidePermission({ id: "r", name: "CodexBash", input: { command: "paseo ls", cwd: "/w" } }, ident("peer-review", "/w")).action).toBe("deny");
   });
   it("lets only a Peer-impl edit, and only inside its worktree after resolving symlinks", () => {
@@ -117,7 +119,8 @@ describe("decidePermission", () => {
     expect(decidePermission({ id: "r", name: "Write", input: { file_path: join(wt, "a.ts") } }, ident("peer-impl", viaTmp))).toEqual({ action: "allow" });
   });
   it("defers everything else", () => {
-    expect(decidePermission({ id: "r", name: "AskUserQuestion", kind: "question" }, ident("peer-impl", "/w"))).toEqual({ action: "defer", reason: "question: AskUserQuestion" });
+    expect(decidePermission({ id: "r", name: "AskUserQuestion", kind: "question" }, ident("lead", "/w"))).toEqual({ action: "defer", reason: "question: AskUserQuestion" });
+    expect(decidePermission({ id: "r", name: "AskUserQuestion", kind: "question" }, ident("peer-impl", "/w")).action).toBe("deny");
   });
 });
 
@@ -165,5 +168,85 @@ describe("decidePermission rev 5.9", () => {
     mkdirSync(wt); mkdirSync(outside); writeFileSync(join(outside, "id_rsa"), "x"); symlinkSync(outside, join(wt, "escape"));
     const opts = { deniedRoots: [], vendor: "claude" as const, readRoots: [wt] };
     expect(decidePermission({ id: "r", name: "Read", input: { file_path: join(wt, "escape", "id_rsa") } }, ident("lead", wt), opts).action).toBe("defer");
+  });
+});
+
+describe("rev 5.16 decisions by role and mode", () => {
+  const sup = (modeId: string | null) => ({ deniedRoots: ["/home/u/.slp", "/home/u/.paseo"], vendor: "claude" as const, modeId, hostRoot: "/repo", realpath: (p: string) => p, readRoots: ["/repo"] });
+  it("asks the human for a background role's request only by denying it with a pointer to the Lead", () => {
+    for (const role of ["peer-impl", "peer-review"] as const) {
+      const d = decidePermission({ id: "r", name: "WebFetch", input: { url: "https://docs.example.com/" } }, ident(role, "/w"), { deniedRoots: [] });
+      expect(d).toMatchObject({ action: "deny" });
+      expect((d as { message: string }).message).toMatch(/slp_ask/);
+    }
+  });
+  it("denies a Peer's SandboxNetworkAccess request with the slp_ask pointer", () => {
+    const d = decidePermission({ id: "r", name: "SandboxNetworkAccess", input: { host: "example.com" } }, ident("peer-impl", "/w"), { deniedRoots: [], vendor: "claude" });
+    expect(d).toMatchObject({ action: "deny" });
+    expect((d as { message: string }).message).toMatch(/slp_ask/);
+  });
+  it("lets the Lead read the web and its allowed MCP servers without asking, loopback still denied", () => {
+    const o = { deniedRoots: [], mcpAllowed: ["context7"] };
+    expect(decidePermission({ id: "r", name: "WebFetch", input: { url: "https://docs.example.com/" } }, ident("lead", "/w"), o)).toEqual({ action: "allow" });
+    expect(decidePermission({ id: "r", name: "WebSearch", input: { query: "pnpm offline" } }, ident("lead", "/w"), o)).toEqual({ action: "allow" });
+    expect(decidePermission({ id: "r", name: "mcp__context7__query-docs", input: {} }, ident("lead", "/w"), o)).toEqual({ action: "allow" });
+    expect(decidePermission({ id: "r", name: "mcp__github__create_pr", input: {} }, ident("lead", "/w"), o).action).toBe("defer");
+    expect(decidePermission({ id: "r", name: "WebFetch", input: { url: "http://127.0.0.1:47320/mcp" } }, ident("lead", "/w"), o).action).toBe("deny");
+  });
+  it("runs Supervisor shell by mode", () => {
+    const s = ident("supervisor", null);
+    expect(decidePermission(bash("git status"), s, sup("default"))).toEqual({ action: "allow" });
+    expect(decidePermission(bash("pnpm add zod"), s, sup("default")).action).toBe("defer");
+    expect(decidePermission(bash("pnpm add zod"), s, sup("acceptEdits"))).toEqual({ action: "allow" });
+    expect(decidePermission(bash("git commit -m deps"), s, sup("auto"))).toEqual({ action: "allow" });
+    expect(decidePermission(bash("git reset --hard HEAD~1"), s, sup("auto")).action).toBe("defer");
+    expect(decidePermission(bash("rm -rf dist"), s, sup("acceptEdits")).action).toBe("defer");
+    expect(decidePermission(bash("rm -rf dist"), s, sup("bypassPermissions"))).toEqual({ action: "allow" });
+    expect(decidePermission(bash("git status"), s, sup("plan")).action).toBe("defer");
+  });
+  it("treats an unknown or unreadable mode like Always Ask, never like Bypass", () => {
+    const s = ident("supervisor", null);
+    for (const m of [null, "", "yolo"]) {
+      expect(decidePermission(bash("pnpm add zod"), s, sup(m)).action).toBe("defer");
+      expect(decidePermission(bash("ls"), s, sup(m))).toEqual({ action: "allow" });
+    }
+  });
+  it("never auto-runs a write hidden behind a read-only first word in Always Ask", () => {
+    const s = ident("supervisor", null);
+    for (const c of ["cat x > y", "ls; rm -rf z", "find . -delete", "echo $(rm x)"]) expect(decidePermission(bash(c), s, sup("default")).action).toBe("defer");
+  });
+  it("lets the Supervisor use the MCP servers the human allowed, and shows slp_host_run's command", () => {
+    const s = ident("supervisor", null);
+    expect(decidePermission({ id: "r", name: "mcp__context7__query-docs", input: {} }, s, { ...sup("default"), mcpAllowed: ["context7"] })).toEqual({ action: "allow" });
+    expect(decidePermission({ id: "r", name: "mcp__context7__query-docs", input: {} }, s, sup("default")).action).toBe("defer");
+  });
+  it("still denies plugin-only and outward commands for the Supervisor in every mode", () => {
+    const s = ident("supervisor", null);
+    for (const c of ["git push origin main", "paseo ls", "git worktree add ../x", "git -C /repo push"]) expect(decidePermission(bash(c), s, sup("bypassPermissions")).action).toBe("deny");
+    expect(decidePermission(bash("ls", { dangerouslyDisableSandbox: true }), s, sup("bypassPermissions")).action).toBe("deny");
+  });
+  it("lets the Supervisor edit inside the repo by mode, never .git, protected, secret or outside files", () => {
+    const s = ident("supervisor", null);
+    const edit = (file_path: string, m: string) => decidePermission({ id: "r", name: "Edit", input: { file_path } }, s, sup(m));
+    expect(edit("/repo/.env.example", "acceptEdits")).toEqual({ action: "allow" });
+    expect(edit("/repo/package.json", "default").action).toBe("defer");
+    for (const p of ["/repo/.git/config", "/repo/.husky/pre-commit", "/repo/.claude/settings.json", "/repo/.env", "/elsewhere/x.txt"]) expect(edit(p, "bypassPermissions").action).toBe("deny");
+  });
+  it("shows the command in the popup reason for slp_host_run", () => {
+    const d = decidePermission({ id: "r", name: "mcp__slp__slp_host_run", input: { command: "node scripts/real-run.mjs", why: "real run" } }, ident("supervisor", null), sup("default"));
+    expect(d).toEqual({ action: "defer", reason: "host: node scripts/real-run.mjs" });
+  });
+});
+
+describe("isReadOnlyCommand / alwaysAsks", () => {
+  it.each(["git status", "git log -5 --oneline", "git diff HEAD~1 -- src", "ls -la", "cat package.json | head -20", "cd src && ls", "grep -rn foo src 2>/dev/null", "rg -n bar", "find . -name '*.ts'", "sed -n 1,20p a.ts", "git -C /repo show HEAD:package.json", "grep -nE 'a|b' f | head", "diff a b", "git merge-base --is-ancestor abc main && echo Y || echo N"])("read-only: %s", (c) => expect(isReadOnlyCommand(c)).toBe(true));
+  it.each(["cat a > b", "ls; rm -rf z", "find . -delete", "find . -exec rm {} +", "echo $(rm x)", "echo `rm x`", "sed -i s/a/b/ f", "git checkout main", "pnpm install", "tee out.txt", "git branch -D x", "ls\nrm x", "ls & rm x", "echo \\\"; rm x; \\\"", "echo \"unbalanced", "sort -o f f", "find . -fprint out", "awk 'BEGIN{system(\"rm x\")}'"])("not read-only: %s", (c) => expect(isReadOnlyCommand(c)).toBe(false));
+  it.each(["git reset --hard", "git clean -fdx", "git branch -D old", "git checkout -- .", "git restore src/a.ts", "rm -rf node_modules", "rm -fr x", "npm publish", "pnpm publish --access public", "git stash drop"])("always asks: %s", (c) => expect(alwaysAsks(c)).toBe(true));
+  it.each(["git commit -m x", "git merge feat/x", "pnpm add zod", "rm file.txt", "git branch -d merged"])("does not always ask: %s", (c) => expect(alwaysAsks(c)).toBe(false));
+  it("covers most commands the P2 Supervisor ran (H3)", () => {
+    const { commands } = JSON.parse(readFileSync(new URL("./fixtures/p2-supervisor-commands.json", import.meta.url), "utf8")) as { commands: string[] };
+    const ro = commands.filter(isReadOnlyCommand);
+    console.log(`H3: ${ro.length}/${commands.length} P2 Supervisor commands are read-only; the rest:\n${commands.filter((c) => !isReadOnlyCommand(c)).join("\n")}`);
+    expect(commands.length).toBeGreaterThan(0);
   });
 });

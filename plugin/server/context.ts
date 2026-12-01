@@ -17,6 +17,8 @@ import type { NudgeTracker, ResumeQueue } from "./watchdog";
 
 export interface AgentRefLike {
   refresh(): Promise<unknown>;
+  /** SDK PaseoAgentHandle.runtimeInfo (@getpaseo/client 0.12 index.d.ts:279): modeId is the agent's current mode (rev 5.16). */
+  readonly runtimeInfo?: { modeId?: string | null } | null;
   readonly status: string | null;
   readonly lastUsage: { contextWindowUsedTokens?: number; contextWindowMaxTokens?: number } | null;
   /** SDK PaseoAgentHandle.pendingPermissions (@getpaseo/client 0.12 index.d.ts:274): the requests open right now. */

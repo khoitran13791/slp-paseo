@@ -261,8 +261,9 @@ describe("permissions, archive, tick", () => {
     await onPermissionRequested(w.ctx, "peer-1", { id: "r3", name: "Bash", input: { command: "make bench" } });
     await onPermissionRequested(w.ctx, "peer-1", { id: "r4", name: "Read", input: { file_path: "/etc/hosts" } });
     await w.ctx.router.flush();
-    expect(w.paseo.responses.map((r) => `${r.requestId}:${r.behavior}`)).toEqual(["r1:deny", "r2:deny", "r3:allow"]);
-    expect(w.ctx.pendingPermissions.get("peer-1")?.name).toBe("Read");
+    expect(w.paseo.responses.map((r) => `${r.requestId}:${r.behavior}`)).toEqual(["r1:deny", "r2:deny", "r3:allow", "r4:deny"]);
+    expect(w.paseo.responses.find((r) => r.requestId === "r4")?.message).toMatch(/slp_ask/);
+    expect(w.ctx.pendingPermissions.has("peer-1")).toBe(false);
     expect(w.paseo.sent).toEqual([]);
   });
   it("retires the identity of an archived agent", () => {
@@ -272,10 +273,10 @@ describe("permissions, archive, tick", () => {
   });
   it("records a permission left to the human until it is resolved", async () => {
     const w = world();
-    await onPermissionRequested(w.ctx, "peer-1", { id: "r3", name: "Read", input: { file_path: "/etc/hosts" } });
-    expect(w.ctx.pendingPermissions.get("peer-1")?.name).toBe("Read");
-    onPermissionResolved(w.ctx, "peer-1");
-    expect(w.ctx.pendingPermissions.has("peer-1")).toBe(false);
+    await onPermissionRequested(w.ctx, "lead-1", { id: "r3", name: "Read", input: { file_path: "/etc/hosts" } });
+    expect(w.ctx.pendingPermissions.get("lead-1")?.name).toBe("Read");
+    onPermissionResolved(w.ctx, "lead-1");
+    expect(w.ctx.pendingPermissions.has("lead-1")).toBe(false);
   });
   it("retires agents the daemon lost, freeing their writer slot, and tells the parent role", async () => {
     const w = world();
@@ -773,5 +774,35 @@ describe("rev 5.15: smoke 2026-11-22 fixes", () => {
     expect(w.ctx.router.pending()).toEqual([]);
     expect(w.paseo.sent).toEqual([]);
     expect(w.store.all().filter((e) => e.kind === "ops" && e.data.type === "messages_dropped").map((e) => e.data.count)).toEqual([1]);
+  });
+});
+
+describe("permission decisions by role and mode (rev 5.16)", () => {
+  it("reads the Supervisor's current mode on each permission request", async () => {
+    const { ctx, paseo } = makeCtx();
+    bound(ctx, { role: "supervisor", project: "demo", feature: null, task: null, reviewCommit: null, parentAgentId: null }, "sup-1");
+    paseo.modeOf.set("sup-1", "default");
+    await onPermissionRequested(ctx, "sup-1", { id: "q1", name: "Bash", input: { command: "pnpm add zod" } });
+    expect(paseo.responses.find((r) => r.requestId === "q1")).toBeUndefined();
+    expect(ctx.pendingPermissions.has("sup-1")).toBe(true);
+    paseo.modeOf.set("sup-1", "acceptEdits");
+    await onPermissionRequested(ctx, "sup-1", { id: "q2", name: "Bash", input: { command: "pnpm add zod" } });
+    expect(paseo.responses.find((r) => r.requestId === "q2")).toMatchObject({ behavior: "allow" });
+  });
+  it("treats a mode it cannot read as Always Ask: refresh() rejecting defers pnpm add", async () => {
+    const { ctx, paseo } = makeCtx();
+    bound(ctx, { role: "supervisor", project: "demo", feature: null, task: null, reviewCommit: null, parentAgentId: null }, "sup-1");
+    paseo.modeOf.set("sup-1", "bypassPermissions");
+    paseo.failRefresh.add("sup-1");
+    await onPermissionRequested(ctx, "sup-1", { id: "q1", name: "Bash", input: { command: "pnpm add zod" } });
+    expect(paseo.responses.find((r) => r.requestId === "q1")).toBeUndefined();
+    expect(ctx.pendingPermissions.has("sup-1")).toBe(true);
+  });
+  it("denies a Peer's request at once instead of leaving it to a tab nobody watches", async () => {
+    const { ctx, paseo } = makeCtx();
+    bound(ctx, { role: "peer-impl", project: "demo", feature: "f", task: "T1", reviewCommit: null, parentAgentId: "lead-1", worktree: "/w" }, "peer-1");
+    await onPermissionRequested(ctx, "peer-1", { id: "q3", name: "WebFetch", input: { url: "https://docs.example.com/" } });
+    expect(paseo.responses.find((r) => r.requestId === "q3")).toMatchObject({ behavior: "deny", message: expect.stringMatching(/slp_ask/) });
+    expect(ctx.pendingPermissions.has("peer-1")).toBe(false);
   });
 });

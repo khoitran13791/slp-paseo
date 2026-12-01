@@ -1,12 +1,12 @@
 import { lstatSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { isProtectedPath } from "./git";
+import { isProtectedPath, isSensitivePath } from "./git";
 import type { Identity } from "./identity";
 
 export interface PermissionLike { id: string; name?: string; kind?: string; title?: string; description?: string; input?: Record<string, unknown>; detail?: { type?: string; command?: string } }
 export type PermissionDecision = { action: "allow" } | { action: "deny"; message: string } | { action: "defer"; reason: string } | { action: "ignore" };
-export interface PermissionOptions { deniedRoots: string[]; readRoots?: string[]; vendor?: "claude" | "codex"; realpath?: (p: string) => string }
+export interface PermissionOptions { deniedRoots: string[]; readRoots?: string[]; vendor?: "claude" | "codex"; realpath?: (p: string) => string; modeId?: string | null; hostRoot?: string; mcpAllowed?: readonly string[] }
 const LOOPBACK = /^(localhost|127(\.\d+){3}|\[?::1\]?|0\.0\.0\.0)$/i;
 
 const SHELL = new Set(["Bash", "CodexBash", "shell", "exec_command"]);
@@ -22,10 +22,54 @@ const RESERVED = [
  * ("paseo" ls, pa""seo, p\aseo), and each quoted string squashed into one word (git -C '/repo with spaces' commit). Nested quotes,
  * variables and eval still get through; this guard catches mistakes, and the sandbox is the boundary (spec §4).
  */
-const readings = (command: string): string[] => [
+export const readings = (command: string): string[] => [
   command.replace(/["'\\]/g, ""),
   command.replace(/'([^']*)'|"([^"]*)"/g, (_m, a: string | undefined, b: string | undefined) => (a ?? b ?? "").replace(/\s+/g, "_") || "_"),
 ];
+
+/** The Supervisor's own reserved set: commit and merge are host chores now; reset --hard asks instead (spec §7.1 rev 5.16). */
+const SUPERVISOR_RESERVED = [
+  /(^|[\s;&|(`/])paseo(\s|$|\))/,
+  /\bgit(\s+(-[cC]\s+\S+|--?[\w-]+(=\S+)?))*\s+(push|worktree)\b/,
+  /dangerouslyDisableSandbox/,
+];
+const ALWAYS_ASK = [
+  /\bgit(\s+(-[cC]\s+\S+|--?[\w-]+(=\S+)?))*\s+(reset\s+--hard|clean\b|branch\s+(-D\b|--delete\s+--force)|checkout\s+(--(\s|$)|\.\s*$|-f\b)|restore\b|stash\s+(drop|clear)\b)/,
+  /\brm\s+(-[a-zA-Z]*[rR][a-zA-Z]*f|-[a-zA-Z]*f[a-zA-Z]*[rR]|-[rR]\s+-f|-f\s+-[rR]|--recursive\b)/,
+  /\b(npm|pnpm|yarn|cargo|gem|twine|poetry|uv)\s+publish\b/,
+];
+export const alwaysAsks = (command: string): boolean => readings(command).some((c) => ALWAYS_ASK.some((re) => re.test(c)));
+
+const READ_ONLY_HEADS = /^(cd|ls|cat|head|tail|wc|grep|rg|find|pwd|echo|which|stat|file|du|df|tree|jq|sort|uniq|cut|tr|awk|diff|basename|dirname|true|test|\[|sed\s+-n|node\s+(-v|--version)|git(\s+-C\s+\S+)?\s+(status|log|diff|show|rev-parse|ls-files|describe|blame|shortlog|merge-base|remote(\s+-v)?$|branch(\s+(-a|-r|-v|-vv|--list|--show-current))*\s*$|tag(\s+(-l|--list))?\s*$))(\s|$)/;
+const WRITES = /[>`]|\$\(|<\(|\btee\b|-delete\b|-exec\b|-execdir\b|-ok\b|-fprint|-fls\b|\bsed\s+(-[a-zA-Z]*i|--in-place)|\bsort\b[^|;&]*\s(-o|--output)\b|\bawk\b[^|;&]*\bsystem\s*\(/;
+/** Quoted text is literal, so `grep -E 'a|b'` keeps its bar: the contents of balanced quotes are blanked before splitting. Null when quotes are unbalanced or escaped. */
+function blankQuoted(c: string): string | null {
+  if (/\\["']/.test(c)) return null;
+  let out = "";
+  let q: string | null = null;
+  for (let i = 0; i < c.length; i++) {
+    const ch = c[i]!;
+    if (q) { if (ch === q) { q = null; out += ch; } else out += "_"; } else { if (ch === "'" || ch === '"') q = ch; out += ch; }
+  }
+  return q ? null : out;
+}
+/** Always Ask runs these without a popup: every segment starts with a reading command and nothing writes or substitutes. */
+export function isReadOnlyCommand(command: string): boolean {
+  const c = command.replace(/\s*(2>&1|[12]?>\s*\/dev\/null)/g, "");
+  if (WRITES.test(c)) return false;
+  const blank = blankQuoted(c);
+  if (blank === null) return false;
+  const segs: string[] = [];
+  let from = 0;
+  for (const m of blank.matchAll(/&&|\|\||[;|&\n]/g)) { segs.push(c.slice(from, m.index).trim()); from = m.index + m[0].length; }
+  segs.push(c.slice(from).trim());
+  return segs.filter(Boolean).every((x) => READ_ONLY_HEADS.test(x));
+}
+
+const KNOWN_MODES = new Set(["plan", "default", "acceptEdits", "auto", "bypassPermissions"]);
+/** Unknown or unreadable modes read as Always Ask (Review Focus 2). */
+const modeOf = (m: string | null | undefined): string => (m && KNOWN_MODES.has(m) ? m : "default");
+const BACKGROUND = new Set(["peer-impl", "peer-review"]);
 
 const UNRESOLVABLE = "\0unresolvable:";
 
@@ -45,6 +89,44 @@ function resolveExisting(p: string, realpath: (p: string) => string): string {
 const inside = (p: string, root: string) => p === root || p.startsWith(root + sep);
 
 export function decidePermission(req: PermissionLike, ident: Identity | null, opts: PermissionOptions = { deniedRoots: [] }): PermissionDecision {
+  const d = decideCore(req, ident, opts);
+  // Rev 5.16: nobody watches a background tab, so a popup there stalls the task; deny with the way forward instead.
+  if (d.action === "defer" && ident && BACKGROUND.has(ident.role)) return { action: "deny", message: `SLP: not allowed for your role (${d.reason}). The plugin does not wait for the human here: ask the Lead with slp_ask.` };
+  return d;
+}
+
+function decideSupervisor(req: PermissionLike, name: string, opts: PermissionOptions, realpath: (p: string) => string, fold: (s: string) => string): PermissionDecision | null {
+  const mode = modeOf(opts.modeId);
+  if (name === "mcp__slp__slp_host_run") return { action: "defer", reason: `host: ${String(req.input?.command ?? "").slice(0, 200)}` };
+  if (SHELL.has(name) && opts.vendor === "claude") {
+    const command = String(req.input?.command ?? req.detail?.command ?? "");
+    if (req.input?.dangerouslyDisableSandbox === true) return { action: "deny", message: "SLP: running outside the sandbox is not allowed. Use slp_host_run for a command that needs more." };
+    if (readings(command).some((c) => SUPERVISOR_RESERVED.some((re) => re.test(c)))) return { action: "deny", message: `SLP: ${command.slice(0, 80)} is not yours to run: push and PR go through slp_ship, worktrees and paseo belong to the plugin.` };
+    if (mode === "bypassPermissions") return { action: "allow" };
+    if (mode === "plan") return { action: "defer", reason: `shell (plan mode): ${command.slice(0, 200)}` };
+    if (mode === "default") return isReadOnlyCommand(command) ? { action: "allow" } : { action: "defer", reason: `shell: ${command.slice(0, 200)}` };
+    return alwaysAsks(command) ? { action: "defer", reason: `shell (always asks): ${command.slice(0, 200)}` } : { action: "allow" };
+  }
+  if (WRITE.has(name) && opts.hostRoot) {
+    const targets = ["file_path", "notebook_path", "path"].map((k) => req.input?.[k]).filter((v): v is string => typeof v === "string" && v !== "");
+    if (!targets.length) return { action: "deny", message: "SLP: this edit names no file path." };
+    const root = resolveExisting(opts.hostRoot, realpath);
+    for (const t of targets) {
+      if (t.split(/[\\/]+/).includes("..")) return { action: "deny", message: `SLP: ${t} is outside the repo.` };
+      const abs = resolveExisting(t, realpath);
+      if (!inside(fold(abs), fold(root))) return { action: "deny", message: `SLP: ${t} is outside the repo; use slp_host_run if the human wants it.` };
+      const rel = relative(root, abs).split(sep).join("/");
+      const r = fold(rel);
+      if (r === ".git" || r.startsWith(".git/")) return { action: "deny", message: "SLP: .git belongs to git and the plugin." };
+      if (isProtectedPath(rel, null)) return { action: "deny", message: "SLP: git hooks, paseo.json and agent settings run outside the sandbox; only the human edits them." };
+      if (isSensitivePath(rel)) return { action: "deny", message: "SLP: secret files are off limits." };
+    }
+    return mode === "default" || mode === "plan" ? { action: "defer", reason: `${name}: ${targets.join(", ")}` } : { action: "allow" };
+  }
+  return null;
+}
+
+function decideCore(req: PermissionLike, ident: Identity | null, opts: PermissionOptions): PermissionDecision {
   if (!ident) return { action: "ignore" };
   const realpath = opts.realpath ?? realpathSync;
   const name = req.name ?? "";
@@ -61,6 +143,13 @@ export function decidePermission(req: PermissionLike, ident: Identity | null, op
     let host = "";
     try { host = new URL(req.input.url).hostname; } catch { /* not a URL */ }
     if (LOOPBACK.test(host)) return { action: "deny", message: "SLP: local network services are off limits." };
+  }
+  const mcpServer = /^mcp__(.+?)__/.exec(name)?.[1];
+  if (mcpServer && mcpServer !== "slp" && (opts.mcpAllowed ?? []).includes(mcpServer) && (ident.role === "lead" || ident.role === "supervisor")) return { action: "allow" };
+  if (ident.role === "lead" && (name === "WebFetch" || name === "WebSearch")) return { action: "allow" };
+  if (ident.role === "supervisor") {
+    const d = decideSupervisor(req, name, opts, realpath, fold);
+    if (d) return d;
   }
   if (SHELL.has(name)) {
     const command = String(req.input?.command ?? req.detail?.command ?? "");

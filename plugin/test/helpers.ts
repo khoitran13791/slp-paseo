@@ -36,6 +36,9 @@ import type { RoleSetup } from "../server/roles";
 import { runSandboxed } from "../server/sandbox";
 import { StoreRegistry } from "../server/store/registry";
 import { NudgeTracker, ResumeQueue } from "../server/watchdog";
+import { deriveFeature } from "../server/store/derive";
+import { buildTools } from "../server/tools";
+import { expect } from "vitest";
 
 /**
  * Mimics the parts of Paseo 0.12 the plugin relies on:
@@ -178,3 +181,45 @@ export function humanSays(paseo: FakePaseo, agentId: string): (text: string) => 
 /** The smallest "## Examples" table slp_spec accepts (rev 5.17). */
 export const EXAMPLES = "## Examples\n| id | do | see |\n|---|---|---|\n| E1 | run it | it works |\n";
 export const specArgs = (markdown: string, extra: Record<string, unknown> = {}): Record<string, unknown> => ({ markdown: `${markdown}\n${EXAMPLES}## Verify\n\`true\` (baseline: no tests)\n`, verify: ["true"], ...extra });
+
+/** A Supervisor of project "demo" that wrote the brief of feature "cache"; `call` runs a tool as an identity, as the MCP server does. */
+export async function ready(over: Record<string, unknown> = {}) {
+  const w = makeCtx(over);
+  const sup = bound(w.ctx, { role: "supervisor", project: "demo", feature: null, task: null, reviewCommit: null, parentAgentId: null }, "sup-1");
+  const tools = buildTools(w.ctx);
+  const call = async (who: Identity, name: string, args: unknown) => {
+    const t = tools.find((x) => x.name === name)!;
+    if (!t.roles.includes(who.role)) return { text: `not available to ${who.role}`, isError: true };
+    try { return await t.handler(who, args); } catch (e) { return { text: (e as Error).message, isError: true }; }
+  };
+  const human = humanSays(w.paseo, "sup-1");
+  await call(sup, "slp_brief", { feature: "cache", title: "Cache", markdown: "# Brief", premises: [] });
+  return { ...w, sup, call, human, events: () => w.ctx.stores.feature("demo", "cache").all() };
+}
+
+export const TASKS = [{ id: "T1", title: "add src", dependsOn: [], verifies: [], touchSet: ["src.ts"], verify: "test -f src.ts" }, { id: "T2", title: "more", dependsOn: ["T1"], verifies: [], touchSet: [], verify: "true" }];
+
+export async function withLeadAndPlan(tasks: Array<Record<string, unknown>> = TASKS, before?: (r: Awaited<ReturnType<typeof ready>>) => void, over: Record<string, unknown> = {}) {
+  const r = await ready(over);
+  before?.(r);
+  const spawned = await r.call(r.sup, "slp_spawn", { role: "lead", feature: "cache", prompt: "go" });
+  expect(spawned.isError).toBeFalsy();
+  const lead = r.ctx.identities.byAgent(r.paseo.created[0]!.id)!; // bound by the fake session_open hook
+  await r.call(lead, "slp_spec", specArgs("# Spec\n## Decisions added by the Lead\nNone."));
+  await r.human("spec ok");
+  await r.call(r.sup, "slp_human_decision", { feature: "cache", decides: "approve_spec", quote: "spec ok" });
+  await r.call(lead, "slp_plan", { markdown: "# Plan", tasks });
+  await r.call(r.sup, "slp_approve_plan", { feature: "cache", sha256: deriveFeature("cache", r.events()).plan!.sha256 });
+  return { ...r, lead };
+}
+
+/** Spec v2 with a setup command in its ## Verify section, approved by the human (rev 5.13). */
+export async function approveSetup(r: Awaited<ReturnType<typeof withLeadAndPlan>>, setup: string): Promise<void> {
+  const md = `# Spec v2\n## Decisions added by the Lead\nNone.\n${EXAMPLES}## Verify\n\`true\`\n\`${setup}\``;
+  expect((await r.call(r.lead, "slp_spec", { markdown: md, verify: ["true"], setup })).isError).toBeFalsy();
+  await r.human("duyệt v2");
+  expect((await r.call(r.sup, "slp_human_decision", { feature: "cache", decides: "approve_spec", quote: "duyệt v2" })).isError).toBeFalsy();
+}
+
+/** Drops T1 and T2 by a Lead ruling, so no task blocks acceptance, QA or ship. */
+export const dropAll = (r: Awaited<ReturnType<typeof withLeadAndPlan>>) => r.ctx.stores.feature("demo", "cache").append({ feature: "cache", kind: "ruling", by_role: "lead", by_agent: r.lead.agentId, idPrefix: "R", data: { decision: "skip", reason: "r", cost_if_wrong: "c", drop: ["T1", "T2"] } });

@@ -2,7 +2,6 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, wr
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { releaseContracts } from "../server/context";
-import type { Identity } from "../server/identity";
 import { addWorktree, headOf, resolveBaseBranch } from "../server/git";
 import { tick } from "../server/hooks";
 import { checkHostCommits } from "../server/hostCommits";
@@ -11,45 +10,7 @@ import { deriveFeature } from "../server/store/derive";
 import { buildTools } from "../server/tools";
 import { createAgent, featureBase, finalizeReview, processReportFor, retireAgent, worktreePath } from "../server/tools/work";
 import { missingProviderError, resolveRoleSetup } from "../server/roles";
-import { bound, EXAMPLES, humanSays, makeCtx, sh, specArgs, TEST_SETUP } from "./helpers";
-
-async function ready(over: Record<string, unknown> = {}) {
-  const w = makeCtx(over);
-  const sup = bound(w.ctx, { role: "supervisor", project: "demo", feature: null, task: null, reviewCommit: null, parentAgentId: null }, "sup-1");
-  const tools = buildTools(w.ctx);
-  const call = async (who: Identity, name: string, args: unknown) => {
-    const t = tools.find((x) => x.name === name)!;
-    if (!t.roles.includes(who.role)) return { text: `not available to ${who.role}`, isError: true };
-    try { return await t.handler(who, args); } catch (e) { return { text: (e as Error).message, isError: true }; }
-  };
-  const human = humanSays(w.paseo, "sup-1");
-  await call(sup, "slp_brief", { feature: "cache", title: "Cache", markdown: "# Brief", premises: [] });
-  return { ...w, sup, call, human, events: () => w.ctx.stores.feature("demo", "cache").all() };
-}
-
-const TASKS = [{ id: "T1", title: "add src", dependsOn: [], verifies: [], touchSet: ["src.ts"], verify: "test -f src.ts" }, { id: "T2", title: "more", dependsOn: ["T1"], verifies: [], touchSet: [], verify: "true" }];
-
-async function withLeadAndPlan(tasks: Array<Record<string, unknown>> = TASKS, before?: (r: Awaited<ReturnType<typeof ready>>) => void, over: Record<string, unknown> = {}) {
-  const r = await ready(over);
-  before?.(r);
-  const spawned = await r.call(r.sup, "slp_spawn", { role: "lead", feature: "cache", prompt: "go" });
-  expect(spawned.isError).toBeFalsy();
-  const lead = r.ctx.identities.byAgent(r.paseo.created[0]!.id)!; // bound by the fake session_open hook
-  await r.call(lead, "slp_spec", specArgs("# Spec\n## Decisions added by the Lead\nNone."));
-  await r.human("spec ok");
-  await r.call(r.sup, "slp_human_decision", { feature: "cache", decides: "approve_spec", quote: "spec ok" });
-  await r.call(lead, "slp_plan", { markdown: "# Plan", tasks });
-  await r.call(r.sup, "slp_approve_plan", { feature: "cache", sha256: deriveFeature("cache", r.events()).plan!.sha256 });
-  return { ...r, lead };
-}
-
-/** Spec v2 with a setup command in its ## Verify section, approved by the human (rev 5.13). */
-async function approveSetup(r: Awaited<ReturnType<typeof withLeadAndPlan>>, setup: string): Promise<void> {
-  const md = `# Spec v2\n## Decisions added by the Lead\nNone.\n${EXAMPLES}## Verify\n\`true\`\n\`${setup}\``;
-  expect((await r.call(r.lead, "slp_spec", { markdown: md, verify: ["true"], setup })).isError).toBeFalsy();
-  await r.human("duyệt v2");
-  expect((await r.call(r.sup, "slp_human_decision", { feature: "cache", decides: "approve_spec", quote: "duyệt v2" })).isError).toBeFalsy();
-}
+import { approveSetup, bound, dropAll, EXAMPLES, makeCtx, ready, sh, specArgs, TASKS, TEST_SETUP, withLeadAndPlan } from "./helpers";
 
 const OFF = { enabled: false };
 const FOUR = { "slp-supervisor": { extends: "claude", paseoTools: OFF }, "slp-lead": { extends: "claude", paseoTools: OFF }, "slp-peer-impl": { extends: "claude", paseoTools: OFF }, "slp-peer-review": { extends: "codex", paseoTools: OFF } };
@@ -715,7 +676,6 @@ const looksLikeGitHub = (r: { repo: string; origin: string }) => {
   sh(r.repo, "git", ["remote", "set-url", "origin", "https://github.com/o/r.git"]);
   sh(r.repo, "git", ["config", `url.${r.origin}.insteadOf`, "https://github.com/o/r.git"]);
 };
-const dropAll = (r: Awaited<ReturnType<typeof withLeadAndPlan>>) => r.ctx.stores.feature("demo", "cache").append({ feature: "cache", kind: "ruling", by_role: "lead", by_agent: r.lead.agentId, idPrefix: "R", data: { decision: "skip", reason: "r", cost_if_wrong: "c", drop: ["T1", "T2"] } });
 
 describe("ship plan, ship.openPr auto and the pushed event (rev 5.14)", () => {
   it("with openPr auto, pushes only and says why when the remote is not on GitHub or gh is not logged in, and opens a PR when both hold", async () => {

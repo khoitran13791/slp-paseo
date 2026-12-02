@@ -16,7 +16,7 @@ export interface TaskState extends PlanTask {
   reportStatus?: "done" | "done_with_concerns" | "blocked";
 }
 export interface ChallengeState { id: string; target: string; level: "plan" | "spec"; byRole: string; byAgent: string | null; open: boolean; seq: number; ts: string; outcome: "accepted" | "rejected" | null }
-export interface DocState { version: number; sha256: string; path: string; seq: number; ts: string; approved: boolean; verify?: string[]; setup?: string; examples?: string[] }
+export interface DocState { version: number; sha256: string; path: string; seq: number; ts: string; approved: boolean; verify?: string[]; setup?: string; examples?: string[]; request?: string; goal?: string }
 /** A survey version as its event records it (spec §5.2 rev 5.18). */
 export interface SurveyState { version: number; sha256: string; path: string; seq: number; options: SurveyOptionSummary[]; recommend: { option: string; reason: string } | null; onlyOption?: string }
 export interface FeatureState {
@@ -25,6 +25,10 @@ export interface FeatureState {
   survey: SurveyState | null;
   /** Every survey version, so the option chosen from an older one is still found (spec §5.3 rev 5.18). */
   surveys: Map<number, SurveyState>;
+  /** Why the survey was skipped (latest brief with survey_skipped); null once any survey exists (spec §5.3 rev 5.18). */
+  surveySkipped: string | null;
+  /** The option the human chose: chosen of the latest brief that has it (spec §5.3 rev 5.18). */
+  chosen: { survey: number; option: string } | null;
   premises: Map<string, PremiseState>; tasks: Map<string, TaskState>; challenges: Map<string, ChallengeState>;
   halted: boolean; waitingOnHuman: string[]; lastWatch: WatchResult | null;
   /** The full-suite commands of the latest approved spec (spec §5.3 rev 5.11). */
@@ -56,8 +60,14 @@ const str = (v: unknown): string | null => (v == null ? null : String(v));
 /** The one command the full suite runs as: slp_ship_package runs it, and the ship gate checks the evidence ran it. */
 export const fullSuiteCommand = (verify: readonly string[]): string => verify.join(" && ");
 
+/** The chosen option in the survey version chosen names, not in the latest survey (spec §5.3 rev 5.18); null when none is chosen. */
+export function chosenOption(st: FeatureState): SurveyOptionSummary | null {
+  if (!st.chosen) return null;
+  return st.surveys.get(st.chosen.survey)?.options.find((o) => o.id === st.chosen!.option) ?? null;
+}
+
 export function deriveFeature(slug: string, events: readonly SlpEvent[]): FeatureState {
-  const st: FeatureState = { slug, brief: null, spec: null, plan: null, survey: null, surveys: new Map(), premises: new Map(), tasks: new Map(), challenges: new Map(), halted: false, waitingOnHuman: [], lastWatch: null, approvedVerify: null, approvedExamples: null, approvedSetup: null, baseBranch: null, baseWarning: null, pushedNotShipped: null };
+  const st: FeatureState = { slug, brief: null, spec: null, plan: null, survey: null, surveys: new Map(), surveySkipped: null, chosen: null, premises: new Map(), tasks: new Map(), challenges: new Map(), halted: false, waitingOnHuman: [], lastWatch: null, approvedVerify: null, approvedExamples: null, approvedSetup: null, baseBranch: null, baseWarning: null, pushedNotShipped: null };
   let planTasks: PlanTask[] = [];
   const specPremises = new Map<string, string[]>(); // spec sha256 → Lead premises that version relies on
   const dropped = new Set<string>();
@@ -72,6 +82,13 @@ export function deriveFeature(slug: string, events: readonly SlpEvent[]): Featur
         if (e.kind === "brief" && Array.isArray(e.data.premises)) {
           const listed = e.data.premises as string[];
           for (const p of st.premises.values()) if (p.status === "proposed" && p.fromBrief && !listed.includes(p.id)) Object.assign(p, { status: "superseded", supersededAtSeq: e.seq });
+        }
+        if (e.kind === "brief") {
+          if (typeof e.data.request === "string") st.brief!.request = e.data.request;
+          if (typeof e.data.goal === "string") st.brief!.goal = e.data.goal;
+          if (typeof e.data.survey_skipped === "string") st.surveySkipped = e.data.survey_skipped;
+          const c = e.data.chosen as { survey?: unknown; option?: unknown } | undefined;
+          if (c && typeof c.option === "string") st.chosen = { survey: Number(c.survey), option: c.option };
         }
         break;
       case "survey": {
@@ -141,6 +158,7 @@ export function deriveFeature(slug: string, events: readonly SlpEvent[]): Featur
     }
   }
 
+  if (st.survey) st.surveySkipped = null; // skipped only while no survey exists (spec §5.3)
   const byId = new Map(planTasks.map((t) => [t.id, t]));
   const closureOf = (id: string, seen = new Set<string>()): string[] => {
     const t = byId.get(id);

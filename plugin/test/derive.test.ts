@@ -20,6 +20,16 @@ const accepted = (t: string, commit: string) => [
 ];
 
 describe("deriveFeature", () => {
+  it("takes request and goal from the latest brief, chosen from the latest brief that has it, and drops the skip once a survey exists (rev 5.18)", () => {
+    const brief = (data: Record<string, unknown>) => ev("brief", { version: 1, sha256: "b", path: "p", ...data }, { by_role: "supervisor" });
+    const survey = ev("survey", { version: 1, sha256: "s", path: "s1", options: [{ id: "O1", name: "a", smallest: true, size: { tasks: 3, newArtifacts: 0 } }], recommend: { option: "O1", reason: "r" } });
+    const old = deriveFeature("f", [brief({ request: "r1", goal: "g1" }), brief({})]);
+    expect(old.brief).not.toHaveProperty("request");
+    expect(deriveFeature("f", [brief({ survey_skipped: "one place" })]).surveySkipped).toBe("one place");
+    const st = deriveFeature("f", [brief({ survey_skipped: "one place" }), survey, brief({ chosen: { survey: 1, option: "O1" } }), brief({})]);
+    expect(st.surveySkipped).toBeNull();
+    expect(st.chosen).toEqual({ survey: 1, option: "O1" });
+  });
   it("activates the replacement the human chose in a supersede at once", () => {
     const st = deriveFeature("f", [premise("D1", "decision"), ev("spec", { version: 1, sha256: "s1", path: "p", premises: ["D1"] }), ev("human_decision", { decides: "approve_spec", target: "s1" }, { by_role: "supervisor" }),
       premise("D2", "decision"), ev("supersede", {}, { supersedes: "D1", refs: ["D2"], by_role: "supervisor" })]);

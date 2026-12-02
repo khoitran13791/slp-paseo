@@ -8,7 +8,7 @@ import { optionSummaries, renderSurvey, SurveyInput, surveyProblem } from "../su
 import { exampleIds, sectionOf } from "../specSections";
 import type { Address } from "../router";
 import type { Role } from "../roles";
-import { deriveFeature, type PlanTask, type PremiseState } from "../store/derive";
+import { deriveFeature, type PlanTask, type PremiseState, type SurveyState } from "../store/derive";
 import { defineTool, ToolError } from "./define";
 
 const haltedMessage = (feature: string): string => `feature ${feature} is halted: the human changed the goal; start a new feature`;
@@ -19,6 +19,15 @@ const BriefPremise = Premise.extend({ id: z.string().optional() });
 /** Only the Supervisor, who asks the human, can say the human chose a premise; a Lead's premise is its own (smoke G1 H2). */
 const SpecPremise = Premise.omit({ source: true });
 const normTitle = (s: string): string => s.toLowerCase().replace(/\s+/g, " ").trim();
+
+/** Rev 5.18 (spec §7.2): an input check of slp_brief's chosen, like dismiss_review's in rev 5.14; not a gate. */
+function chosenProblem(surveys: ReadonlyMap<number, SurveyState>, chosen: { survey: number; option: string }): string | null {
+  const valid = [...surveys.values()].map((s) => `v${s.version} (${s.options.map((o) => o.id).join(", ")})`).join("; ") || "none yet";
+  const s = surveys.get(chosen.survey);
+  if (!s) return `chosen: there is no survey v${chosen.survey}; survey versions: ${valid}`;
+  if (!s.options.some((o) => o.id === chosen.option)) return `chosen: ${chosen.option} is not an option of survey v${chosen.survey}; survey versions: ${valid}`;
+  return null;
+}
 
 /**
  * The spec's "## Verify" section must show every full-suite command slp_spec records (spec §6.2 rev 5.11), each as a line of its own
@@ -90,16 +99,20 @@ export function decisionTools(ctx: Ctx): ToolDef[] {
       },
     }),
     defineTool({
-      name: "slp_brief", description: "Save a new brief version. List every premise D#/H# the record still holds, each with the id the last slp_brief result gave it; a premise you leave out is dropped. Your first brief names a new feature slug and binds you to that feature.",
+      name: "slp_brief", description: "Save a new brief version. List every premise D#/H# the record still holds, each with the id the last slp_brief result gave it; a premise you leave out is dropped. Your first brief names a new feature slug and binds you to that feature. Rev 5.18: request (the human's request, verbatim) and goal start the Lead's survey; survey_skipped: \"<reason citing repo paths>\" skips it; chosen: {survey, option: \"O#\"} records the option the human picked.",
       roles: ["supervisor"],
-      input: z.object({ feature: SLUG.optional(), title: z.string().min(1), markdown: z.string().min(1), premises: z.array(BriefPremise).default([]) }),
+      input: z.object({ feature: SLUG.optional(), title: z.string().min(1), markdown: z.string().min(1), premises: z.array(BriefPremise).default([]),
+        request: z.string().min(1).optional(), goal: z.string().min(1).optional(), survey_skipped: z.string().min(1).optional(),
+        chosen: z.object({ survey: z.number().int().positive(), option: z.string().min(1) }).optional() }),
       async run(who, a) {
         await syncHumanMessages(ctx, who); // a reply the human already sent belongs before this version
         if (who.feature && a.feature && a.feature !== who.feature) throw new ToolError(`you belong to feature ${who.feature}; another idea needs its own Supervisor`);
         const feature = who.feature ?? a.feature;
         if (!feature) throw new ToolError("name the feature: a new slug for this idea");
         if (!who.feature && ctx.stores.features(who.project).includes(feature)) throw new ToolError(`feature ${feature} already exists; pick a new slug`);
-        const known = [...deriveFeature(feature, ctx.stores.feature(who.project, feature).all()).premises.values()];
+        const before = deriveFeature(feature, ctx.stores.feature(who.project, feature).all());
+        if (a.chosen) { const problem = chosenProblem(before.surveys, a.chosen); if (problem) throw new ToolError(problem); } // before anything is written
+        const known = [...before.premises.values()];
         const { kept, fresh } = matchBriefPremises(known, a.premises);
         // Only a new hypothesis needs verify_by: a kept one already has it, and a resend by id may leave it out (final review 2026-10-24).
         for (const p of fresh) if (p.kind === "hypothesis" && !p.verify_by) throw new ToolError(`hypothesis "${p.title}" needs verify_by: a measurement that can fail`);
@@ -107,11 +120,11 @@ export function decisionTools(ctx: Ctx): ToolDef[] {
           ctx.identities.setFeature(who.tokenHash, feature);
           who.feature = feature;
         }
-        const doc = ctx.stores.writeDoc(who.project, feature, "brief", a.markdown);
+        const doc = ctx.stores.writeDoc(who.project, feature, "brief", a.survey_skipped ? `${a.markdown.trimEnd()}\n\nsurvey: skipped — ${a.survey_skipped}\n` : a.markdown);
         const ids = addPremises(ctx, who, feature, fresh, undefined, "brief");
         const listed = [...kept, ...ids];
         const dropped = known.filter((p) => p.status === "proposed" && p.fromBrief && !listed.includes(p.id)).map((p) => p.id);
-        appendAs(ctx, who, feature, { kind: "brief", data: { ...doc, title: a.title, premises: listed } });
+        appendAs(ctx, who, feature, { kind: "brief", data: { ...doc, title: a.title, premises: listed, ...(a.request ? { request: a.request } : {}), ...(a.goal ? { goal: a.goal } : {}), ...(a.survey_skipped ? { survey_skipped: a.survey_skipped } : {}), ...(a.chosen ? { chosen: a.chosen } : {}) } });
         const titles = new Map<string, string>([...known.map((p) => [p.id, p.title] as const), ...fresh.map((p, i) => [ids[i]!, p.title] as const)]);
         const shown = listed.map((id) => `${id} ${titles.get(id) ?? ""}`.trimEnd()).join("; ") || "none";
         return `Saved brief v${doc.version} (${doc.sha256.slice(0, 12)}) at ${doc.path}. Premises in this version: ${shown}.${dropped.length ? ` Dropped: ${dropped.join(", ")}.` : ""} Use these ids in the record, and pass every premise you keep, with its id, in your next slp_brief. This is the brainstorm record: there is no approval step. Keep brainstorming with the human; for a hard question, or once the record is complete, call the Lead in with slp_spawn {role: "lead"}.`;

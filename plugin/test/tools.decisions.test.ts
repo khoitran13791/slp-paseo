@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { releaseContracts, type Ctx } from "../server/context";
 import type { Identity } from "../server/identity";
 import { contractQueues, holderOf } from "../server/planCheck";
-import { deriveFeature } from "../server/store/derive";
+import { chosenOption, deriveFeature } from "../server/store/derive";
 import { EVENT_KINDS } from "../server/store/events";
 import { decisionTools } from "../server/tools/decisions";
 import { bound, EXAMPLES, humanSays, makeCtx, specArgs, surveyArgs } from "./helpers";
@@ -613,5 +613,46 @@ describe("slp_survey (rev 5.18)", () => {
     const r = await w.call(w.lead, "slp_survey", surveyArgs({ searched: [{ command: `touch ${marker}`, result: "nothing" }] }));
     expect(r.isError).toBeFalsy();
     expect(existsSync(marker)).toBe(false);
+  });
+});
+
+describe("slp_brief survey fields (rev 5.18)", () => {
+  const base = { feature: "cache", title: "C", markdown: "# B", premises: [] };
+  it("records request, goal and survey_skipped on the brief event, and ends the stored brief with the skip", async () => {
+    const w = world();
+    expect((await w.call(w.sup, "slp_brief", { ...base, request: "làm tool đọc file OneDrive", goal: "read files from connectors", survey_skipped: "one place: src/tools/read.ts" })).isError).toBeFalsy();
+    const b = w.events().filter((e) => e.kind === "brief").at(-1)!;
+    expect(b.data).toMatchObject({ request: "làm tool đọc file OneDrive", goal: "read files from connectors", survey_skipped: "one place: src/tools/read.ts" });
+    expect(readFileSync(String(b.data.path), "utf8").trimEnd().endsWith("survey: skipped — one place: src/tools/read.ts")).toBe(true);
+    const st = deriveFeature("cache", w.events());
+    expect(st.surveySkipped).toBe("one place: src/tools/read.ts");
+    expect(st.brief).toMatchObject({ request: "làm tool đọc file OneDrive", goal: "read files from connectors" });
+    await w.call(w.lead, "slp_survey", surveyArgs());
+    expect(deriveFeature("cache", w.events()).surveySkipped).toBeNull(); // skipped only while no survey exists (spec §5.3)
+  });
+  it("keeps the chosen option until a brief names another, and refuses a version or O# that does not exist", async () => {
+    const w = world();
+    await w.call(w.sup, "slp_brief", base);
+    await w.call(w.lead, "slp_survey", surveyArgs());
+    expect((await w.call(w.sup, "slp_brief", { ...base, chosen: { survey: 2, option: "O1" } })).text).toMatch(/chosen: there is no survey v2; survey versions: v1 \(O1, O2\)/);
+    expect((await w.call(w.sup, "slp_brief", { ...base, chosen: { survey: 1, option: "O3" } })).text).toMatch(/chosen: O3 is not an option of survey v1; survey versions: v1 \(O1, O2\)/);
+    expect(w.events().filter((e) => e.kind === "brief")).toHaveLength(1);
+    await w.call(w.sup, "slp_brief", { ...base, chosen: { survey: 1, option: "O2" } });
+    await w.call(w.sup, "slp_brief", base);
+    expect(deriveFeature("cache", w.events()).chosen).toEqual({ survey: 1, option: "O2" });
+    expect(chosenOption(deriveFeature("cache", w.events()))).toMatchObject({ id: "O2", size: { tasks: 4 } });
+    await w.call(w.sup, "slp_brief", { ...base, chosen: { survey: 1, option: "O1" } });
+    expect(deriveFeature("cache", w.events()).chosen).toEqual({ survey: 1, option: "O1" });
+  });
+  it("refuses chosen on a first brief and an option written o2 or 2, before anything is written (Review Focus 3)", async () => {
+    const w = world();
+    const fresh = bound(w.ctx, { role: "supervisor", project: "demo", feature: null, task: null, worktree: null, reviewCommit: null, parentAgentId: null }, "sup-9");
+    expect((await w.call(fresh, "slp_brief", { feature: "newf", title: "N", markdown: "# N", premises: [], chosen: { survey: 1, option: "O1" } })).text).toMatch(/chosen: there is no survey v1; survey versions: none yet/);
+    expect(w.ctx.stores.features("demo")).not.toContain("newf");
+    expect(w.ctx.identities.byAgent("sup-9")!.feature).toBeNull();
+    await w.call(w.sup, "slp_brief", base);
+    await w.call(w.lead, "slp_survey", surveyArgs());
+    for (const option of ["o2", "2"]) expect((await w.call(w.sup, "slp_brief", { ...base, chosen: { survey: 1, option } })).text).toMatch(new RegExp(`chosen: ${option} is not an option of survey v1`));
+    expect(w.events().filter((e) => e.kind === "brief")).toHaveLength(1);
   });
 });

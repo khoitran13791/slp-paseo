@@ -272,8 +272,18 @@ describe("rev 5.18 prompts: the survey", () => {
     expect(p).toMatch(/compare the plan's stores, jobs and contracts with the chosen option/);
     expect(p).toMatch(/size_over_estimate/);
     expect(p).toMatch(/slp_state \{doc: "survey", version: <M>\}/);
-    expect(p).toMatch(/If your first slp_brief lacks request or goal, add them in a new slp_brief before you call the Lead/);
+    expect(p).toMatch(/Every slp_brief you write before you call the Lead carries request and goal: the plugin reads them from the latest slp_brief only, and one without them turns the kickoff into a consult\. If one lacks request or goal, add them in a new slp_brief before you call the Lead/);
     expect(promptFor(ident("supervisor"), { survey: false })).not.toMatch(/lacks request or goal/);
+  });
+  it("Supervisor: a stopped Lead called in again before the survey is in is asked only to finish slp_survey, only with the flag on", () => {
+    const re = /If you call a stopped Lead in again before the survey is in, ask it only to finish slp_survey, without your leaning\./;
+    expect(promptFor(ident("supervisor"), {})).toMatch(re);
+    expect(promptFor(ident("supervisor"), { survey: false })).not.toMatch(re);
+  });
+  it("Lead: names the survey's docsRead, siblings and reuse fields, only with the flag on", () => {
+    const re = /docsRead \(the architecture docs you read\), siblings \(same-shape things in the repo and who else will need this, each with where\) and reuse \(what to reuse, with where\)/;
+    expect(promptFor(ident("lead"), {})).toMatch(re);
+    expect(promptFor(ident("lead"), { survey: false })).not.toMatch(re);
   });
   it("Lead: architecture docs, a bounded search with a capability search and gaps, siblings as evidence, 2–3 options or onlyOption, no secrets, spec rules from the chosen option", () => {
     const p = leadPrompt("f");

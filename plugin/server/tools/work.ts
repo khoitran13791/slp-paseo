@@ -239,7 +239,7 @@ export function workTools(ctx: Ctx): ToolDef[] {
           const { agentId, ident } = await createAgent(ctx, "lead", { project: who.project, feature, task: null, placement, parent: who.agentId, title: `[Lead] ${feature}`, prompt });
           appendAs(ctx, who, feature, { kind: "assign", data: { role: "lead", agentId, worktree: ident.worktree, branch: ident.branch, baseBranch: baseBranch ?? null, ...(resolved?.warning ? { baseWarning: resolved.warning } : {}) } });
           // Rev 5.14: say what the human may not expect, so the Supervisor can tell them.
-          const local = resolved?.local ? ` This is local mode: the repo has no remote "${ctx.config.ship.remote}"; the feature starts from ${baseBranch} as committed in the main checkout, and ship leaves ${ident.branch} in the repo.` : "";
+          const local = resolved?.local ? ` This is local mode: the repo has no remote "${ctx.config.ship.remote}"; the feature starts from ${baseBranch} as committed in the main checkout, ship leaves ${ident.branch} in the repo, and the Supervisor merges it into the base after the human approves the ship.` : "";
           const warn = resolved?.warning ? ` Warning: ${resolved.warning}` : "";
           return `Lead ${agentId} started in ${ident.worktree} on ${ident.branch}.${local}${warn}`;
         }
@@ -513,16 +513,17 @@ export function workTools(ctx: Ctx): ToolDef[] {
         }
         appendPlugin(ctx, who.project, feature, { kind: "shipped", data: { commit: head, pr, pushed: plan.push, ...(prError ? { prError } : {}), ...(withoutPr ? { withoutPr: true } : {}) } });
         releaseContracts(ctx, who.project, feature);
+        const merger = plan.push ? "the human merges" : "the Supervisor merges";
         const where = pr ? ` (${pr})` : plan.push ? "" : ` locally: ${branch} stays in the repo, not pushed`;
         for (const other of ctx.stores.features(who.project).filter((f) => f !== feature)) {
           if (!ctx.identities.current("lead", who.project, other)) continue;
-          notify(ctx, leadAddress(who.project, other), `Feature ${feature} shipped${where}. After the human merges it, call slp_merge_main and re-run acceptance.`);
-          if (ctx.identities.current("supervisor", who.project, other)) notify(ctx, supervisorAddress(who.project, other), `Feature ${feature} shipped${where}; your Lead will merge main after the human merges it.`);
+          notify(ctx, leadAddress(who.project, other), `Feature ${feature} shipped${where}. After ${merger} it, call slp_merge_main and re-run acceptance.`);
+          if (ctx.identities.current("supervisor", who.project, other)) notify(ctx, supervisorAddress(who.project, other), `Feature ${feature} shipped${where}; your Lead will merge main after ${merger} it.`);
         }
         if (pr) return `Shipped: ${pr}. The human merges.`;
         if (withoutPr) return `Shipped without a PR, as the human decided: ${branch} @ ${head.slice(0, 7)} is on ${remote}. The human merges it.`;
         if (prError) return `Pushed ${branch} @ ${head.slice(0, 7)} to ${remote}, but gh pr create failed: ${prError}. Shipped without a PR (ship.openPr is "auto"): tell the human to open the PR by hand.`;
-        if (!plan.push) return `Shipped locally: ${branch} @ ${head.slice(0, 7)} stays in the repo (no remote "${remote}"); nothing was pushed. The human merges it.`;
+        if (!plan.push) return `Shipped locally: ${branch} @ ${head.slice(0, 7)} stays in the repo (no remote "${remote}"); nothing was pushed. After the human approved this ship, the Supervisor merges it into the base itself as a host chore.`;
         return `Pushed ${branch} @ ${head.slice(0, 7)}.`;
       },
     }),

@@ -709,7 +709,8 @@ describe("ship plan, ship.openPr auto and the pushed event (rev 5.14)", () => {
     sh(r.repo, "git", ["remote", "add", "origin", r.origin]); // added after the human saw the package
     await r.human("ship");
     const out = await r.call(r.sup, "slp_ship", { feature: "cache", quote: "ship" });
-    expect(out.text).toMatch(/^Shipped locally: feat\/cache @ [0-9a-f]{7} stays in the repo \(no remote "origin"\); nothing was pushed/);
+    expect(out.text).toMatch(/^Shipped locally: feat\/cache @ [0-9a-f]{7} stays in the repo \(no remote "origin"\); nothing was pushed\. After the human approved this ship, the Supervisor merges it into the base itself/);
+    expect(out.text).not.toMatch(/The human merges/);
     expect(sh(r.origin, "git", ["branch", "--list", "feat/cache"])).toBe("");
     expect(r.events().at(-1)).toMatchObject({ kind: "shipped", data: { pushed: false, pr: null } });
     expect(r.events().some((e) => e.kind === "pushed")).toBe(false);

@@ -133,8 +133,9 @@
     11. bề mặt bảo mật và riêng tư;
     12. chi phí vận hành: job, lưu trữ, nghĩa vụ xoá, cảnh báo;
     13. rollout và rollback: tắt hay hoàn tác thế nào.
-  - Anh chọn **B** ("B"): một bước khảo sát có cấu trúc. Loại A (chỉ sửa prompt: yếu, theo báo cáo). C (B cộng một reviewer hướng độc lập) để sau, chỉ làm khi B vẫn lọt.
-  - Anh duyệt từng phần: luồng ("ok"; sau câu trả lời cho lo ngại dưới: "ok, phần 2 đi"); trường của `slp_survey` ("ok, phần 3 đi"); bảng, kiểm spec và cảnh báo cỡ ("ok, viết spec đi").
+  - Ai khảo sát và lúc nào: Lead, ngay đầu brainstorm, trước bảng so sánh (anh: "B"; loại Supervisor tự grep, và Lead chỉ đọc repo lúc viết spec). Bảy thói quen đầu được anh xác nhận ("đúng, nhưng m kiểm tra còn thiếu gì ko?"), sáu thói quen sau thêm từ lần rà đó.
+  - Cách đưa vào: anh chọn **B** ("B"), một bước khảo sát có cấu trúc. Loại A (chỉ sửa prompt: yếu, theo báo cáo). C (B cộng một reviewer hướng độc lập) để sau, chỉ làm khi B vẫn lọt.
+  - Anh duyệt từng phần: luồng ("ok, phần 2 đi", sau câu trả lời cho lo ngại dưới); trường của `slp_survey` ("ok, phần 3 đi"); bảng, kiểm spec và cảnh báo cỡ ("ok, viết spec đi").
   - Anh lo "nghĩa là phải hỏi tao 13 ý trên". Đã chốt: không. Lead trả lời 13 ý từ code; anh vẫn chỉ nhận một bảng và một câu "chọn phương án nào". Chỉ `unknowns` (điều code không trả lời được, ví dụ ai khác sẽ cần) được thành câu hỏi, gộp vào cùng câu đó.
   - Thay đổi và chỗ nằm:
     - Luồng: Supervisor ghi brief v1 (goal, vì sao, lời anh nguyên văn) rồi gọi Lead khảo sát ngay; Lead chỉ nhận yêu cầu và goal, không nhận hướng Supervisor đang nghiêng (chống neo); thay đổi nhỏ rõ ràng thì bỏ qua, ghi `survey: skipped — <reason>`; đổi hướng lớn thì khảo sát version mới (§6, §6.1).

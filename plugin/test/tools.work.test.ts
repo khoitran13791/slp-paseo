@@ -10,7 +10,7 @@ import { deriveFeature } from "../server/store/derive";
 import { buildTools } from "../server/tools";
 import { createAgent, featureBase, finalizeReview, processReportFor, retireAgent, worktreePath } from "../server/tools/work";
 import { missingProviderError, resolveRoleSetup } from "../server/roles";
-import { approveSetup, bound, dropAll, EXAMPLES, makeCtx, ready as readyWithQa, sh, specArgs, TASKS, TEST_SETUP, withLeadAndPlan as withLeadAndPlanWithQa } from "./helpers";
+import { approveSetup, bound, dropAll, EXAMPLES, makeCtx, ready as readyWithQa, sh, specArgs, surveyArgs, TASKS, TEST_SETUP, withLeadAndPlan as withLeadAndPlanWithQa } from "./helpers";
 
 // These tests are about work and shipping, not QA (rev 5.17): QA is off here; tools.qa.test.ts runs with it on.
 const ready = (over: Record<string, unknown> = {}) => readyWithQa({ flags: { qa: false }, ...over });
@@ -1063,5 +1063,62 @@ describe("the Lead's kickoff (rev 5.18)", () => {
     expect(again).toContain("the previous Lead stopped");
     expect(again).toContain("# cache — phase: brainstorm");
     expect(leadAssigns(r).map((e) => e.data.kickoff)).toEqual(["survey", "survey"]);
+  });
+});
+
+describe("slp_brief's closing line (rev 5.18)", () => {
+  const intake = { feature: "cache", title: "Cache", markdown: "# Brief", premises: [], request: "làm tool đọc file OneDrive", goal: "agents read files from connectors" };
+  const OLD = /for a hard question, or once the record is complete, call the Lead in with slp_spawn/;
+  it("tells the Supervisor to call the Lead in now when nothing is surveyed and there is no Lead", async () => {
+    const r = await ready();
+    expect((await r.call(r.sup, "slp_brief", intake)).text).toMatch(/Call the Lead in now with slp_spawn \{role: "lead"\}: the plugin sends it the survey kickoff/);
+  });
+  it("says the survey is underway, and never to call a second Lead, while the survey Lead runs", async () => {
+    const r = await ready();
+    await r.call(r.sup, "slp_brief", intake);
+    await r.call(r.sup, "slp_spawn", { role: "lead", feature: "cache", prompt: "go" });
+    const out = await r.call(r.sup, "slp_brief", { ...intake, markdown: "# Brief: the human clarified" });
+    expect(out.text).toMatch(/the survey is underway; send any material clarification to the Lead with slp_send/);
+    expect(out.text).not.toMatch(/slp_spawn/);
+  });
+  it("names only slp_send to the Lead for a feature from before rev 5.18: no survey, no second Lead", async () => {
+    const r = await ready(); // its brief has no request or goal
+    await r.call(r.sup, "slp_spawn", { role: "lead", feature: "cache", prompt: "Which store?" });
+    const out = await r.call(r.sup, "slp_brief", { feature: "cache", title: "Cache", markdown: "# Brief v2", premises: [] });
+    expect(out.text).toMatch(/send any material clarification to the Lead with slp_send/);
+    expect(out.text).not.toMatch(/survey|slp_spawn/);
+  });
+  it("keeps the old line once the survey is skipped or off and no Lead is live", async () => {
+    const skipped = await ready();
+    expect((await skipped.call(skipped.sup, "slp_brief", { ...intake, survey_skipped: "one place: src/tools/read.ts" })).text).toMatch(OLD);
+    const off = await ready({ flags: { qa: false, survey: false } });
+    expect((await off.call(off.sup, "slp_brief", intake)).text).toMatch(OLD);
+  });
+  it("never tells the Supervisor to call a Lead that is live: survey recorded, or flag off", async () => {
+    const done = await ready();
+    await done.call(done.sup, "slp_brief", intake);
+    await done.call(done.sup, "slp_spawn", { role: "lead", feature: "cache", prompt: "go" });
+    const lead = done.ctx.identities.byAgent(done.paseo.created[0]!.id)!;
+    expect((await done.call(lead, "slp_survey", surveyArgs())).isError).toBeFalsy();
+    const after = await done.call(done.sup, "slp_brief", intake);
+    expect(after.text).toMatch(/send any material clarification to the Lead with slp_send/);
+    expect(after.text).not.toMatch(/slp_spawn|survey is underway/);
+    const off = await ready({ flags: { qa: false, survey: false } });
+    await off.call(off.sup, "slp_brief", intake);
+    await off.call(off.sup, "slp_spawn", { role: "lead", feature: "cache", prompt: "go" });
+    const offAfter = await off.call(off.sup, "slp_brief", intake);
+    expect(offAfter.text).toMatch(/send any material clarification to the Lead with slp_send/);
+    expect(offAfter.text).not.toMatch(/slp_spawn|survey/);
+  });
+  it("lets a Lead that stopped mid-survey be replaced: call it in again, then the survey is underway (Review Focus 4)", async () => {
+    const r = await ready();
+    await r.call(r.sup, "slp_brief", intake);
+    await r.call(r.sup, "slp_spawn", { role: "lead", feature: "cache", prompt: "go" });
+    r.ctx.identities.retire(r.ctx.identities.byAgent(r.paseo.created[0]!.id)!.tokenHash);
+    const gone = await r.call(r.sup, "slp_brief", intake);
+    expect(gone.text).toMatch(/the Lead stopped: call it in again with slp_spawn/);
+    expect(gone.text).not.toMatch(/survey kickoff/);
+    expect((await r.call(r.sup, "slp_spawn", { role: "lead", prompt: "continue the survey" })).isError).toBeFalsy();
+    expect((await r.call(r.sup, "slp_brief", intake)).text).toMatch(/the survey is underway/);
   });
 });

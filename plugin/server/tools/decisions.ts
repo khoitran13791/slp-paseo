@@ -8,7 +8,7 @@ import { optionSummaries, renderSurvey, SurveyInput, surveyProblem } from "../su
 import { exampleIds, sectionOf } from "../specSections";
 import type { Address } from "../router";
 import type { Role } from "../roles";
-import { deriveFeature, type PlanTask, type PremiseState, type SurveyState } from "../store/derive";
+import { deriveFeature, surveyPending, type FeatureState, type PlanTask, type PremiseState, type SurveyState } from "../store/derive";
 import { defineTool, ToolError } from "./define";
 
 const haltedMessage = (feature: string): string => `feature ${feature} is halted: the human changed the goal; start a new feature`;
@@ -78,6 +78,21 @@ function parentAddress(ident: Identity): Address | null {
   return null;
 }
 
+const BRIEF_NEXT_OLD = 'Keep brainstorming with the human; for a hard question, or once the record is complete, call the Lead in with slp_spawn {role: "lead"}.';
+/** The last sentence of slp_brief's result (spec §7.2 rev 5.18), by the survey and by the Lead; only a feature with no Lead is told to call one. */
+function briefNext(ctx: Ctx, project: string, st: FeatureState): string {
+  const pending = surveyPending(st, ctx.config.flags.survey);
+  if (ctx.identities.current("lead", project, st.slug)) {
+    return pending && st.leadKickoff === "survey"
+      ? "Keep brainstorming with the human: the survey is underway; send any material clarification to the Lead with slp_send."
+      : "Keep brainstorming with the human; send any material clarification to the Lead with slp_send.";
+  }
+  if (!pending) return BRIEF_NEXT_OLD;
+  if (ctx.identities.last("lead", project, st.slug)) return 'Keep brainstorming with the human; the Lead stopped: call it in again with slp_spawn {role: "lead"}, and the new Lead takes over from the recorded state.';
+  if (st.brief?.request && st.brief.goal) return 'Call the Lead in now with slp_spawn {role: "lead"}: the plugin sends it the survey kickoff, only the request and the goal of this brief, so your prompt does not reach it.';
+  return BRIEF_NEXT_OLD;
+}
+
 export function decisionTools(ctx: Ctx): ToolDef[] {
   const markCall = (who: Identity) => { if (who.agentId) ctx.toolCalls.set(who.agentId, Date.now()); };
   return [
@@ -131,9 +146,10 @@ export function decisionTools(ctx: Ctx): ToolDef[] {
         const listed = [...kept, ...ids];
         const dropped = known.filter((p) => p.status === "proposed" && p.fromBrief && !listed.includes(p.id)).map((p) => p.id);
         appendAs(ctx, who, feature, { kind: "brief", data: { ...doc, title: a.title, premises: listed, ...(a.request ? { request: a.request } : {}), ...(a.goal ? { goal: a.goal } : {}), ...(a.survey_skipped ? { survey_skipped: a.survey_skipped } : {}), ...(a.chosen ? { chosen: a.chosen } : {}) } });
+        const after = deriveFeature(feature, ctx.stores.feature(who.project, feature).all());
         const titles = new Map<string, string>([...known.map((p) => [p.id, p.title] as const), ...fresh.map((p, i) => [ids[i]!, p.title] as const)]);
         const shown = listed.map((id) => `${id} ${titles.get(id) ?? ""}`.trimEnd()).join("; ") || "none";
-        return `Saved brief v${doc.version} (${doc.sha256.slice(0, 12)}) at ${doc.path}. Premises in this version: ${shown}.${dropped.length ? ` Dropped: ${dropped.join(", ")}.` : ""} Use these ids in the record, and pass every premise you keep, with its id, in your next slp_brief. This is the brainstorm record: there is no approval step. Keep brainstorming with the human; for a hard question, or once the record is complete, call the Lead in with slp_spawn {role: "lead"}.`;
+        return `Saved brief v${doc.version} (${doc.sha256.slice(0, 12)}) at ${doc.path}. Premises in this version: ${shown}.${dropped.length ? ` Dropped: ${dropped.join(", ")}.` : ""} Use these ids in the record, and pass every premise you keep, with its id, in your next slp_brief. This is the brainstorm record: there is no approval step. ${briefNext(ctx, who.project, after)}`;
       },
     }),
     defineTool({

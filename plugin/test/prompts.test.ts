@@ -272,6 +272,8 @@ describe("rev 5.18 prompts: the survey", () => {
     expect(p).toMatch(/compare the plan's stores, jobs and contracts with the chosen option/);
     expect(p).toMatch(/size_over_estimate/);
     expect(p).toMatch(/slp_state \{doc: "survey", version: <M>\}/);
+    expect(p).toMatch(/If your first slp_brief lacks request or goal, add them in a new slp_brief before you call the Lead/);
+    expect(promptFor(ident("supervisor"), { survey: false })).not.toMatch(/lacks request or goal/);
   });
   it("Lead: architecture docs, a bounded search with a capability search and gaps, siblings as evidence, 2–3 options or onlyOption, no secrets, spec rules from the chosen option", () => {
     const p = leadPrompt("f");
@@ -288,6 +290,11 @@ describe("rev 5.18 prompts: the survey", () => {
     expect(p).toMatch(/Put every affected item of the chosen option in the contract/);
     expect(p).toMatch(/No migration, store or job that only the options not chosen had/);
     expect(p).toMatch(/labeled "one-way door"/);
+  });
+  it("Lead: capability is stated without a vendor name, only with the flag on", () => {
+    const re = /capability states the need at the level of a capability, with no vendor name/;
+    expect(promptFor(ident("lead"), {})).toMatch(re);
+    expect(promptFor(ident("lead"), { survey: false })).not.toMatch(re);
   });
   it("Lead: a survey-started Lead does not read the brief before slp_survey (anti-anchoring), only with the flag on", () => {
     const sentence = 'do not read the brief (slp_state {doc: "brief"}) until you have submitted slp_survey: it may carry the Supervisor\'s leaning';

@@ -25,7 +25,7 @@
 **Decisions:**
 - Pure functions (schema, refusals, clipping, render) live in `server/survey.ts`, so they get unit tests without a world. The tool, derive and digest use them.
 - The rule "at least one non-vendor search" is a Supervisor check in the prompt, not a tool refusal. §7.2 says "(Supervisor kiểm, §6.1)" and lists exactly three refusals.
-- `flags.survey: false` switches off what §8 lists: the Supervisor prompt step, the `slp_brief` closing line, the survey kickoff and `size_over_estimate`. The Lead prompt's survey section also goes, per §11.7 "prompt không có bước khảo sát". `slp_survey` stays registered: a survey recorded anyway harms nothing.
+- `flags.survey: false` switches off what §8 lists: the Supervisor prompt step, the `slp_brief` closing line (except a live Lead always gets the consult line, ruling 9), the survey kickoff and `size_over_estimate`. The Lead prompt's survey section also goes, per §11.7 "prompt không có bước khảo sát". `slp_survey` stays registered: a survey recorded anyway harms nothing.
 - `kickoff` is decided by the feature's first Lead `assign`. A replacement copies it. An `assign` without the field reads as `"consult"`.
 
 **System impact:**
@@ -892,7 +892,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
   - `FeatureState.leadKickoff: "survey" | "consult" | null`: from the first Lead `assign`; a missing field reads `"consult"`; null when no Lead was ever assigned.
   - `surveyKickoff(feature: string, request: string, goal: string): string`: it ends with `submit slp_survey.`.
   - The Lead `assign` data gains `kickoff`.
-  - The `slp_spawn` result for the survey kickoff contains `It got the survey kickoff` and `your prompt was not sent`.
+  - The `slp_spawn` result for the survey kickoff contains `It got the survey kickoff` and `Your prompt was not sent`.
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -920,7 +920,7 @@ describe("the Lead's kickoff (rev 5.18)", () => {
     const out = await r.call(r.sup, "slp_spawn", { role: "lead", feature: "cache", prompt: "I lean to a generic reader" });
     expect(out.isError).toBeFalsy();
     expect(out.text).toMatch(/It got the survey kickoff/);
-    expect(out.text).toMatch(/your prompt was not sent/);
+    expect(out.text).toMatch(/Your prompt was not sent/);
     const sent = String(r.paseo.created[0]!.prompt);
     expect(sent).toContain("làm tool đọc file OneDrive");
     expect(sent).toContain("agents read files from any connector");

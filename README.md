@@ -116,6 +116,7 @@ All keys are optional; defaults are in [`plugin/server/config.ts`](plugin/server
 | `mcp.allow` | `{ "lead": {}, "supervisor": {} }` | MCP servers added for the Lead and the Supervisor, each as name → definition (same shape as Claude Code's `mcpServers`). See "Supervisor host work" below |
 | `flags.supervisorPlanApproval` | `true` | The Supervisor checks and approves the Lead's plan. If `false`, plans are approved automatically |
 | `flags.qa` | `true` | Run QA before the ship package (see "QA" below). If `false`, `slp_qa` says "QA is off" and the ship package does not need a QA result |
+| `flags.survey` | `true` | The Lead surveys the repo before you choose the feature's direction (see "Survey" below). If `false`, the flow is as in rev 5.17 (a live Lead still gets clarifications via `slp_send`): no survey step, no plan-size warning |
 | `limits.qaRounds` | `2` | QA rounds in a row that still find a `fail` before the Supervisor asks you: fix more, or ship with those points |
 | `sandbox.runner` | `[]` (`sh -c <command>` in the worktree) | How verify and setup run. An older value (`codex sandbox -P slp-verify …`) still works; delete the key to get the plain shell |
 
@@ -126,7 +127,7 @@ All keys are optional; defaults are in [`plugin/server/config.ts`](plugin/server
 1. **Open the repo in Paseo** as a workspace (it gets the project's normal sidebar entry).
 2. **Start the Supervisor:** new agent → model chip → **Profiles** → **Supervisor**. Use the profile, not the plain Claude model: SLP only takes over agents of the `slp-*` providers.
 3. **Say what you want**, in your own language. The Supervisor answers in the language of your latest message. The brief, spec and plan are always written in English.
-4. **Brainstorm.** The Supervisor asks one question at a time, usually with options A/B/C. Answer with a letter or in your own words. For hard questions it may call the Lead in early, and a `[Lead] <slug>` workspace then appears in the sidebar.
+4. **Brainstorm.** The Supervisor asks one question at a time, usually with options A/B/C. Answer with a letter or in your own words. For hard questions it may call the Lead in early, and a `[Lead] <slug>` workspace then appears in the sidebar. Right after the first brief the Supervisor calls the Lead in to survey the repo (see "Survey" below); you then pick the direction from one table.
 5. **Approve the spec.** The Supervisor walks you through it: what it does, a table of example inputs and results, the decisions the Lead added, the verify command with its baseline result and what makes it fail when no test runs, and the file path. To approve, send a short message that is only a yes: `duyệt`, `ok`, `yes`, `lgtm`. To ask for changes, say what to change.
 6. **Let it work.** The Supervisor checks the Lead's plan. Then the Lead runs the tasks one at a time:
    - a Peer impl writes the code in its own worktree, with tests first;
@@ -215,6 +216,24 @@ Recommended:
 - **An in-flight feature whose spec was approved before rev 5.17** has no `## Examples` table, so `slp_qa` refuses it and it cannot ship with `flags.qa` on. Have the Lead write a new spec version with the table (you approve it again), or set `flags.qa: false` in `~/.slp/config.json` for that run (then `$PASEO plugin reload slp`).
 
 Before rev 5.17, SLP ran each role in a sandbox with deny lists, network allow lists, offline dependency installs and a `slp_host_run` tool for commands that needed to leave the Supervisor's sandbox. All of that is gone.
+
+## Survey (rev 5.18)
+
+Before you choose a feature's direction, the Lead looks at the repo the way a staff engineer who knows the codebase would: what else has the same shape, what can be reused, where the seam goes, which choices are hard to undo, how big it is, who calls what changes, and how to roll it back.
+
+- The Supervisor writes the first brief with your request in your words and the goal, then calls the Lead in at once. The Lead gets only those two, not the Supervisor's own leaning. A Lead started this way does not read the brief until it submits its survey. While it works, the brief tells the Supervisor to send any clarification with `slp_send`, never to call another Lead.
+- The Lead submits a survey with fixed fields:
+  - what it searched, with short excerpts;
+  - the architecture docs it read;
+  - similar things in the repo and what can be reused;
+  - 2–3 options, `O1`, `O2`…, one of them the smallest that works. Each option says whom it serves, what it touches, its one-way doors (contracts, stored data, background jobs, permissions, security), its rollback, and its size.
+  The survey is saved as `~/.slp/<project>/features/<slug>/survey.v<N>.md`.
+- You get one table, always with a column for the smallest option, and one question: which option. Questions the code cannot answer, and that change the right option, are folded into that same question. You are not asked the staff-engineer questions themselves.
+- The spec follows the option you chose. A new store, job, public contract or permission must trace to your choice or to another decision of yours; otherwise the spec lists it among the Lead's added decisions as a one-way door, and you see it when you approve the spec.
+- When the plan has more than 1.5 × the tasks the chosen option estimated, the Supervisor gets a `size_over_estimate` warning and asks the Lead which task moves the outcome. It never blocks the plan.
+- A change the Supervisor can show is local from the repo (one place, no new contract, store or job) skips the survey, and the brief says `survey: skipped — <reason>`.
+- Excerpts are short (at most 5 lines of 200 characters) and marked as quoted data. The plugin never runs the Lead's search commands.
+- In-flight features from before rev 5.18 run as before: no survey, no size warning.
 
 ## QA (rev 5.17)
 

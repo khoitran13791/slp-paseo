@@ -25,6 +25,9 @@ describe("role prompts", () => {
     const b = qaBrief({ feature: "login", round: 2, commit: "abc1234", specPath: "/s.md", examples: "| E1 | a | b |", run: null, evidenceDir: "/e", recheck: ["E1: no error shown"] });
     expect(b).toMatch(/^\[SLP\] QA round 2/); expect(b).toContain("| E1 | a | b |"); expect(b).toContain("- E1: no error shown"); expect(b).toMatch(/## Run[\s\S]*Not given/);
     expect(promptFor(ident("qa", { feature: "login", reviewCommit: "abc1234" }), {})).toBe(p);
+    expect(p).toMatch(/Install tools[^\n]*inside your QA worktree or the evidence folder, never in \/tmp/);
+    expect(p).toMatch(/free port[^\n]*Never assume 3000/);
+    expect(p).toMatch(/Stop only processes you started[^\n]*PID[^\n]*Never use pkill or killall/);
   });
   it("has the Lead find the whole-suite command, run it once and record it in ## Verify (rev 5.11)", () => {
     const p = promptFor(ident("lead"), {});

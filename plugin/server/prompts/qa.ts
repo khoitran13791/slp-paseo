@@ -19,6 +19,9 @@ Before the human approves the ship, you check that the feature works end to end 
 - Library: a short script that uses it the way another project would.
 - Background job: trigger it and check the end state (database, files, queue, log).
 - A spec that says behavior does not change: run the same steps on the base (slp_qa_base) and on your commit, and compare.
+- Install tools (Playwright, browsers, packages) inside your QA worktree or the evidence folder, never in /tmp and never globally.
+- Start the app on a free port: let it pick port 0, or check that a port is free first. Never assume 3000 or any fixed port; another process of the human may hold it.
+- Stop only processes you started: record each PID when you start it, and kill those PIDs. Never use pkill or killall, or any stop by process name; they can kill the human's own processes.
 - Real systems, no mocks. Keep your scripts, screenshots and logs in the evidence folder from the brief, never in the repo. Do not change tracked files in any worktree: the plugin discards a run that does.
 - Evidence is only what you did and saw yourself. The Peers' tests, reports and verify output are not evidence; read code only to find the way to a screen, an endpoint or a command.
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { SlpEvent } from "../server/store/events";
-import { acceptanceBlockers, deriveFeature, type PlanTask } from "../server/store/derive";
+import { acceptanceBlockers, deriveFeature, surveyPending, type PlanTask } from "../server/store/derive";
 
 let seq = 0;
 function ev(kind: SlpEvent["kind"], data: Record<string, unknown> = {}, extra: Partial<SlpEvent> = {}): SlpEvent {
@@ -20,6 +20,19 @@ const accepted = (t: string, commit: string) => [
 ];
 
 describe("deriveFeature", () => {
+  it("reads the Lead's kickoff from its first assign; an assign without one is consult (rev 5.18)", () => {
+    expect(deriveFeature("f", []).leadKickoff).toBeNull();
+    expect(deriveFeature("f", [ev("assign", { role: "lead", agentId: "l1", baseBranch: "origin/main" }, { by_role: "supervisor" })]).leadKickoff).toBe("consult");
+    expect(deriveFeature("f", [ev("assign", { role: "lead", agentId: "l1", kickoff: "survey" }, { by_role: "supervisor" }), ev("assign", { role: "lead", agentId: "l2", kickoff: "survey" }, { by_role: "supervisor" })]).leadKickoff).toBe("survey");
+  });
+  it("expects a survey only with the flag on, none recorded and no skip (rev 5.18)", () => {
+    const brief = (data: Record<string, unknown>) => ev("brief", { version: 1, sha256: "b", path: "p", ...data }, { by_role: "supervisor" });
+    const survey = ev("survey", { version: 1, sha256: "s", path: "s1", options: [], recommend: null });
+    expect(surveyPending(deriveFeature("f", [brief({})]), true)).toBe(true);
+    expect(surveyPending(deriveFeature("f", [brief({})]), false)).toBe(false);
+    expect(surveyPending(deriveFeature("f", [brief({ survey_skipped: "one place" })]), true)).toBe(false);
+    expect(surveyPending(deriveFeature("f", [brief({}), survey]), true)).toBe(false);
+  });
   it("takes request and goal from the latest brief, chosen from the latest brief that has it, and drops the skip once a survey exists (rev 5.18)", () => {
     const brief = (data: Record<string, unknown>) => ev("brief", { version: 1, sha256: "b", path: "p", ...data }, { by_role: "supervisor" });
     const survey = ev("survey", { version: 1, sha256: "s", path: "s1", options: [{ id: "O1", name: "a", smallest: true, size: { tasks: 3, newArtifacts: 0 } }], recommend: { option: "O1", reason: "r" } });

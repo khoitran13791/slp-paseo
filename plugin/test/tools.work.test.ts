@@ -1012,3 +1012,56 @@ describe("checkHostCommits (rev 5.16)", () => {
     expect(r.events().some((e) => e.kind === "ops" && e.data.type === "host_base")).toBe(false);
   });
 });
+
+describe("the Lead's kickoff (rev 5.18)", () => {
+  const intake = { feature: "cache", title: "Cache", markdown: "# Brief BRIEF-BODY", premises: [], request: "làm tool đọc file OneDrive", goal: "agents read files from any connector" };
+  const leadAssigns = (r: Awaited<ReturnType<typeof ready>>) => r.events().filter((e) => e.kind === "assign" && e.data.role === "lead");
+  it("sends the first Lead only the request and the goal, records kickoff survey, and says the Supervisor's prompt was not sent", async () => {
+    const r = await ready();
+    await r.call(r.sup, "slp_brief", intake);
+    const out = await r.call(r.sup, "slp_spawn", { role: "lead", feature: "cache", prompt: "I lean to a generic reader" });
+    expect(out.isError).toBeFalsy();
+    expect(out.text).toMatch(/It got the survey kickoff/);
+    expect(out.text).toMatch(/Your prompt was not sent/);
+    const sent = String(r.paseo.created[0]!.prompt);
+    expect(sent).toContain("làm tool đọc file OneDrive");
+    expect(sent).toContain("agents read files from any connector");
+    expect(sent.trimEnd().endsWith("submit slp_survey.")).toBe(true);
+    expect(sent).not.toContain("BRIEF-BODY");
+    expect(sent).not.toContain("generic reader");
+    expect(leadAssigns(r).at(-1)!.data.kickoff).toBe("survey");
+  });
+  it("starts a Lead for a brief from before rev 5.18 with the consult kickoff, recorded as consult", async () => {
+    const r = await ready(); // its brief has no request or goal
+    const out = await r.call(r.sup, "slp_spawn", { role: "lead", feature: "cache", prompt: "Which cache store fits?" });
+    expect(out.isError).toBeFalsy();
+    expect(out.text).not.toMatch(/survey kickoff/);
+    const sent = String(r.paseo.created[0]!.prompt);
+    expect(sent).toContain("called in by the Supervisor while it brainstorms");
+    expect(sent).toContain("Which cache store fits?");
+    expect(leadAssigns(r).at(-1)!.data.kickoff).toBe("consult");
+  });
+  it.each([
+    ["a skipped survey", { flags: { qa: false } }, { survey_skipped: "one place: src/a.ts" }, false],
+    ["flags.survey off", { flags: { qa: false, survey: false } }, {}, false],
+    ["a survey already recorded", { flags: { qa: false } }, {}, true],
+  ] as const)("uses the consult kickoff for %s", async (_name, over, extra, surveyed) => {
+    const r = await ready(over);
+    await r.call(r.sup, "slp_brief", { ...intake, ...extra });
+    if (surveyed) r.ctx.stores.feature("demo", "cache").append({ feature: "cache", kind: "survey", by_role: "lead", by_agent: "old-lead", data: { version: 1, sha256: "s", path: "p", options: [], recommend: null } });
+    expect((await r.call(r.sup, "slp_spawn", { role: "lead", feature: "cache", prompt: "Which cache store fits?" })).isError).toBeFalsy();
+    expect(String(r.paseo.created[0]!.prompt)).toContain("Which cache store fits?");
+    expect(leadAssigns(r).at(-1)!.data.kickoff).toBe("consult");
+  });
+  it("starts a replacement Lead from the checkpoint and digest, keeping the first Lead's kickoff", async () => {
+    const r = await ready();
+    await r.call(r.sup, "slp_brief", intake);
+    await r.call(r.sup, "slp_spawn", { role: "lead", feature: "cache", prompt: "go" });
+    r.ctx.identities.retire(r.ctx.identities.byAgent(r.paseo.created[0]!.id)!.tokenHash);
+    expect((await r.call(r.sup, "slp_spawn", { role: "lead", prompt: "continue the survey" })).isError).toBeFalsy();
+    const again = String(r.paseo.created.at(-1)!.prompt);
+    expect(again).toContain("the previous Lead stopped");
+    expect(again).toContain("# cache — phase: brainstorm");
+    expect(leadAssigns(r).map((e) => e.data.kickoff)).toEqual(["survey", "survey"]);
+  });
+});

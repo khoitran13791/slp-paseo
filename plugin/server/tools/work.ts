@@ -9,12 +9,12 @@ import { addWorktree, type BaseBranch, changedFiles, deleteBranch, diffStat, git
 import type { Identity } from "../identity";
 import type { ToolDef } from "../mcp/server";
 import { contractQueues, contractsOf, holderOf, isContract } from "../planCheck";
-import { leadKickoff, reviewBrief, taskBrief, type EarlierReview } from "../prompts";
+import { leadKickoff, reviewBrief, surveyKickoff, taskBrief, type EarlierReview } from "../prompts";
 import { latestQaResult, qaBases, renderQa, type QaResult } from "../qa";
 import type { SlpEvent } from "../store/events";
 import { findHumanQuote, messageUsed, verifyShipApproval } from "../quote";
 import { missingProfileError, missingProviderError, normalizeModel, providerString, type Role } from "../roles";
-import { acceptanceBlockers, deriveFeature, taskDef, type FeatureState } from "../store/derive";
+import { acceptanceBlockers, deriveFeature, surveyPending, taskDef, type FeatureState } from "../store/derive";
 import { defineTool, ToolError } from "./define";
 
 const SLUG = z.string().regex(/^[a-z0-9][a-z0-9-]*$/);
@@ -233,15 +233,19 @@ export function workTools(ctx: Ctx): ToolDef[] {
           const resolved: BaseBranch | null = previous?.workspaceId ? null : st.baseBranch ? { ref: st.baseBranch, local: false, warning: null } : resolveBase(ctx, who.project);
           const baseBranch = resolved ? resolved.ref : st.baseBranch;
           const placement: Placement = previous?.workspaceId ? { kind: "workspace", workspaceId: previous.workspaceId, worktree: previous.worktree } : { kind: "worktree", branch: `feat/${feature}`, base: baseBranch! };
+          // Rev 5.18 (spec §6.1): the feature's first Lead surveys first when the latest brief has request and goal; it gets only those two.
+          const surveyFirst = !previous && surveyPending(st, ctx.config.flags.survey) && !!st.brief.request && !!st.brief.goal;
+          const kickoff: "survey" | "consult" = previous ? (st.leadKickoff ?? "consult") : surveyFirst ? "survey" : "consult";
           const prompt = previous
             ? `[SLP] You take over as Lead for feature ${feature}; the previous Lead stopped. Call slp_state first.\n\n${existsSync(checkpoint) ? `${readFileSync(checkpoint, "utf8")}\n\n` : ""}## Current state\n${refreshDigest(ctx, who.project, feature)}\n\n## Note from the Supervisor\n${a.prompt}`
-            : leadKickoff(feature, ctx.stores.readDoc(st.brief.path), a.prompt);
+            : surveyFirst ? surveyKickoff(feature, st.brief.request!, st.brief.goal!) : leadKickoff(feature, ctx.stores.readDoc(st.brief.path), a.prompt);
           const { agentId, ident } = await createAgent(ctx, "lead", { project: who.project, feature, task: null, placement, parent: who.agentId, title: `[Lead] ${feature}`, prompt });
-          appendAs(ctx, who, feature, { kind: "assign", data: { role: "lead", agentId, worktree: ident.worktree, branch: ident.branch, baseBranch: baseBranch ?? null, ...(resolved?.warning ? { baseWarning: resolved.warning } : {}) } });
+          appendAs(ctx, who, feature, { kind: "assign", data: { role: "lead", agentId, worktree: ident.worktree, branch: ident.branch, baseBranch: baseBranch ?? null, kickoff, ...(resolved?.warning ? { baseWarning: resolved.warning } : {}) } });
           // Rev 5.14: say what the human may not expect, so the Supervisor can tell them.
           const local = resolved?.local ? ` This is local mode: the repo has no remote "${ctx.config.ship.remote}"; the feature starts from ${baseBranch} as committed in the main checkout, ship leaves ${ident.branch} in the repo, and the Supervisor merges it into the base after the human approves the ship.` : "";
           const warn = resolved?.warning ? ` Warning: ${resolved.warning}` : "";
-          return `Lead ${agentId} started in ${ident.worktree} on ${ident.branch}.${local}${warn}`;
+          const survey = surveyFirst ? " It got the survey kickoff: only the request and the goal of the latest brief. Your prompt was not sent, so the survey is not anchored on your leaning. Wait for its survey; send any material clarification with slp_send." : "";
+          return `Lead ${agentId} started in ${ident.worktree} on ${ident.branch}.${survey}${local}${warn}`;
         }
         if (who.role !== "lead") throw new ToolError("only the Lead spawns Peers");
         if (!st.plan?.approved) throw new ToolError("the plan is not approved yet");

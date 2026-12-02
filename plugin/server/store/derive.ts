@@ -43,6 +43,8 @@ export interface FeatureState {
   baseWarning: string | null;
   /** The latest ship package's commit was pushed but the feature is not shipped yet: the PR step failed (rev 5.14, H-4). */
   pushedNotShipped: { commit: string; remote: string; branch: string; ts: string } | null;
+  /** How the feature's first Lead was started (spec §5.2 rev 5.18); an assign without kickoff reads "consult"; null before any Lead. */
+  leadKickoff: "survey" | "consult" | null;
 }
 
 const TASK_KINDS = new Set(["assign", "report", "commit", "evidence", "review", "release", "ops"]);
@@ -66,8 +68,13 @@ export function chosenOption(st: FeatureState): SurveyOptionSummary | null {
   return st.surveys.get(st.chosen.survey)?.options.find((o) => o.id === st.chosen!.option) ?? null;
 }
 
+/** A survey is still expected: flag on, none recorded, not skipped (spec §6.1, §7.2). */
+export function surveyPending(st: FeatureState, on: boolean): boolean {
+  return on && !st.survey && st.surveySkipped === null;
+}
+
 export function deriveFeature(slug: string, events: readonly SlpEvent[]): FeatureState {
-  const st: FeatureState = { slug, brief: null, spec: null, plan: null, survey: null, surveys: new Map(), surveySkipped: null, chosen: null, premises: new Map(), tasks: new Map(), challenges: new Map(), halted: false, waitingOnHuman: [], lastWatch: null, approvedVerify: null, approvedExamples: null, approvedSetup: null, baseBranch: null, baseWarning: null, pushedNotShipped: null };
+  const st: FeatureState = { slug, brief: null, spec: null, plan: null, survey: null, surveys: new Map(), surveySkipped: null, chosen: null, premises: new Map(), tasks: new Map(), challenges: new Map(), halted: false, waitingOnHuman: [], lastWatch: null, approvedVerify: null, approvedExamples: null, approvedSetup: null, baseBranch: null, baseWarning: null, pushedNotShipped: null, leadKickoff: null };
   let planTasks: PlanTask[] = [];
   const specPremises = new Map<string, string[]>(); // spec sha256 → Lead premises that version relies on
   const dropped = new Set<string>();
@@ -154,6 +161,7 @@ export function deriveFeature(slug: string, events: readonly SlpEvent[]): Featur
           st.baseBranch = e.data.baseBranch;
           st.baseWarning = typeof e.data.baseWarning === "string" ? e.data.baseWarning : null;
         }
+        if (e.data.role === "lead" && st.leadKickoff === null) st.leadKickoff = e.data.kickoff === "survey" ? "survey" : "consult";
         break;
     }
   }

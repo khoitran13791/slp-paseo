@@ -6,7 +6,7 @@ import { peerReviewPrompt } from "./peerReview";
 import { qaPrompt } from "./qa";
 import { supervisorPrompt } from "./supervisor";
 
-export { leadKickoff } from "./lead";
+export { leadKickoff, surveyKickoff } from "./lead";
 export { taskBrief } from "./peerImpl";
 export { reviewBrief, type EarlierReview } from "./peerReview";
 export { qaBrief } from "./qa";

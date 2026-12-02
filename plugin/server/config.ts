@@ -14,6 +14,7 @@ export const SlpConfigSchema = z.object({
     autoResume: z.boolean().default(true),
     watch: z.boolean().default(true),
     qa: z.boolean().default(true),
+    survey: z.boolean().default(true), // rev 5.18 (spec §8): the Lead's survey before the direction is chosen
   }).prefault({}),
   limits: z.object({
     resumeMaxAttempts: z.number().int().nonnegative().default(6),

@@ -656,3 +656,21 @@ describe("slp_brief survey fields (rev 5.18)", () => {
     expect(w.events().filter((e) => e.kind === "brief")).toHaveLength(1);
   });
 });
+
+describe("reading a survey version (rev 5.18)", () => {
+  it("reads the latest survey or a given version; an unknown version, or a version on another doc, is text and not an error (Review Focus 5)", async () => {
+    const w = world();
+    await w.call(w.sup, "slp_brief", { feature: "cache", title: "C", markdown: "# My brief", premises: [] });
+    await w.call(w.lead, "slp_survey", surveyArgs());
+    await w.call(w.lead, "slp_survey", surveyArgs({ capability: "read any file from any connector" }));
+    expect((await w.call(w.sup, "slp_state", { doc: "survey" })).text).toContain("Capability: read any file from any connector");
+    expect((await w.call(w.sup, "slp_state", { doc: "survey", version: 1 })).text).toContain("Capability: read a file from a connector");
+    const missing = await w.call(w.sup, "slp_state", { doc: "survey", version: 9 });
+    expect(missing.isError).toBeFalsy();
+    expect(missing.text).toContain("No survey v9. Survey versions: v1, v2.");
+    const brief = await w.call(w.lead, "slp_state", { doc: "brief", version: 1 });
+    expect(brief.isError).toBeFalsy();
+    expect(brief.text).toContain("# My brief");
+    expect(brief.text).toContain("(version is read for the survey only; this is the latest brief)");
+  });
+});

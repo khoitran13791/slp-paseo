@@ -82,9 +82,9 @@ export function decisionTools(ctx: Ctx): ToolDef[] {
   const markCall = (who: Identity) => { if (who.agentId) ctx.toolCalls.set(who.agentId, Date.now()); };
   return [
     defineTool({
-      name: "slp_state", description: "Read your feature's digest (and optionally a document). A Supervisor may also read another feature (feature) or every feature (all: true), read-only.",
+      name: "slp_state", description: "Read your feature's digest (and optionally a document: brief, spec, plan or survey; version picks a survey version, default the latest). A Supervisor may also read another feature (feature) or every feature (all: true), read-only.",
       roles: ["supervisor", "lead", "peer-impl", "peer-review", "qa"],
-      input: z.object({ feature: SLUG.optional(), doc: z.enum(["brief", "spec", "plan"]).optional(), all: z.boolean().optional() }),
+      input: z.object({ feature: SLUG.optional(), doc: z.enum(["brief", "spec", "plan", "survey"]).optional(), version: z.number().int().positive().optional(), all: z.boolean().optional() }),
       run(who, a) {
         if (who.role === "supervisor" && (a.all || (!who.feature && !a.feature))) {
           const features = ctx.stores.features(who.project);
@@ -94,8 +94,14 @@ export function decisionTools(ctx: Ctx): ToolDef[] {
         if (feature !== who.feature && !ctx.stores.features(who.project).includes(feature)) throw new ToolError(`unknown feature ${feature}`);
         const digest = refreshDigest(ctx, who.project, feature);
         if (!a.doc) return digest;
-        const doc = deriveFeature(feature, ctx.stores.feature(who.project, feature).all())[a.doc];
-        return doc ? `${digest}\n---\n${ctx.stores.readDoc(doc.path)}` : `${digest}\n---\nNo ${a.doc} yet.`;
+        const st = deriveFeature(feature, ctx.stores.feature(who.project, feature).all());
+        if (a.doc === "survey" && a.version !== undefined) {
+          const s = st.surveys.get(a.version);
+          return s ? `${digest}\n---\n${ctx.stores.readDoc(s.path)}` : `${digest}\n---\nNo survey v${a.version}. Survey versions: ${[...st.surveys.keys()].map((v) => `v${v}`).join(", ") || "none yet"}.`;
+        }
+        const doc = st[a.doc];
+        const note = a.version !== undefined ? `(version is read for the survey only; this is the latest ${a.doc})\n` : "";
+        return doc ? `${digest}\n---\n${note}${ctx.stores.readDoc(doc.path)}` : `${digest}\n---\nNo ${a.doc} yet.`;
       },
     }),
     defineTool({

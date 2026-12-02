@@ -107,4 +107,15 @@ describe("renderDigest", () => {
     expect(text).toContain("limit_hit claude until 11:00");
     expect(text.split("\n")).toContain(`- T2 pending — ${"x".repeat(160)}`);
   });
+
+  it("prints one Survey line: the latest version and the chosen one, or skipped (rev 5.18)", () => {
+    const opt = { id: "O2", name: "small", smallest: true, size: { tasks: 4, newArtifacts: 0 } };
+    const survey = (v: number) => ev("survey", { version: v, sha256: `s${v}`, path: `p${v}`, options: [opt], recommend: { option: "O2", reason: "r" } });
+    const brief = (data: Record<string, unknown> = {}) => ev("brief", { version: 1, sha256: "b", path: "p", ...data }, { by_role: "supervisor" });
+    const digest = (events: SlpEvent[]) => renderDigest(deriveFeature("f", events), [], new Date());
+    expect(digest([brief(), survey(1)])).toContain("\nSurvey: v1 (latest)\n");
+    expect(digest([brief(), survey(1), brief({ chosen: { survey: 1, option: "O2" } }), survey(2)])).toContain("\nSurvey: v2 (latest), chosen v1/O2\n");
+    expect(digest([brief({ survey_skipped: "one place: src/a.ts" })])).toContain("\nSurvey: skipped\n");
+    expect(digest([brief()])).not.toContain("Survey:");
+  });
 });

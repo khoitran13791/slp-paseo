@@ -29,6 +29,9 @@ export function renderDigest(st: FeatureState, ops: readonly SlpEvent[], now: Da
   lines.push(`# ${one(st.slug)} — phase: ${phase}${st.plan ? ` (plan v${st.plan.version}, ${accepted}/${tasks.length} accepted)` : ""}`);
   field("Waiting on human", st.waitingOnHuman.map((w) => one(w)));
   if (st.pushedNotShipped) lines.push(`Ship: pushed ${st.pushedNotShipped.commit.slice(0, 7)} to ${one(st.pushedNotShipped.remote)}, PR not opened yet`);
+  // Rev 5.18 (spec §5.4): a rotated Supervisor reads the chosen version with slp_state {doc: "survey", version}.
+  if (st.survey) lines.push(`Survey: v${st.survey.version} (latest)${st.chosen ? `, chosen v${st.chosen.survey}/${one(st.chosen.option)}` : ""}`);
+  else if (st.surveySkipped !== null) lines.push("Survey: skipped");
   field("Owners", tasks.filter((t) => t.status === "assigned" || t.status === "reported").map((t) => `${one(t.id)} → ${t.agentId} (${t.status})`));
   bullets("Open challenges", [...st.challenges.values()].filter((c) => c.open).map((c) => `${c.id} (${c.level}, ${one(c.target)}, ${minutes(c.ts, now)} min)`), 5);
   const stale = tasks.filter((t) => t.status === "stale").map((t) => one(t.id));

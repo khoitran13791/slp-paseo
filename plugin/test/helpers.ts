@@ -223,3 +223,17 @@ export async function approveSetup(r: Awaited<ReturnType<typeof withLeadAndPlan>
 
 /** Drops T1 and T2 by a Lead ruling, so no task blocks acceptance, QA or ship. */
 export const dropAll = (r: Awaited<ReturnType<typeof withLeadAndPlan>>) => r.ctx.stores.feature("demo", "cache").append({ feature: "cache", kind: "ruling", by_role: "lead", by_agent: r.lead.agentId, idPrefix: "R", data: { decision: "skip", reason: "r", cost_if_wrong: "c", drop: ["T1", "T2"] } });
+
+/** slp_survey arguments (rev 5.18): O1 a generic reader serving two siblings, O2 the smallest (4 tasks), O2 recommended. */
+export const surveyArgs = (over: Record<string, unknown> = {}): Record<string, unknown> => ({
+  capability: "read a file from a connector",
+  searched: [{ command: "grep -rn 'implements Connector' src", result: "src/connectors/onedrive.ts:12: export class OneDrive implements Connector" }],
+  siblings: [{ what: "Google Drive", where: "src/connectors/gdrive.ts" }, { what: "Slack", where: "src/connectors/slack.ts" }],
+  reuse: [{ what: "Connector interface", where: "src/connectors/types.ts" }],
+  options: [
+    { name: "generic file reader", how: "One readFile on the Connector interface.", smallest: false, serves: ["Google Drive", "Slack"], reuses: ["Connector interface"], affected: [{ what: "OneDrive connector", where: "src/connectors/onedrive.ts", change: "implements readFile" }], oneWayDoors: [{ what: "readFile on Connector", kind: "contract", note: "every connector must implement it" }], rollback: "revert the commit", size: { tasks: 6, newArtifacts: 1 } },
+    { name: "OneDrive only", how: "A readFile tool beside the OneDrive connector.", smallest: true, rollback: "remove the tool", size: { tasks: 4, newArtifacts: 0 } },
+  ],
+  recommend: { option: "O2", reason: "smallest; the seam can come with the second connector" },
+  ...over,
+});

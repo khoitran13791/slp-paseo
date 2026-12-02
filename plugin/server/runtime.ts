@@ -92,7 +92,7 @@ export function createRuntime(): Runtime {
         identities, config, projects, setup: () => ctx.setup(), mcpUrl: () => `http://127.0.0.1:${config.mcp.port}/mcp`,
         promptFor: (ident) => promptFor(ident, { task: ident.feature && ident.task ? deriveFeature(ident.feature, ctx.stores.feature(ident.project, ident.feature).all()).tasks.get(ident.task) ?? null : null }),
         toolNames: (role) => tools.filter((t) => t.roles.includes(role) && t.preapprove !== false).map((t) => t.name),
-        claudePluginDir, codexHome,
+        claudePluginDir, codexHome, projectDir: (project) => ctx.stores.projectDir(project),
       });
     },
     // The timer only ticks once a Paseo client exists; a plugin reload leaves none until the first hook (T21 row 24).

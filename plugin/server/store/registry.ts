@@ -17,6 +17,7 @@ export class StoreRegistry {
     return s;
   }
   file(project: string, name: string): string { return join(this.home, project, name); }
+  projectDir(project: string): string { return join(this.home, project); }
   featureDir(project: string, feature: string): string { return join(this.home, project, "features", feature); }
   project(project: string): EventStore { return this.store(join(this.home, project, "project.jsonl"), null); }
   feature(project: string, feature: string): EventStore { return this.store(join(this.featureDir(project, feature), "events.jsonl"), feature); }

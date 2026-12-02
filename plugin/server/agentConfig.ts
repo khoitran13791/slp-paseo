@@ -13,6 +13,8 @@ export interface CreateRequest {
 }
 export interface AgentConfigDeps {
   identities: IdentityRegistry; config: SlpConfig; projects: ProjectRegistry; setup(): RoleSetup; mcpUrl(): string;
+  /** The project's SLP state folder (~/.slp/<project>): the Supervisor reads QA evidence and reports there. */
+  projectDir(project: string): string;
   promptFor(ident: Identity): string; toolNames(role: Role): string[];
   /** Superpowers, loaded back with --plugin-dir; null runs Claude roles without it. */
   claudePluginDir: string | null;
@@ -28,10 +30,11 @@ const asRecord = (v: unknown): Record<string, unknown> => (v && typeof v === "ob
  * in a checkout's .claude/settings.json would run outside the sandbox, and .mcp.json servers, the operator's MCP servers,
  * plugins and claude.ai connectors would load. The SDK appends extraArgs after its own flags, so "--setting-sources="
  * (empty) overrides Paseo's list. CLAUDE.md comes back through --add-dir plus CLAUDE_ISOLATION_ENV; Superpowers through --plugin-dir.
+ * `extraDirs` (rev 5.17 follow-up): more --add-dir folders so reads there raise no popup; with CLAUDE_ISOLATION_ENV Claude also looks for a CLAUDE.md in each (the plugin writes none).
  */
-export function claudeIsolation(cwd: string, pluginDir: string | null, extraArgs: unknown): { additionalDirectories: string[]; extraArgs: Record<string, string | null> } {
+export function claudeIsolation(cwd: string, pluginDir: string | null, extraArgs: unknown, extraDirs: string[] = []): { additionalDirectories: string[]; extraArgs: Record<string, string | null> } {
   return {
-    additionalDirectories: [cwd],
+    additionalDirectories: [cwd, ...extraDirs],
     extraArgs: { ...(asRecord(extraArgs) as Record<string, string | null>), "setting-sources": "", "strict-mcp-config": null, ...(pluginDir ? { "plugin-dir": pluginDir } : {}) },
   };
 }
@@ -130,7 +133,7 @@ export function transformCreate(req: CreateRequest, deps: AgentConfigDeps): Crea
   // Rev 5.17 (spec §4): no sandbox, no SLP deny rules; background roles never ask, the Supervisor asks as its mode says.
   const providerOptions = vendor === "claude"
     ? {
-        ...base, sandbox: { enabled: false }, ...claudeIsolation(cwd, deps.claudePluginDir, base.extraArgs),
+        ...base, sandbox: { enabled: false }, ...claudeIsolation(cwd, deps.claudePluginDir, base.extraArgs, role === "supervisor" ? [deps.projectDir(ident.project)] : []),
         disallowedTools: [...new Set([...(Array.isArray(base.disallowedTools) ? (base.disallowedTools as string[]) : []), ...CLAUDE_DISALLOWED_TOOLS])],
       }
     : { ...stripCodexSandbox(base), ...(role === "supervisor" ? {} : { approval_policy: "never" }) };

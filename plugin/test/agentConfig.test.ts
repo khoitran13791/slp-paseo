@@ -18,7 +18,7 @@ function deps() {
   const projects = new ProjectRegistry(join(tmpDir(), "projects.json"));
   const identities = new IdentityRegistry(join(tmpDir(), "ids.json"));
   const setup: RoleSetup = { vendor: { supervisor: "claude", lead: "claude", "peer-impl": "claude", "peer-review": "codex", qa: "claude" }, profile: {}, missing: [] };
-  const d = { identities, config, projects, setup: () => setup, mcpUrl: () => "http://127.0.0.1:47320/mcp", promptFor: (i: { role: string }) => `PROMPT ${i.role}`, toolNames: (r: Role) => ["slp_state", `slp_${r}`], claudePluginDir: PLUGIN_DIR as string | null, codexHome: () => CODEX_HOME };
+  const d = { identities, config, projects, setup: () => setup, mcpUrl: () => "http://127.0.0.1:47320/mcp", promptFor: (i: { role: string }) => `PROMPT ${i.role}`, toolNames: (r: Role) => ["slp_state", `slp_${r}`], claudePluginDir: PLUGIN_DIR as string | null, codexHome: () => CODEX_HOME, projectDir: (p: string) => `/home/u/.slp/${p}` };
   return { repo, config, identities, d };
 }
 const ident = (role: Role): Identity => ({ tokenHash: "t", role, project: "demo", feature: "f", task: null, worktree: "/w", workspaceId: null, branch: null, reviewCommit: null, agentId: "a", parentAgentId: null, createdAt: "", retiredAt: null });
@@ -49,8 +49,17 @@ describe("transformCreate", () => {
     expect(out.config).toMatchObject({ systemPrompt: "PROMPT supervisor" });
     expect(out.config.mcpServers).toMatchObject({ other: { type: "http", url: "u" }, slp: { type: "http", url: "http://127.0.0.1:47320/mcp", headers: { Authorization: `Bearer ${token}` }, alwaysLoad: true } });
     expect(out.config.toolPolicy).toMatchObject({ preapproved: [{ kind: "mcp", server: "slp", tool: "slp_state" }, { kind: "mcp", server: "slp", tool: "slp_supervisor" }] });
-    expect(out.config.providerOptions).toMatchObject({ sandbox: { enabled: false }, ...ISOLATION, additionalDirectories: [repo] });
+    expect(out.config.providerOptions).toMatchObject({ sandbox: { enabled: false }, ...ISOLATION, additionalDirectories: [repo, "/home/u/.slp/demo"] });
     expect(out.env).toMatchObject({ CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD: "1" });
+  });
+  it("gives only the Supervisor the project's SLP state folder as an added directory, so reading QA evidence needs no popup", () => {
+    const { d, repo, identities } = deps();
+    const lead = identities.mint({ role: "lead", project: "demo", feature: "f", task: null, reviewCommit: null, parentAgentId: null });
+    const wt = worktree(repo, "feat/f");
+    const out = transformCreate({ config: { provider: "slp-lead", cwd: wt }, env: { SLP_TOKEN: lead.token } }, d);
+    expect((out.config.providerOptions as { additionalDirectories: unknown }).additionalDirectories).toEqual([realpathSync(wt)]);
+    const sup = transformCreate({ config: { provider: "slp-supervisor", cwd: repo } }, d);
+    expect((sup.config.providerOptions as { additionalDirectories: string[] }).additionalDirectories).toContain("/home/u/.slp/demo");
   });
   it("registers the repo of a new Supervisor's folder, and refuses a folder outside any git repo (rev 5.11)", () => {
     const { d, identities } = deps();

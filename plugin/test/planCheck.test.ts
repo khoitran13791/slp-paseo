@@ -11,6 +11,13 @@ const codes = (tasks: PlanTask[], others: Array<{ slug: string; touchSet: string
   checkPlan(tasks, { premises, others, modelsAllowed: allowed }).map((i) => `${i.severity}:${i.code}:${i.task ?? ""}`);
 
 describe("checkPlan", () => {
+  it("warns size_over_estimate only above 1.5 × the chosen option's size.tasks (rev 5.18)", () => {
+    const many = (n: number) => Array.from({ length: n }, (_, i) => t(`T${i + 1}`, { touchSet: [] }));
+    const run = (n: number) => checkPlan(many(n), { premises, others: [], modelsAllowed: [], sizeEstimate: { tasks: 4, option: "v1/O2" } });
+    expect(run(7)).toEqual([{ severity: "warning", code: "size_over_estimate", message: "the plan has 7 tasks, more than 1.5 × the 4 the chosen option v1/O2 estimated. Which task moves the outcome?" }]);
+    expect(run(6)).toEqual([]);
+    expect(checkPlan(many(9), { premises, others: [], modelsAllowed: [] })).toEqual([]);
+  });
   it("says a dependency was dropped from the brainstorm record when no premise replaced it", () => {
     const issue = checkPlan([t("T1", { dependsOn: ["D0"] })], { premises, others: [], modelsAllowed: [] }).find((i) => i.code === "superseded_dependency");
     expect(issue?.message).toBe("T1 depends on D0, dropped from the brainstorm record");

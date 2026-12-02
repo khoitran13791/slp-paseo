@@ -674,3 +674,60 @@ describe("reading a survey version (rev 5.18)", () => {
     expect(brief.text).toContain("(version is read for the survey only; this is the latest brief)");
   });
 });
+
+describe("size_over_estimate (rev 5.18)", () => {
+  const many = (n: number) => Array.from({ length: n }, (_, i) => ({ id: `T${i + 1}`, title: `t${i + 1}`, dependsOn: [], verifies: [], touchSet: [], verify: "true" }));
+  const brief = { feature: "cache", title: "C", markdown: "x", premises: [] };
+  async function specAfter(w: ReturnType<typeof world>, surveys: Array<Record<string, unknown>>, chosen?: { survey: number; option: string }) {
+    await w.call(w.sup, "slp_brief", brief);
+    for (const s of surveys) expect((await w.call(w.lead, "slp_survey", s)).isError).toBeFalsy();
+    if (chosen) expect((await w.call(w.sup, "slp_brief", { ...brief, chosen })).isError).toBeFalsy();
+    await w.call(w.lead, "slp_spec", specArgs("# Spec\n## Decisions added by the Lead\nNone."));
+    await w.human(w.sup, "spec ok");
+    expect((await w.call(w.sup, "slp_human_decision", { feature: "cache", decides: "approve_spec", quote: "spec ok" })).isError).toBeFalsy();
+  }
+  const toSupervisor = (w: ReturnType<typeof world>) => w.ctx.router.pending().filter((p) => p.to.role === "supervisor" && p.text.includes("size_over_estimate"));
+  it("warns above 1.5 × the chosen option's size.tasks, still saves the plan, and sends the warning with it", async () => {
+    const w = world();
+    await specAfter(w, [surveyArgs()], { survey: 1, option: "O2" });
+    const r = await w.call(w.lead, "slp_plan", { markdown: "# P", tasks: many(7) });
+    expect(r.isError).toBeFalsy();
+    expect(r.text).toMatch(/size_over_estimate: the plan has 7 tasks, more than 1\.5 × the 4 the chosen option v1\/O2 estimated/);
+    expect(deriveFeature("cache", w.events()).plan!.version).toBe(1);
+    expect(toSupervisor(w).some((p) => p.text.includes("Plan v1"))).toBe(true);
+  });
+  it("does not warn at 6 tasks for an estimate of 4", async () => {
+    const w = world();
+    await specAfter(w, [surveyArgs()], { survey: 1, option: "O2" });
+    expect((await w.call(w.lead, "slp_plan", { markdown: "# P", tasks: many(6) })).text).not.toMatch(/size_over_estimate/);
+  });
+  it("sends the Supervisor one message when the plan auto-approves and runs", async () => {
+    const w = world();
+    w.ctx.config.flags.supervisorPlanApproval = false;
+    await specAfter(w, [surveyArgs()], { survey: 1, option: "O2" });
+    await w.call(w.lead, "slp_plan", { markdown: "# P", tasks: many(7) });
+    expect(deriveFeature("cache", w.events()).plan!.approved).toBe(true);
+    expect(toSupervisor(w)).toHaveLength(1);
+    expect(toSupervisor(w)[0]!.text).toMatch(/auto-approved/);
+  });
+  it("gives no size warning without a survey, without chosen, or with flags.survey off", async () => {
+    for (const [surveys, chosen, off] of [[[], undefined, false], [[surveyArgs()], undefined, false], [[surveyArgs()], { survey: 1, option: "O2" }, true]] as const) {
+      const w = world();
+      if (off) w.ctx.config.flags.survey = false;
+      await specAfter(w, [...surveys], chosen);
+      expect((await w.call(w.lead, "slp_plan", { markdown: "# P", tasks: many(9) })).text).not.toMatch(/size_over_estimate/);
+    }
+  });
+  it("recovers the chosen option of an older version: digest line, slp_state version, and the size taken from that version", async () => {
+    const w = world();
+    const opts = surveyArgs().options as Array<Record<string, unknown>>;
+    const v2 = surveyArgs({ options: [opts[0], { ...opts[1], size: { tasks: 10, newArtifacts: 0 } }] });
+    await specAfter(w, [surveyArgs(), v2], { survey: 1, option: "O2" });
+    expect((await w.call(w.sup, "slp_state", {})).text).toContain("Survey: v2 (latest), chosen v1/O2");
+    const rotated = bound(w.ctx, { role: "supervisor", project: "demo", feature: "cache", task: null, worktree: null, reviewCommit: null, parentAgentId: null }, "sup-2");
+    const v1 = (await w.call(rotated, "slp_state", { doc: "survey", version: 1 })).text;
+    expect(v1).toContain("### O2 — OneDrive only (smallest)");
+    expect(v1).toContain("- Size: 4 tasks");
+    expect((await w.call(w.lead, "slp_plan", { markdown: "# P", tasks: many(7) })).text).toMatch(/the 4 the chosen option v1\/O2 estimated/);
+  });
+});

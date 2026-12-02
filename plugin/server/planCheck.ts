@@ -34,7 +34,7 @@ export const holderOf = (queues: Map<string, string[]>, contract: string): strin
 
 const unapproved = (task: string, id: string) => `${task} relies on ${id}, which no approved spec version activated`;
 
-export function checkPlan(tasks: PlanTask[], ctx: { premises: Map<string, PremiseState>; others: Array<{ slug: string; touchSet: string[] }>; modelsAllowed: string[]; heldBy?: Map<string, string>; feature?: string; waits?: Map<string, string[]> }): PlanIssue[] {
+export function checkPlan(tasks: PlanTask[], ctx: { premises: Map<string, PremiseState>; others: Array<{ slug: string; touchSet: string[] }>; modelsAllowed: string[]; heldBy?: Map<string, string>; feature?: string; waits?: Map<string, string[]>; sizeEstimate?: { tasks: number; option: string } }): PlanIssue[] {
   const issues: PlanIssue[] = [];
   const err = (code: string, task: string, message: string) => issues.push({ severity: "error", code, task, message });
   const seen = new Set<string>();
@@ -85,6 +85,10 @@ export function checkPlan(tasks: PlanTask[], ctx: { premises: Map<string, Premis
       return (ctx.waits!.get(from) ?? []).some((next) => reaches(next, seen));
     };
     for (const t of tasks) for (const w of t.waitsOn ?? []) if (reaches(w)) err("contract_cycle", t.id, `${t.id} waits on ${w}, which already waits on ${ctx.feature}; neither can finish. Ask the human which feature goes first.`);
+  }
+  // Rev 5.18 (spec §6.3): a warning, never a refusal; the threshold is the report's inference, to tune with data (spec §13).
+  if (ctx.sizeEstimate && tasks.length > 1.5 * ctx.sizeEstimate.tasks) {
+    issues.push({ severity: "warning", code: "size_over_estimate", message: `the plan has ${tasks.length} tasks, more than 1.5 × the ${ctx.sizeEstimate.tasks} the chosen option ${ctx.sizeEstimate.option} estimated. Which task moves the outcome?` });
   }
   return issues;
 }

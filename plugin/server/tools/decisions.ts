@@ -8,7 +8,7 @@ import { optionSummaries, renderSurvey, SurveyInput, surveyProblem } from "../su
 import { exampleIds, sectionOf } from "../specSections";
 import type { Address } from "../router";
 import type { Role } from "../roles";
-import { deriveFeature, surveyPending, type FeatureState, type PlanTask, type PremiseState, type SurveyState } from "../store/derive";
+import { chosenOption, deriveFeature, surveyPending, type FeatureState, type PlanTask, type PremiseState, type SurveyState } from "../store/derive";
 import { defineTool, ToolError } from "./define";
 
 const haltedMessage = (feature: string): string => `feature ${feature} is halted: the human changed the goal; start a new feature`;
@@ -270,7 +270,7 @@ export function decisionTools(ctx: Ctx): ToolDef[] {
       },
     }),
     defineTool({
-      name: "slp_plan", description: "Save a new plan version: markdown plus structured tasks. Rejected if structural checks fail.",
+      name: "slp_plan", description: "Save a new plan version: markdown plus structured tasks. Rejected if structural checks fail. Warns (size_over_estimate) when it has more than 1.5 × the tasks the chosen survey option estimated.",
       roles: ["lead"],
       input: z.object({ markdown: z.string().min(1), tasks: z.array(Task).min(1) }),
       run(who, a) {
@@ -279,7 +279,8 @@ export function decisionTools(ctx: Ctx): ToolDef[] {
         if (st.halted) throw new ToolError(haltedMessage(feature));
         if (!st.spec?.approved) throw new ToolError("the spec is not approved by the human yet");
         const tasks = a.tasks as PlanTask[];
-        const issues = checkPlan(tasks, { premises: st.premises, others: otherFeatures(ctx, who.project, feature), modelsAllowed: ctx.config.models.allowed, heldBy: heldByOthers(ctx, who.project, feature), feature, waits: waitsOfOthers(ctx, who.project, feature) });
+        const pick = ctx.config.flags.survey ? chosenOption(st) : null;
+        const issues = checkPlan(tasks, { premises: st.premises, others: otherFeatures(ctx, who.project, feature), modelsAllowed: ctx.config.models.allowed, heldBy: heldByOthers(ctx, who.project, feature), feature, waits: waitsOfOthers(ctx, who.project, feature), ...(pick ? { sizeEstimate: { tasks: pick.size.tasks, option: `v${st.chosen!.survey}/${pick.id}` } } : {}) });
         const errors = issues.filter((i) => i.severity === "error");
         if (errors.length) throw new ToolError(`plan rejected:\n${errors.map((i) => `- ${i.code}: ${i.message}`).join("\n")}`);
         // The approved hash must cover what runs, not only the prose (review Codex 2026-10-22): the tasks go into the file.
@@ -290,6 +291,9 @@ export function decisionTools(ctx: Ctx): ToolDef[] {
           ctx.stores.feature(who.project, feature).append({ feature, kind: "plan_approved", by_role: "plugin", by_agent: null, data: { sha256: doc.sha256, auto: true } }, ctx.now());
           claimContracts(ctx, who.project, feature, contractsOf(tasks));
           refreshDigest(ctx, who.project, feature);
+          // Rev 5.18 (spec §6.3): the plan runs at once, but the Supervisor still hears about its size.
+          const size = issues.find((i) => i.code === "size_over_estimate");
+          if (size) notify(ctx, supervisorAddress(who.project, feature), `Plan v${doc.version} for ${feature} was auto-approved (flags.supervisorPlanApproval is off) and is running.\nWarning:\n- size_over_estimate: ${size.message}\nAsk the Lead which task moves the outcome, and compare the plan's stores, jobs and contracts with the chosen option.`);
           return `Plan v${doc.version} saved and auto-approved.${warnings ? `\nWarnings:\n${warnings}` : ""}`;
         }
         routeFrom(ctx, who, supervisorAddress(who.project, feature), `Plan v${doc.version} for ${feature} (${doc.sha256}) is at ${doc.path}.${warnings ? `\nWarnings:\n${warnings}` : ""}\nApprove with slp_approve_plan or send it back.`);

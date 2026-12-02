@@ -25,7 +25,7 @@ export class StoreRegistry {
     const dir = join(this.home, project, "features");
     return existsSync(dir) ? readdirSync(dir, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name).sort() : [];
   }
-  writeDoc(project: string, feature: string, kind: "brief" | "spec" | "plan", content: string): { version: number; path: string; sha256: string } {
+  writeDoc(project: string, feature: string, kind: "brief" | "spec" | "plan" | "survey", content: string): { version: number; path: string; sha256: string } {
     const dir = this.featureDir(project, feature);
     mkdirSync(dir, { recursive: true });
     let version = 1;

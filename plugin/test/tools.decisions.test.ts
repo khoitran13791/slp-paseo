@@ -1,12 +1,13 @@
-import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { releaseContracts, type Ctx } from "../server/context";
 import type { Identity } from "../server/identity";
 import { contractQueues, holderOf } from "../server/planCheck";
 import { deriveFeature } from "../server/store/derive";
+import { EVENT_KINDS } from "../server/store/events";
 import { decisionTools } from "../server/tools/decisions";
-import { bound, EXAMPLES, humanSays, makeCtx, specArgs } from "./helpers";
+import { bound, EXAMPLES, humanSays, makeCtx, specArgs, surveyArgs } from "./helpers";
 
 function world() {
   const w = makeCtx();
@@ -533,5 +534,84 @@ describe("shared contracts", () => {
     releaseContracts(w.ctx, "demo", "cache");
     expect(holderOf(contractQueues(w.ctx.stores.project("demo").all()), "contract:auth-api")).toBe("login");
     expect(w.ctx.router.pending().some((p) => p.to.role === "lead" && p.to.feature === "login" && p.text.includes("now held by your feature"))).toBe(true);
+  });
+});
+
+describe("slp_survey (rev 5.18)", () => {
+  const surveyOf = (w: ReturnType<typeof world>) => w.events().filter((e) => e.kind === "survey").at(-1)!;
+  it("saves a new survey version, records O# by position with name, smallest and size, and sends the render to the Supervisor", async () => {
+    const w = world();
+    await w.call(w.sup, "slp_brief", { feature: "cache", title: "C", markdown: "# B", premises: [] });
+    const r = await w.call(w.lead, "slp_survey", surveyArgs());
+    expect(r.isError).toBeFalsy();
+    expect(r.text).toMatch(/^Saved survey v1 \(O1 generic file reader; O2 OneDrive only \[smallest\]\)/);
+    const ev = surveyOf(w);
+    expect(ev.by_role).toBe("lead");
+    expect(ev.data).toMatchObject({ version: 1, capability: "read a file from a connector", recommend: { option: "O2" }, options: [{ id: "O1", name: "generic file reader", smallest: false, size: { tasks: 6, newArtifacts: 1 } }, { id: "O2", name: "OneDrive only", smallest: true, size: { tasks: 4, newArtifacts: 0 } }] });
+    expect(ev.data).not.toHaveProperty("onlyOption");
+    expect(String(ev.data.path)).toMatch(/survey\.v1\.md$/);
+    expect(readFileSync(String(ev.data.path), "utf8")).toContain("### O2 — OneDrive only (smallest)");
+    expect(w.ctx.router.pending().some((p) => p.to.role === "supervisor" && p.text.includes("Survey v1 for cache is at") && p.text.includes("### O1 — generic file reader") && p.text.includes("A weak survey goes back to the Lead"))).toBe(true);
+    expect(deriveFeature("cache", w.events()).survey).toMatchObject({ version: 1 });
+    expect((await w.call(w.lead, "slp_survey", surveyArgs())).isError).toBeFalsy();
+    const st = deriveFeature("cache", w.events());
+    expect(st.survey!.version).toBe(2);
+    expect([...st.surveys.keys()]).toEqual([1, 2]);
+  });
+  it("writes nothing for a refused survey", async () => {
+    const w = world();
+    const before = w.events().length;
+    const pending = w.ctx.router.pending().length;
+    expect((await w.call(w.lead, "slp_survey", surveyArgs({ recommend: { option: "O9", reason: "r" } }))).text).toMatch(/is not an option/);
+    const opts = surveyArgs().options as Array<Record<string, unknown>>;
+    expect((await w.call(w.lead, "slp_survey", surveyArgs({ options: [opts[0]], recommend: { option: "O1", reason: "r" } }))).text).toMatch(/one option needs onlyOption/);
+    expect((await w.call(w.lead, "slp_survey", surveyArgs({ options: opts.map((o) => ({ ...o, smallest: false })) }))).text).toMatch(/no option has smallest: true/);
+    expect(w.events().length).toBe(before);
+    expect(w.ctx.router.pending().length).toBe(pending);
+    expect(existsSync(join(w.ctx.stores.featureDir("demo", "cache"), "survey.v1.md"))).toBe(false);
+  });
+  it("takes one option with onlyOption as the smallest, four options and duplicate names; a bad size is a schema error", async () => {
+    const w = world();
+    const opts = surveyArgs().options as Array<Record<string, unknown>>;
+    expect((await w.call(w.lead, "slp_survey", surveyArgs({ options: [opts[0]], onlyOption: "nothing smaller works", recommend: { option: "O1", reason: "r" } }))).isError).toBeFalsy();
+    expect(surveyOf(w).data).toMatchObject({ onlyOption: "nothing smaller works", options: [{ id: "O1", smallest: true }] });
+    expect((await w.call(w.lead, "slp_survey", surveyArgs({ options: [...opts, opts[1], { ...opts[1], name: "generic file reader" }], recommend: { option: "O4", reason: "r" } }))).isError).toBeFalsy();
+    expect((surveyOf(w).data.options as Array<{ id: string }>).map((o) => o.id)).toEqual(["O1", "O2", "O3", "O4"]);
+    const bad = await w.call(w.lead, "slp_survey", surveyArgs({ options: [{ ...opts[0], size: { tasks: 0, newArtifacts: 0 } }, opts[1]] }));
+    expect(bad).toMatchObject({ isError: true, text: expect.stringMatching(/Invalid arguments/) });
+  });
+  it("is the Lead's tool only, and survey is an event kind only the Lead writes", async () => {
+    const w = world();
+    expect((await w.call(w.sup, "slp_survey", surveyArgs())).text).toBe("not available to supervisor");
+    expect((await w.call(w.peer, "slp_survey", surveyArgs())).text).toBe("not available to peer-impl");
+    expect(EVENT_KINDS).toContain("survey");
+  });
+  it("shows absolute paths under the Lead's worktree or the main checkout repo-relative (Review Focus 2)", async () => {
+    const w = world(); // the Lead's worktree is /l
+    const r = await w.call(w.lead, "slp_survey", surveyArgs({ docsRead: [`${w.repo}/AGENTS.md`], searched: [{ command: `grep -rn Connector ${w.repo}/src`, result: "/l/src/connectors/types.ts:3: export interface Connector" }] }));
+    expect(r.isError).toBeFalsy();
+    const md = readFileSync(String(surveyOf(w).data.path), "utf8");
+    expect(md).toContain("- AGENTS.md");
+    expect(md).toContain("src/connectors/types.ts:3");
+    expect(md).not.toContain(w.repo);
+    const sent = w.ctx.router.pending().filter((p) => p.text.includes("Survey v1"));
+    expect(sent.length).toBeGreaterThanOrEqual(1);
+    expect(sent.every((p) => !p.text.includes(w.repo))).toBe(true);
+  });
+  it("keeps paths intact when the Lead has no worktree", async () => {
+    const w = world();
+    const lead2 = bound(w.ctx, { role: "lead", project: "demo", feature: "cache", task: null, worktree: null, reviewCommit: null, parentAgentId: "sup-1" }, "lead-2");
+    const r = await w.call(lead2, "slp_survey", surveyArgs({ docsRead: [`${w.repo}/AGENTS.md`] }));
+    expect(r.isError).toBeFalsy();
+    const md = readFileSync(String(surveyOf(w).data.path), "utf8");
+    expect(md).toContain("- AGENTS.md");
+    expect(md).toContain("src/connectors/onedrive.ts:12");
+  });
+  it("never runs a command listed in searched (spec §11.7)", async () => {
+    const w = world();
+    const marker = join(w.home, "ran");
+    const r = await w.call(w.lead, "slp_survey", surveyArgs({ searched: [{ command: `touch ${marker}`, result: "nothing" }] }));
+    expect(r.isError).toBeFalsy();
+    expect(existsSync(marker)).toBe(false);
   });
 });

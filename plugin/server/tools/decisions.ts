@@ -1,9 +1,10 @@
 import { z } from "zod";
-import { appendAs, claimContracts, heldByOthers, humanMessagesFor, leadAddress, notify, refreshDigest, releaseContracts, requireFeature, routeFrom, supervisorAddress, syncHumanMessages, waitsOfOthers, type Ctx } from "../context";
+import { appendAs, claimContracts, heldByOthers, humanMessagesFor, leadAddress, notify, refreshDigest, releaseContracts, repoOf, requireFeature, routeFrom, supervisorAddress, syncHumanMessages, waitsOfOthers, type Ctx } from "../context";
 import type { Identity } from "../identity";
 import type { ToolDef } from "../mcp/server";
 import { checkPlan, contractsOf } from "../planCheck";
 import { findHumanQuote, messageUsed, versionsIn } from "../quote";
+import { optionSummaries, renderSurvey, SurveyInput, surveyProblem } from "../survey";
 import { exampleIds, sectionOf } from "../specSections";
 import type { Address } from "../router";
 import type { Role } from "../roles";
@@ -214,6 +215,23 @@ export function decisionTools(ctx: Ctx): ToolDef[] {
         appendAs(ctx, who, feature, { kind: "spec", data: { ...doc, premises: [...carried, ...ids], verify: a.verify, examples, ...(a.setup ? { setup: a.setup } : {}) } });
         routeFrom(ctx, who, supervisorAddress(who.project, feature), `Spec v${doc.version} for ${feature} is ready at ${doc.path}${ids.length ? ` (new premises ${ids.join(", ")}, active once the human approves)` : ""}. The verify command(s) it recorded, which ship runs: ${a.verify.map((c) => `\`${c}\``).join("; ")}.${a.setup ? ` The setup command, which the plugin runs in every new Peer, reviewer and QA worktree and before the ship verify: \`${a.setup}\`.` : ""} Check it against the brainstorm record, walk the human through it in their language (what it does, its \"## Examples\" table (${examples.join(", ")}), translated as it is, not a table of your own: QA runs exactly these rows, the Lead's added decisions, the verify command and its baseline, what makes it fail when no test runs, the setup command (if any), the path), then ask them to approve the spec.${before.baseWarning ? `\nBase warning: ${before.baseWarning} Tell the human.` : ""}`);
         return `Saved spec v${doc.version} (examples ${examples.join(", ")}). Wait for the human's approval before planning.`;
+      },
+    }),
+    defineTool({
+      name: "slp_survey", description: "Submit your survey of the repo before a direction is chosen (rev 5.18): fixed fields; 2–3 options, numbered O1, O2… by position, at least one the smallest that works (or one option with onlyOption); recommend names one O#. Each call is a new survey version. The plugin records it and sends it to the Supervisor; it never runs the commands in searched.",
+      roles: ["lead"],
+      input: SurveyInput,
+      run(who, a) {
+        const feature = who.feature!;
+        const problem = surveyProblem(a);
+        if (problem) throw new ToolError(problem); // nothing is written (spec §7.2)
+        const roots = [who.worktree, repoOf(ctx, who.project)].filter((r): r is string => !!r); // worktree first; never an empty root
+        const markdown = renderSurvey(feature, a, roots);
+        const doc = ctx.stores.writeDoc(who.project, feature, "survey", markdown);
+        const options = optionSummaries(a);
+        appendAs(ctx, who, feature, { kind: "survey", data: { ...doc, capability: a.capability, options, recommend: a.recommend, ...(a.options.length === 1 && a.onlyOption ? { onlyOption: a.onlyOption } : {}) } });
+        routeFrom(ctx, who, supervisorAddress(who.project, feature), `Survey v${doc.version} for ${feature} is at ${doc.path}. Check its evidence before you build the table: at least one search by capability, shared interface, registry or call site, not by vendor name; siblings with paths; options that really differ; a smallest option that says what it does. A weak survey goes back to the Lead with slp_send; do not ask the human about it. Then build one table from it for the human (a column per O#, always the smallest one), state the Lead's recommendation, fold the unknowns into the one "which option" question, and record the pick with slp_brief {chosen: {survey: ${doc.version}, option: "O#"}} plus a decision D# with source "human" quoting the human.\n\n${markdown}`);
+        return `Saved survey v${doc.version} (${options.map((o) => `${o.id} ${o.name}${o.smallest ? " [smallest]" : ""}`).join("; ")}). The Supervisor checks it and builds the table for the human; end your turn.`;
       },
     }),
     defineTool({

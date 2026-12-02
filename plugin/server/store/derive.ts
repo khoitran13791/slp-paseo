@@ -1,3 +1,4 @@
+import type { SurveyOptionSummary } from "../survey";
 import type { SlpEvent } from "./events";
 
 /** `outcome`: what the human or the next task can do once the task is done (descriptive; not part of taskDef). */
@@ -16,8 +17,14 @@ export interface TaskState extends PlanTask {
 }
 export interface ChallengeState { id: string; target: string; level: "plan" | "spec"; byRole: string; byAgent: string | null; open: boolean; seq: number; ts: string; outcome: "accepted" | "rejected" | null }
 export interface DocState { version: number; sha256: string; path: string; seq: number; ts: string; approved: boolean; verify?: string[]; setup?: string; examples?: string[] }
+/** A survey version as its event records it (spec §5.2 rev 5.18). */
+export interface SurveyState { version: number; sha256: string; path: string; seq: number; options: SurveyOptionSummary[]; recommend: { option: string; reason: string } | null; onlyOption?: string }
 export interface FeatureState {
   slug: string; brief: DocState | null; spec: DocState | null; plan: DocState | null;
+  /** The latest survey: the survey event with the highest version (spec §5.3 rev 5.18). */
+  survey: SurveyState | null;
+  /** Every survey version, so the option chosen from an older one is still found (spec §5.3 rev 5.18). */
+  surveys: Map<number, SurveyState>;
   premises: Map<string, PremiseState>; tasks: Map<string, TaskState>; challenges: Map<string, ChallengeState>;
   halted: boolean; waitingOnHuman: string[]; lastWatch: WatchResult | null;
   /** The full-suite commands of the latest approved spec (spec §5.3 rev 5.11). */
@@ -50,7 +57,7 @@ const str = (v: unknown): string | null => (v == null ? null : String(v));
 export const fullSuiteCommand = (verify: readonly string[]): string => verify.join(" && ");
 
 export function deriveFeature(slug: string, events: readonly SlpEvent[]): FeatureState {
-  const st: FeatureState = { slug, brief: null, spec: null, plan: null, premises: new Map(), tasks: new Map(), challenges: new Map(), halted: false, waitingOnHuman: [], lastWatch: null, approvedVerify: null, approvedExamples: null, approvedSetup: null, baseBranch: null, baseWarning: null, pushedNotShipped: null };
+  const st: FeatureState = { slug, brief: null, spec: null, plan: null, survey: null, surveys: new Map(), premises: new Map(), tasks: new Map(), challenges: new Map(), halted: false, waitingOnHuman: [], lastWatch: null, approvedVerify: null, approvedExamples: null, approvedSetup: null, baseBranch: null, baseWarning: null, pushedNotShipped: null };
   let planTasks: PlanTask[] = [];
   const specPremises = new Map<string, string[]>(); // spec sha256 → Lead premises that version relies on
   const dropped = new Set<string>();
@@ -67,6 +74,12 @@ export function deriveFeature(slug: string, events: readonly SlpEvent[]): Featur
           for (const p of st.premises.values()) if (p.status === "proposed" && p.fromBrief && !listed.includes(p.id)) Object.assign(p, { status: "superseded", supersededAtSeq: e.seq });
         }
         break;
+      case "survey": {
+        const s: SurveyState = { version: Number(e.data.version), sha256: String(e.data.sha256), path: String(e.data.path), seq: e.seq, options: (e.data.options as SurveyOptionSummary[] | undefined) ?? [], recommend: (e.data.recommend as SurveyState["recommend"] | undefined) ?? null, ...(typeof e.data.onlyOption === "string" ? { onlyOption: e.data.onlyOption } : {}) };
+        st.surveys.set(s.version, s);
+        if (!st.survey || s.version > st.survey.version) st.survey = s;
+        break;
+      }
       case "premise": {
         const kind = e.data.kind === "hypothesis" ? "hypothesis" : "decision";
         // Every premise waits for an approved spec that lists it (spec §5.2). With no brief gate this is the human's only look at a premise (review Codex 2026-10-23).

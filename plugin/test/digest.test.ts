@@ -14,6 +14,15 @@ describe("renderDigest", () => {
     const b = ev("brief", { version: 1, sha256: "b", path: "p" }, { by_role: "supervisor" });
     expect(renderDigest(deriveFeature("f", [d1, b]), [], new Date())).toContain("Awaiting spec approval:\n- D1 Redis [human]\n");
   });
+  it("withholds the premises when asked, in one line instead of the two sections (rev 5.18 anti-anchoring)", () => {
+    const d1 = ev("premise", { kind: "decision", title: "Redis", source: "human" }, { id: "D1", by_role: "supervisor" });
+    const b = ev("brief", { version: 1, sha256: "b", path: "p" }, { by_role: "supervisor" });
+    const st = deriveFeature("f", [d1, b]);
+    const text = renderDigest(st, [], new Date(), { withholdPremises: true });
+    expect(text).not.toMatch(/Redis|Awaiting spec approval|Open hypotheses/);
+    expect(text).toContain("Premises are withheld until you submit slp_survey (anti-anchoring).\n");
+    expect(renderDigest(st, [], new Date(), { withholdPremises: false })).toBe(renderDigest(st, [], new Date()));
+  });
   it("leaves empty fields out and puts what waits on the human right after the phase (rev 5.10)", () => {
     const events = [ev("brief", { version: 1, sha256: "b", path: "p" }, { by_role: "supervisor" }), ev("spec", { version: 1, sha256: "s", path: "p" })];
     const lines = renderDigest(deriveFeature("f", events), [], new Date()).trimEnd().split("\n");

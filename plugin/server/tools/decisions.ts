@@ -107,7 +107,7 @@ export function decisionTools(ctx: Ctx): ToolDef[] {
         }
         const feature = who.role === "supervisor" && a.feature ? a.feature : requireFeature(who, a.feature);
         if (feature !== who.feature && !ctx.stores.features(who.project).includes(feature)) throw new ToolError(`unknown feature ${feature}`);
-        const digest = refreshDigest(ctx, who.project, feature);
+        const digest = refreshDigest(ctx, who.project, feature, who.role === "lead" ? "lead" : undefined);
         if (!a.doc) return digest;
         const st = deriveFeature(feature, ctx.stores.feature(who.project, feature).all());
         if (a.doc === "survey" && a.version !== undefined) {

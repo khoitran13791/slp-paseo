@@ -237,7 +237,7 @@ export function workTools(ctx: Ctx): ToolDef[] {
           const surveyFirst = !previous && surveyPending(st, ctx.config.flags.survey) && !!st.brief.request && !!st.brief.goal;
           const kickoff: "survey" | "consult" = previous ? (st.leadKickoff ?? "consult") : surveyFirst ? "survey" : "consult";
           const prompt = previous
-            ? `[SLP] You take over as Lead for feature ${feature}; the previous Lead stopped. Call slp_state first.\n\n${existsSync(checkpoint) ? `${readFileSync(checkpoint, "utf8")}\n\n` : ""}## Current state\n${refreshDigest(ctx, who.project, feature)}\n\n## Note from the Supervisor\n${a.prompt}`
+            ? `[SLP] You take over as Lead for feature ${feature}; the previous Lead stopped. Call slp_state first.\n\n${existsSync(checkpoint) ? `${readFileSync(checkpoint, "utf8")}\n\n` : ""}## Current state\n${refreshDigest(ctx, who.project, feature, "lead")}\n\n## Note from the Supervisor\n${a.prompt}`
             : surveyFirst ? surveyKickoff(feature, st.brief.request!, st.brief.goal!) : leadKickoff(feature, ctx.stores.readDoc(st.brief.path), a.prompt);
           const { agentId, ident } = await createAgent(ctx, "lead", { project: who.project, feature, task: null, placement, parent: who.agentId, title: `[Lead] ${feature}`, prompt });
           appendAs(ctx, who, feature, { kind: "assign", data: { role: "lead", agentId, worktree: ident.worktree, branch: ident.branch, baseBranch: baseBranch ?? null, kickoff, ...(resolved?.warning ? { baseWarning: resolved.warning } : {}) } });
@@ -542,7 +542,7 @@ export function workTools(ctx: Ctx): ToolDef[] {
         mkdirSync(dirname(file), { recursive: true });
         writeFileSync(file, body, { mode: 0o600 });
         appendAs(ctx, who, feature, { kind: "checkpoint", data: { path: file } });
-        const digest = refreshDigest(ctx, who.project, feature);
+        const digest = refreshDigest(ctx, who.project, feature, who.role === "lead" ? "lead" : undefined);
         if (who.role === "lead" && !who.workspaceId) throw new ToolError("no workspace recorded for this Lead; cannot rotate in place");
         const placement: Placement = who.role === "lead" ? { kind: "workspace", workspaceId: who.workspaceId! } : { kind: "dir", cwd: repoOf(ctx, who.project) };
         const { agentId } = await createAgent(ctx, who.role, { project: who.project, feature, task: null, placement, parent: who.parentAgentId, title: who.role === "lead" ? `[Lead] ${feature}` : `[Supervisor] ${feature}`, prompt: `[SLP] You take over the ${who.role} role for feature ${feature} from a previous agent.\n\n${body}\n\n## Current state\n${digest}` });

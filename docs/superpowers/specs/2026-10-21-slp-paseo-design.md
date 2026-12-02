@@ -508,6 +508,7 @@ Rev 5.10: anh cũng đọc digest, vì gói kiểm hiện trong tab Supervisor (
 - Giả thuyết open, challenge mở, task: mỗi mục một dòng.
 - Rev 5.14: khi đã push mà PR chưa mở, digest có dòng `Ship: pushed <sha> to <remote>, PR not opened yet` và không in "approve ship" trong `Waiting on human`.
 - Rev 5.18: một dòng `Survey: v<N> (latest), chosen v<M>/O#`; chưa chọn thì bỏ phần `chosen`; bỏ qua thì `Survey: skipped`. Supervisor mới (xoay vòng) đọc bản đã chọn bằng `slp_state {doc: "survey", version: <M>}` (§7.2).
+- Rev 5.18 (chống neo, §6.1): khi người đọc là Lead có `kickoff: "survey"` và khảo sát còn chờ (§5.3), digest trả cho Lead (`slp_state`, lời tiếp quản của Lead thay thế, checkpoint của Lead) bỏ hai mục "Open hypotheses" và "Awaiting spec approval", thay bằng một dòng `Premises are withheld until you submit slp_survey (anti-anchoring).` `digest.md` lưu trên đĩa và digest của mọi vai khác vẫn đủ.
 
 ```
 # <slug> — phase: executing (plan v2, T5/9)

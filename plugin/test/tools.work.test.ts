@@ -1066,6 +1066,61 @@ describe("the Lead's kickoff (rev 5.18)", () => {
   });
 });
 
+describe("the digest withholds the premises from a survey-kickoff Lead (rev 5.18 anti-anchoring)", () => {
+  const PREMISE = "Tool reads OneDrive files";
+  const WITHHELD = "Premises are withheld until you submit slp_survey (anti-anchoring).";
+  const premises = [{ kind: "decision", title: PREMISE }]; // no source: the digest names the Supervisor
+  const intake = { feature: "cache", title: "Cache", markdown: "# Brief", premises, request: "làm tool đọc file OneDrive", goal: "agents read files from any connector" };
+  const leadOf = (r: Awaited<ReturnType<typeof ready>>) => r.ctx.identities.byAgent(r.paseo.created.at(-1)!.id)!;
+  it("hides D#/H# titles from the Lead's slp_state while the survey is pending, and shows them after slp_survey; the Supervisor and the stored digest keep them", async () => {
+    const r = await ready();
+    await r.call(r.sup, "slp_brief", intake);
+    await r.call(r.sup, "slp_spawn", { role: "lead", feature: "cache", prompt: "go" });
+    const lead = leadOf(r);
+    const before = (await r.call(lead, "slp_state", {})).text;
+    expect(before).not.toContain(PREMISE);
+    expect(before).not.toMatch(/Awaiting spec approval|Open hypotheses/);
+    expect(before).toContain(WITHHELD);
+    expect(readFileSync(join(r.ctx.stores.featureDir("demo", "cache"), "digest.md"), "utf8")).toContain(`D1 ${PREMISE} [supervisor]`);
+    const sup = (await r.call(r.sup, "slp_state", {})).text;
+    expect(sup).toContain(`Awaiting spec approval:\n- D1 ${PREMISE} [supervisor]`);
+    expect(sup).not.toContain(WITHHELD);
+    expect((await r.call(lead, "slp_survey", surveyArgs())).isError).toBeFalsy();
+    const after = (await r.call(lead, "slp_state", {})).text;
+    expect(after).toContain(`D1 ${PREMISE} [supervisor]`);
+    expect(after).not.toContain(WITHHELD);
+  });
+  it("leaves a consult-kickoff Lead's slp_state the same as the Supervisor's", async () => {
+    const r = await ready();
+    await r.call(r.sup, "slp_brief", { feature: "cache", title: "Cache", markdown: "# Brief", premises }); // no request or goal: consult kickoff
+    await r.call(r.sup, "slp_spawn", { role: "lead", feature: "cache", prompt: "Which cache store fits?" });
+    const lead = (await r.call(leadOf(r), "slp_state", {})).text;
+    expect(lead).toContain(`D1 ${PREMISE} [supervisor]`);
+    expect(lead).toBe((await r.call(r.sup, "slp_state", {})).text);
+  });
+  it("leaves the premise titles out of a replacement Lead's takeover prompt while the survey is pending", async () => {
+    const r = await ready();
+    await r.call(r.sup, "slp_brief", intake);
+    await r.call(r.sup, "slp_spawn", { role: "lead", feature: "cache", prompt: "go" });
+    r.ctx.identities.retire(leadOf(r).tokenHash);
+    expect((await r.call(r.sup, "slp_spawn", { role: "lead", prompt: "finish slp_survey" })).isError).toBeFalsy();
+    const again = String(r.paseo.created.at(-1)!.prompt);
+    expect(again).toContain("# cache — phase: brainstorm");
+    expect(again).not.toContain(PREMISE);
+    expect(again).toContain(WITHHELD);
+  });
+  it("leaves the premise titles out of the fresh Lead's prompt when a survey-kickoff Lead rotates with slp_checkpoint", async () => {
+    const r = await ready();
+    await r.call(r.sup, "slp_brief", intake);
+    await r.call(r.sup, "slp_spawn", { role: "lead", feature: "cache", prompt: "go" });
+    expect((await r.call(leadOf(r), "slp_checkpoint", { summary: "surveying", pending_human: [], promises: [] })).isError).toBeFalsy();
+    const fresh = String(r.paseo.created.at(-1)!.prompt);
+    expect(fresh).toContain("You take over the lead role");
+    expect(fresh).not.toContain(PREMISE);
+    expect(fresh).toContain(WITHHELD);
+  });
+});
+
 describe("slp_brief's closing line (rev 5.18)", () => {
   const intake = { feature: "cache", title: "Cache", markdown: "# Brief", premises: [], request: "làm tool đọc file OneDrive", goal: "agents read files from connectors" };
   const OLD = /for a hard question, or once the record is complete, call the Lead in with slp_spawn/;

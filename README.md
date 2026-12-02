@@ -221,7 +221,7 @@ Before rev 5.17, SLP ran each role in a sandbox with deny lists, network allow l
 
 Before you choose a feature's direction, the Lead looks at the repo the way a staff engineer who knows the codebase would: what else has the same shape, what can be reused, where the seam goes, which choices are hard to undo, how big it is, who calls what changes, and how to roll it back.
 
-- The Supervisor writes the first brief with your request in your words and the goal, then calls the Lead in at once. The Lead gets only those two, not the Supervisor's own leaning. A Lead started this way does not read the brief until it submits its survey. While it works, the brief tells the Supervisor to send any clarification with `slp_send`, never to call another Lead.
+- The Supervisor writes the first brief with your request in your words and the goal, then calls the Lead in at once. The Lead gets only those two, not the Supervisor's own leaning. A Lead started this way is told not to read the brief until it submits its survey, and its `slp_state` digest withholds the premises (D#/H#) until the survey is in. While it works, the brief tells the Supervisor to send any clarification with `slp_send`, never to call another Lead.
 - The Lead submits a survey with fixed fields:
   - what it searched, with short excerpts;
   - the architecture docs it read;

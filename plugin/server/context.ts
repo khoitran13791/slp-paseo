@@ -7,7 +7,7 @@ import type { ProjectRegistry } from "./projects";
 import { edgeAllowed, steerAllowed, type Address, type Router, type SendMode } from "./router";
 import type { RoleSetup } from "./roles";
 import type { RunFn } from "./sandbox";
-import { deriveFeature } from "./store/derive";
+import { deriveFeature, surveyPending } from "./store/derive";
 import { renderDigest } from "./store/digest";
 import type { NewEvent, SlpEvent } from "./store/events";
 import type { StoreRegistry } from "./store/registry";
@@ -85,10 +85,15 @@ export function repoOf(ctx: Ctx, project: string): string {
 export const leadAddress = (project: string, feature: string): Address => ({ role: "lead", project, feature });
 export const supervisorAddress = (project: string, feature: string): Address => ({ role: "supervisor", project, feature });
 
-export function refreshDigest(ctx: Ctx, project: string, feature: string): string {
+/** Rewrites the stored digest (always the full view) and returns it; a Lead reader gets its own view (spec §5.4, §6.1 rev 5.18). */
+export function refreshDigest(ctx: Ctx, project: string, feature: string, reader?: "lead"): string {
   const events = ctx.stores.feature(project, feature).all();
-  const text = renderDigest(deriveFeature(feature, events), events.filter((e) => e.kind === "ops"), ctx.now());
+  const st = deriveFeature(feature, events);
+  const ops = events.filter((e) => e.kind === "ops");
+  const text = renderDigest(st, ops, ctx.now());
   ctx.stores.writeDigest(project, feature, text);
+  // A survey-kickoff Lead sees no premise until its survey is in: its survey must rest on the request and the goal only.
+  if (reader === "lead" && surveyPending(st, ctx.config.flags.survey) && st.leadKickoff === "survey") return renderDigest(st, ops, ctx.now(), { withholdPremises: true });
   return text;
 }
 

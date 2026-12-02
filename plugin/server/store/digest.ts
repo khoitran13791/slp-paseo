@@ -15,7 +15,13 @@ export function phaseOf(st: FeatureState): string {
 const minutes = (ts: string, now: Date) => Math.max(0, Math.round((now.getTime() - Date.parse(ts)) / 60000));
 const one = (s: unknown, n = 160): string => String(s ?? "").replace(/\s+/g, " ").trim().slice(0, n);
 
-export function renderDigest(st: FeatureState, ops: readonly SlpEvent[], now: Date): string {
+/** How a reader sees the digest; the stored digest.md is always the full view. */
+export interface DigestView {
+  /** Rev 5.18 (spec §6.1): a survey-kickoff Lead sees no D#/H# until its survey is in. */
+  withholdPremises?: boolean;
+}
+
+export function renderDigest(st: FeatureState, ops: readonly SlpEvent[], now: Date, view: DigestView = {}): string {
   const tasks = [...st.tasks.values()];
   const accepted = tasks.filter((t) => t.status === "accepted").length;
   const phase = phaseOf(st);
@@ -38,8 +44,11 @@ export function renderDigest(st: FeatureState, ops: readonly SlpEvent[], now: Da
   const parked = tasks.filter((t) => t.status === "parked").map((t) => one(t.id));
   field("Stale", stale);
   field("Parked", parked);
-  bullets("Open hypotheses", [...st.premises.values()].filter((p) => p.status === "open").map((p) => `${p.id} ${one(p.title)}`), 5);
-  if (phase === "brainstorm" || phase === "spec-review") bullets("Awaiting spec approval", [...st.premises.values()].filter((p) => p.status === "proposed").map((p) => `${p.id} ${one(p.title, 120)} [${p.source ?? p.byRole}]`), 8);
+  if (view.withholdPremises) lines.push("Premises are withheld until you submit slp_survey (anti-anchoring).");
+  else {
+    bullets("Open hypotheses", [...st.premises.values()].filter((p) => p.status === "open").map((p) => `${p.id} ${one(p.title)}`), 5);
+    if (phase === "brainstorm" || phase === "spec-review") bullets("Awaiting spec approval", [...st.premises.values()].filter((p) => p.status === "proposed").map((p) => `${p.id} ${one(p.title, 120)} [${p.source ?? p.byRole}]`), 8);
+  }
   const contracts = [...new Set(tasks.flatMap((t) => t.touchSet.filter((e) => e.startsWith("contract:")).map((e) => one(e))))];
   const waits = tasks.filter((t) => t.waitsOn?.length && t.status !== "accepted" && t.status !== "dropped").map((t) => `${one(t.id)} waits on ${t.waitsOn!.map((w) => one(w)).join(", ")}`);
   field("Contracts", [...contracts, ...waits]);

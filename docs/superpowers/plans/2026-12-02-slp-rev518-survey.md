@@ -71,7 +71,8 @@
    - It applies only when `flags.survey` is on and a chosen option exists.
    - Under auto-approval, the separate Supervisor message is sent only when `size_over_estimate` is among the warnings. Other warnings stay as before, returned to the Lead only.
 8. **Prompt gating:** every rev 5.18 prompt line (Supervisor and Lead, including the spec and plan checks) sits behind `flags.survey`.
-9. **Live check inputs:** the spec does not pin the Askii clone source, the AC-641 base commit, or the AC-641 request text. Task 10 Step 1 is the controller asking the human for these three, plus approval of the second scenario's wording.
+9. **Live Lead after the survey:** whenever a Lead is live and no survey is pending (survey recorded, skipped, or `flags.survey` off), the closing line is the consult line (send to the Lead with `slp_send`), never the old "call the Lead in" line. Reason: §7.2 "Chỉ khi chưa có Lead mới có câu bảo gọi Lead", and `slp_spawn` refuses a second live Lead. The spec's "Còn lại giữ câu cũ" now reads "chưa có Lead" (spec commit with this plan fix).
+10. **Live check inputs:** the spec does not pin the Askii clone source, the AC-641 base commit, or the AC-641 request text. Task 10 Step 1 is the controller asking the human for these three, plus approval of the second scenario's wording.
 
 ## Global Constraints
 
@@ -1073,17 +1074,27 @@ describe("slp_brief's closing line (rev 5.18)", () => {
     expect(out.text).toMatch(/send any material clarification to the Lead with slp_send/);
     expect(out.text).not.toMatch(/survey|slp_spawn/);
   });
-  it("keeps the old line once the survey is skipped, recorded, or off", async () => {
+  it("keeps the old line once the survey is skipped or off and no Lead is live", async () => {
     const skipped = await ready();
     expect((await skipped.call(skipped.sup, "slp_brief", { ...intake, survey_skipped: "one place: src/tools/read.ts" })).text).toMatch(OLD);
     const off = await ready({ flags: { qa: false, survey: false } });
     expect((await off.call(off.sup, "slp_brief", intake)).text).toMatch(OLD);
+  });
+  it("never tells the Supervisor to call a Lead that is live: survey recorded, or flag off", async () => {
     const done = await ready();
     await done.call(done.sup, "slp_brief", intake);
     await done.call(done.sup, "slp_spawn", { role: "lead", feature: "cache", prompt: "go" });
     const lead = done.ctx.identities.byAgent(done.paseo.created[0]!.id)!;
     expect((await done.call(lead, "slp_survey", surveyArgs())).isError).toBeFalsy();
-    expect((await done.call(done.sup, "slp_brief", intake)).text).toMatch(OLD);
+    const after = await done.call(done.sup, "slp_brief", intake);
+    expect(after.text).toMatch(/send any material clarification to the Lead with slp_send/);
+    expect(after.text).not.toMatch(/slp_spawn|survey is underway/);
+    const off = await ready({ flags: { qa: false, survey: false } });
+    await off.call(off.sup, "slp_brief", intake);
+    await off.call(off.sup, "slp_spawn", { role: "lead", feature: "cache", prompt: "go" });
+    const offAfter = await off.call(off.sup, "slp_brief", intake);
+    expect(offAfter.text).toMatch(/send any material clarification to the Lead with slp_send/);
+    expect(offAfter.text).not.toMatch(/slp_spawn|survey/);
   });
   it("lets a Lead that stopped mid-survey be replaced: call it in again, then the survey is underway (Review Focus 4)", async () => {
     const r = await ready();
@@ -1112,12 +1123,13 @@ In `plugin/server/tools/decisions.ts`, add `type FeatureState` to the `../store/
 const BRIEF_NEXT_OLD = 'Keep brainstorming with the human; for a hard question, or once the record is complete, call the Lead in with slp_spawn {role: "lead"}.';
 /** The last sentence of slp_brief's result (spec §7.2 rev 5.18), by the survey and by the Lead; only a feature with no Lead is told to call one. */
 function briefNext(ctx: Ctx, project: string, st: FeatureState): string {
-  if (!ctx.config.flags.survey || st.survey || st.surveySkipped !== null) return BRIEF_NEXT_OLD;
+  const pending = ctx.config.flags.survey && !st.survey && st.surveySkipped === null;
   if (ctx.identities.current("lead", project, st.slug)) {
-    return st.leadKickoff === "survey"
+    return pending && st.leadKickoff === "survey"
       ? "Keep brainstorming with the human: the survey is underway; send any material clarification to the Lead with slp_send."
       : "Keep brainstorming with the human; send any material clarification to the Lead with slp_send.";
   }
+  if (!pending) return BRIEF_NEXT_OLD;
   if (ctx.identities.last("lead", project, st.slug)) return 'Keep brainstorming with the human; the Lead stopped: call it in again with slp_spawn {role: "lead"}, and the new Lead takes over from the recorded state.';
   if (st.brief?.request && st.brief.goal) return 'Call the Lead in now with slp_spawn {role: "lead"}: the plugin sends it the survey kickoff, only the request and the goal of this brief, so your prompt does not reach it.';
   return BRIEF_NEXT_OLD;

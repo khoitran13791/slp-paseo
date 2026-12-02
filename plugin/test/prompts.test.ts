@@ -250,3 +250,56 @@ describe("rev 5.17 prompts: pushes", () => {
     expect(COMMON).toMatch(/only the Supervisor may push the base branch and only after the human's yes/);
   });
 });
+
+describe("rev 5.18 prompts: the survey", () => {
+  it("Supervisor: survey right after brief v1, a skip only with cited paths, the evidence check, the table, one question, chosen with a human D#, re-survey, spec and plan checks", () => {
+    const p = supervisorPrompt("demo", "f");
+    expect(p).toMatch(/first slp_brief[^.]*with request \(the human's request, verbatim\) and goal/);
+    expect(p).toMatch(/call the Lead in at once with slp_spawn \{role: "lead"\}/);
+    expect(p).toMatch(/do not tell the Lead which direction you lean toward/);
+    expect(p).toMatch(/Skip the survey only for a change you can show is local from the repo/);
+    expect(p).toMatch(/survey_skipped: "<reason citing the paths>"/);
+    expect(p).toMatch(/not by vendor name/);
+    expect(p).toMatch(/A weak survey goes back to the Lead/);
+    expect(p).toMatch(/always including the smallest option's column/);
+    expect(p).toMatch(/what it defers \(the siblings not in serves\)/);
+    expect(p).toMatch(/same single "which option" question/);
+    expect(p).toMatch(/chosen: \{survey: <version>, option: "O#"\}/);
+    expect(p).toMatch(/a decision D# with source "human" naming the chosen option/);
+    expect(p).toMatch(/ask the Lead for a new survey version/);
+    expect(p).toMatch(/goes back to the Lead first/);
+    expect(p).toMatch(/not asked separately: the human still approves the spec once/);
+    expect(p).toMatch(/compare the plan's stores, jobs and contracts with the chosen option/);
+    expect(p).toMatch(/size_over_estimate/);
+    expect(p).toMatch(/slp_state \{doc: "survey", version: <M>\}/);
+  });
+  it("Lead: architecture docs, a bounded search with a capability search and gaps, siblings as evidence, 2–3 options or onlyOption, no secrets, spec rules from the chosen option", () => {
+    const p = leadPrompt("f");
+    expect(p).toMatch(/AGENTS\.md, CLAUDE\.md, earlier design docs, ADRs/);
+    expect(p).toMatch(/Claude loads only CLAUDE\.md by itself/);
+    expect(p).toMatch(/Search with a bound/);
+    expect(p).toMatch(/write what you did not check in gaps/);
+    expect(p).toMatch(/by capability, shared interface, registry or call site, not by a vendor name/);
+    expect(p).toMatch(/A sibling is evidence for a seam, not a promise to build it/);
+    expect(p).toMatch(/2–3 options yourself, at least one the smallest that works/);
+    expect(p).toMatch(/onlyOption: why the nearest other option does not work/);
+    expect(p).toMatch(/Never copy a secret value or customer data/);
+    expect(p).toMatch(/follow the chosen option/);
+    expect(p).toMatch(/Put every affected item of the chosen option in the contract/);
+    expect(p).toMatch(/No migration, store or job that only the options not chosen had/);
+    expect(p).toMatch(/labeled "one-way door"/);
+  });
+  it("Lead: a survey-started Lead does not read the brief before slp_survey (anti-anchoring), only with the flag on", () => {
+    const sentence = 'do not read the brief (slp_state {doc: "brief"}) until you have submitted slp_survey: it may carry the Supervisor\'s leaning';
+    expect(promptFor(ident("lead"), {})).toContain(sentence);
+    expect(promptFor(ident("lead"), { survey: false })).not.toContain(sentence);
+  });
+  it("flags.survey off: neither prompt has the survey step; the default has it", () => {
+    const sup = promptFor(ident("supervisor"), { survey: false });
+    const lead = promptFor(ident("lead"), { survey: false });
+    expect(sup).not.toMatch(/slp_survey|survey_skipped|size_over_estimate|chosen option/);
+    expect(lead).not.toMatch(/slp_survey|one-way door|chosen option/);
+    expect(promptFor(ident("lead"), {})).toMatch(/slp_survey/);
+    expect(promptFor(ident("supervisor"), {})).toMatch(/survey_skipped/);
+  });
+});

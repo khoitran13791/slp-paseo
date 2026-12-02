@@ -104,4 +104,22 @@ describe("runtime", () => {
     expect(rt.ctx.resumes.jobs()).toHaveLength(1);
     await rt.close();
   });
+  it("passes flags.survey to the role prompt it builds: no survey section with it off, one by default (rev 5.18)", async () => {
+    const off = { enabled: false };
+    const providers = Object.fromEntries(["supervisor", "lead", "peer-impl", "peer-review", "qa"].map((r) => [`slp-${r}`, { extends: r === "peer-review" ? "codex" : "claude", paseoTools: off }]));
+    const promptFor = async (flags: object, role: string): Promise<string> => {
+      const home = tmpDir(); process.env.SLP_HOME = home;
+      const repo = initRepo();
+      writeFileSync(join(home, "config.json"), JSON.stringify({ sandbox: { runner: FAKE_RUNNER }, mcp: { port: 0 }, runtime: { claudePluginDir: home }, flags }));
+      const rt = createRuntime();
+      const paseo = new FakePaseo();
+      paseo.daemonConfig = { providers, agentProfiles: [] };
+      await rt.capture(paseo);
+      const out = await rt.transformCreate({ config: { provider: `slp-${role}`, cwd: repo }, env: {} } as never);
+      await rt.close();
+      return (out as { config: { systemPrompt: string } }).config.systemPrompt;
+    };
+    expect(await promptFor({ survey: false }, "supervisor")).not.toMatch(/survey_skipped/);
+    expect(await promptFor({}, "supervisor")).toMatch(/survey_skipped/);
+  });
 });

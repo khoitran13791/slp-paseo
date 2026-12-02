@@ -11,10 +11,10 @@ export { taskBrief } from "./peerImpl";
 export { reviewBrief, type EarlierReview } from "./peerReview";
 export { qaBrief } from "./qa";
 
-export function promptFor(ident: Identity, info: { task?: TaskState | null }): string {
+export function promptFor(ident: Identity, info: { task?: TaskState | null; survey?: boolean }): string {
   switch (ident.role) {
-    case "supervisor": return supervisorPrompt(ident.project, ident.feature);
-    case "lead": return leadPrompt(ident.feature ?? "?");
+    case "supervisor": return supervisorPrompt(ident.project, ident.feature, { survey: info.survey });
+    case "lead": return leadPrompt(ident.feature ?? "?", { survey: info.survey });
     case "peer-impl": return peerImplPrompt(ident.feature ?? "?", ident.task ?? "?", ident.worktree ?? "?", info.task?.verify ?? "(see task brief)");
     case "peer-review": return peerReviewPrompt(ident.feature ?? "?", ident.task ?? "?", ident.reviewCommit ?? "?");
     case "qa": return qaPrompt(ident.feature ?? "?", ident.reviewCommit ?? "?");

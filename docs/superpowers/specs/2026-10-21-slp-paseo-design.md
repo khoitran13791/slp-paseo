@@ -136,18 +136,28 @@
   - Ai khảo sát và lúc nào: Lead, ngay đầu brainstorm, trước bảng so sánh (anh: "B"; loại Supervisor tự grep, và Lead chỉ đọc repo lúc viết spec). Bảy thói quen đầu được anh xác nhận ("đúng, nhưng m kiểm tra còn thiếu gì ko?"), sáu thói quen sau thêm từ lần rà đó.
   - Cách đưa vào: anh chọn **B** ("B"), một bước khảo sát có cấu trúc. Loại A (chỉ sửa prompt: yếu, theo báo cáo). C (B cộng một reviewer hướng độc lập) để sau, chỉ làm khi B vẫn lọt.
   - Anh duyệt từng phần: luồng ("ok, phần 2 đi", sau câu trả lời cho lo ngại dưới); trường của `slp_survey` ("ok, phần 3 đi"); bảng, kiểm spec và cảnh báo cỡ ("ok, viết spec đi").
-  - Anh lo "nghĩa là phải hỏi tao 13 ý trên". Đã chốt: không. Lead trả lời 13 ý từ code; anh vẫn chỉ nhận một bảng và một câu "chọn phương án nào". Chỉ `unknowns` (điều code không trả lời được, ví dụ ai khác sẽ cần) được thành câu hỏi, gộp vào cùng câu đó.
+  - Anh lo "nghĩa là phải hỏi tao 13 ý trên". Đã chốt: không. Lead trả lời 13 ý từ code; anh vẫn chỉ nhận một bảng và một câu "chọn phương án nào". Chỉ `unknowns` làm đổi phương án đúng (ví dụ ai khác sẽ cần) được thành câu hỏi, và chúng được chốt bằng chính câu chọn phương án.
   - Thay đổi và chỗ nằm:
-    - Luồng: Supervisor ghi brief v1 (goal, vì sao, lời anh nguyên văn) rồi gọi Lead khảo sát ngay; Lead chỉ nhận yêu cầu và goal, không nhận hướng Supervisor đang nghiêng (chống neo); thay đổi nhỏ rõ ràng thì bỏ qua, ghi `survey: skipped — <reason>`; đổi hướng lớn thì khảo sát version mới (§6, §6.1).
+    - Luồng: Supervisor ghi brief v1 (goal, vì sao, lời anh nguyên văn) rồi gọi Lead khảo sát ngay; Lead chỉ nhận yêu cầu và goal, không nhận hướng Supervisor đang nghiêng (chống neo); thay đổi mà Supervisor chỉ được tính cục bộ từ repo thì bỏ qua (`survey_skipped`); đổi hướng lớn thì khảo sát version mới (§6, §6.1).
     - Tool `slp_survey` của Lead, trường cố định, 3 ca từ chối; `slp_brief` có `chosen` tuỳ chọn (§7.2).
     - Event `survey`, doc `survey` có version (§5, §5.2); khảo sát mới nhất và phương án đã chọn (§5.3).
     - Bảng so sánh dựng từ khảo sát, luôn có cột phương án nhỏ nhất (§6.1).
-    - Spec theo phương án đã chọn, phủ mọi mục `affected`, cửa một chiều không có D# của anh vào `## Decisions added by the Lead`; Supervisor kiểm trước khi xin duyệt (§6.2).
+    - Spec theo phương án đã chọn, phủ `affected` của phương án đó, cửa một chiều không có D# của anh vào `## Decisions added by the Lead`; Supervisor kiểm trước khi xin duyệt (§6.2).
     - Cảnh báo `size_over_estimate` của `checkPlan`, chỉ cảnh báo (§6.3).
     - `flags.survey` (§8); các ca lỗi (§9); vai (§2, §4); kiểm thử (§11.7); rủi ro (§13).
   - Không đổi: cổng spec và ship, QA, review từng commit.
-  - Từ chối mới: chỉ 3 ca kiểm đầu vào của `slp_survey` và kiểm đầu vào của `chosen` (Lead hay Supervisor sửa trong cùng turn); không chặn anh, không thêm cổng. Plan vượt cỡ chỉ cảnh báo (luật rev 5.14).
+  - Từ chối mới: chỉ 3 ca kiểm đầu vào của `slp_survey`, kiểm đầu vào của `chosen`, và lỗi nhập của `slp_spawn` khi lời mở đầu khảo sát thiếu `request` hay `goal` (Lead hay Supervisor sửa trong cùng turn); không chặn anh, không thêm cổng. Plan vượt cỡ chỉ cảnh báo (luật rev 5.14).
   - Để sau: học từ sự cố (postmortem, eval hồi quy, nhận rule bằng replay) là một track riêng; phương án C.
+  - Sửa sau review Codex (`gpt-6.2-astra`, cùng ngày, kết luận REVISE; controller chốt từng điểm). Review: một lượt đúng luật vẫn có thể sót connector khác, kéo việc của phương án bị loại vào spec, và hỏi anh riêng từng store, job. Đã sửa:
+    1. bằng chứng sibling: `searched` có ít nhất một lần tìm theo năng lực, interface chung, registry hay nơi gọi; Supervisor kiểm, khảo sát yếu về Lead; bỏ qua chỉ khi Supervisor trích được đường dẫn chứng tính cục bộ; sibling là bằng chứng cho seam, không phải cam kết làm connector đó (§6.1, §7.2);
+    2. `affected` và `reuses` nằm trong từng phương án; Supervisor chỉ kiểm `affected` của phương án đã chọn (§6.2, §7.2);
+    3. `unknowns` chỉ gồm câu làm đổi phương án đúng; cửa một chiều không có D# về Lead trước, phần còn lại nằm trong bản trình spec có sẵn; lựa chọn của anh thành một D# nguồn `human` cùng `chosen` (§6.1, §6.2);
+    4. lời mở đầu khảo sát có điều kiện tất định, chỉ mang `request` và `goal`; `survey_skipped` là trường của `slp_brief`; câu kết của `slp_brief` đổi theo (§6.1, §7.2);
+    5. phương án đánh số `O#`; `slp_state {doc: "survey", version}` và một dòng digest để phục hồi (§5.4, §7.2);
+    6. cảnh báo cỡ tới Supervisor cả khi plan tự duyệt; `size` là số nguyên; lúc duyệt plan so store, job, contract với phương án đã chọn (§6.3);
+    7. tìm có giới hạn, có `gaps`; một phương án kèm `onlyOption` khi chỉ có một cách; smoke đo thời gian và số quyết định (§7.2, §11.7);
+    8. trích kết quả ngắn, đường dẫn tương đối, không chép secret, bản dựng ghi là dữ liệu trích và không chạy lệnh (§7.2, §13);
+    9. kiểm live chặt hơn (§11.7).
 - Rev 5.16 (2026-12-01, sau lần chạy thật đầu tiên trên repo grasp: feature `p2-fetch-article`, 12/12 task accept, ship local tại `82190ec`; anh chốt qua brainstorm cùng ngày). Thước đo của rev này: giảm việc của anh tới mức thấp nhất, vì đó là mục tiêu của SLP (§1). Bằng chứng từ run P2:
   - Supervisor chỉ chạy được lệnh đọc. Cài gói, merge, chạy thật đều chờ anh, mà trong Paseo anh không mở được terminal.
   - Lead không có mạng: `pnpm add better-sqlite3@12.5.0 --offline` lỗi `ERR_PNPM_NO_OFFLINE_META`. Spec chỉ ghi được "chưa có trong store của máy" và đẩy việc cài gói sang anh; gói sau đó được commit thẳng lên `main`, không qua review.
@@ -268,7 +278,7 @@ Không gắn với project nào. Lần chạy đầu: một project mới, anh �
 | Nền | Paseo 0.10.x, làm việc trong Paseo app | Tác giả SLP chạy trên Paseo; chỉ agent Paseo mới có plugin hook, heartbeat, thông báo |
 | Supervisor | Agent LLM độc lập, lo cả vận hành (A) và tiền đề/mục tiêu (B); phần máy móc do plugin làm hộ | Anh muốn Supervisor thay anh; "cheapen mechanics, never judgment" |
 | Tương tác của anh | Chủ yếu brainstorm với Supervisor. Câu khó thì Supervisor gọi Lead vào cùng nghĩ, và anh tranh luận thẳng với Lead được. Thỉnh thoảng anh nhắn Peer | Đổi hướng ở Lead/Peer phải được ghi vào state. Brainstorm kỹ là chỗ duy nhất ý anh vào hệ thống; từ spec trở đi agent chỉ làm theo cái đã chốt (rev 5.9) |
-| Khảo sát trước khi chọn hướng (rev 5.18) | Supervisor ghi brief v1 (goal, vì sao, lời anh nguyên văn) rồi gọi Lead khảo sát ngay. Lead chỉ nhận yêu cầu và goal, đọc repo và tài liệu kiến trúc, nộp `slp_survey` (trường cố định, 2–3 phương án, một cái nhỏ nhất). Anh chọn từ một bảng; chỉ `unknowns` thành câu hỏi, gộp vào cùng câu. Spec theo phương án đã chọn; plan vượt 1,5× cỡ ước thì cảnh báo `size_over_estimate`. Thay đổi nhỏ rõ ràng thì bỏ qua (§6.1) | AC-641: bản chỉ OneDrive, rồi bản làm lại xây thừa (19 task, store, job). Anh: "mình chỉ đang làm như 1 staff engineer code". Báo cáo: lời dặn văn xuôi yếu, trường cố định có người kiểm thì có tác dụng |
+| Khảo sát trước khi chọn hướng (rev 5.18) | Supervisor ghi brief v1 (goal, vì sao, lời anh nguyên văn) rồi gọi Lead khảo sát ngay. Lead chỉ nhận yêu cầu và goal, đọc repo và tài liệu kiến trúc, nộp `slp_survey` (trường cố định, 2–3 phương án `O#`, một cái nhỏ nhất). Anh chọn từ một bảng; chỉ `unknowns` làm đổi phương án đúng thành câu hỏi, chốt bằng chính câu chọn. Spec theo phương án đã chọn; plan vượt 1,5× cỡ ước thì cảnh báo `size_over_estimate`. Thay đổi mà Supervisor chỉ được tính cục bộ từ repo thì bỏ qua (`survey_skipped`, §6.1) | AC-641: bản chỉ OneDrive, rồi bản làm lại xây thừa (19 task, store, job). Anh: "mình chỉ đang làm như 1 staff engineer code". Báo cáo: lời dặn văn xuôi yếu, trường cố định có người kiểm thì có tác dụng |
 | Cổng của anh | Spec (điểm kết của brainstorm) và ship (theo commit hash); merge do anh quyết. **Không có cổng brief** (rev 5.9). Rev 5.16: ở local mode, Supervisor thực hiện merge `feat/<slug>` vào base sau ship như một việc host, theo mode anh chọn; PR trên remote vẫn do anh merge | Smoke T21: phỏng vấn nông (1–2 câu, Supervisor tự chọn D2/D3), Lead không chất vấn brief, còn câu "duyệt" spec không bắt được gì (mâu thuẫn trong spec là reviewer tìm ra). Vì vậy dồn công chú ý vào một buổi brainstorm kỹ. Supervisor duyệt plan trở xuống |
 | Ship | Gom một lần cuối feature: diff tóm tắt, bằng chứng chạy lại trên đúng commit, rulings, giả thuyết còn mở | Một lần duyệt có bằng chứng thay cho nhiều "commit"/"ok" |
 | Nghiệm thu feature (rev 5.17) | Trước gói ship, QA kiểm feature chạy end-to-end đúng spec đã duyệt trên app thật tại HEAD, như người dùng: hết bảng `## Examples` rồi mọi điều khác spec nói; Supervisor đọc kết quả, điểm fail về Lead sửa (§6.8) | Test xanh không chứng minh feature đúng ý anh: test do Peer viết, Lead tự nghiệm thu. Trước rev 5.17 người kiểm thật là anh, sau ship |
@@ -325,7 +335,7 @@ Supervisor đọc digest của nhau (chỉ đọc); không nhắn nhau
 | Vai | Sở hữu / tự quyết | Đẩy lên | Không được |
 |---|---|---|---|
 | **Anh** | Goal, ưu tiên, ngân sách; brainstorm; duyệt spec, ship; merge | — | — |
-| **Supervisor** | Một feature: brainstorm với anh (§6.1), ghi bản ghi brainstorm (brief, không có cổng); rev 5.18: gọi Lead khảo sát ngay sau brief v1 (trừ thay đổi nhỏ rõ ràng), dựng bảng so sánh từ khảo sát, ghi phương án anh chọn (`chosen`); câu khó thì gọi Lead vào tham vấn và đứng về phía ý anh trong tranh luận (trích lời anh); đối chiếu spec với bản ghi trước khi trình anh (rev 5.18: cả với phương án đã chọn, `affected` và cửa một chiều, §6.2); duyệt plan; xem touch set của feature khác (đọc digest); giám sát Lead và Peer qua nhịp kiểm (§7.7), gỡ kẹt qua Lead; phân loại leo thang; đọc kết quả kiểm bằng chứng trước ship; chạy QA nghiệm thu (`slp_qa`, rev 5.17, §6.8) và xử lý kết quả; chuẩn bị gói ship; `feature_record` | Đổi goal / cost / tiền đề brief–spec, thứ tự giữa các feature → anh | Sửa code của feature (rev 5.16: việc host thì được, xem "Supervisor làm việc host" dưới); push hay mở PR ngoài `slp_ship` (rev 5.17: trừ push nhánh base ở remote mode sau một câu đồng ý của anh); nhắn hay steer Peer (đi qua Lead); ghi vào feature khác; tự duyệt spec/ship thay anh; tự chốt thay anh một điểm đáng hỏi trong brainstorm (điểm tự chọn phải ghi "tự chọn") |
+| **Supervisor** | Một feature: brainstorm với anh (§6.1), ghi bản ghi brainstorm (brief, không có cổng); rev 5.18: gọi Lead khảo sát ngay sau brief v1 (trừ thay đổi cục bộ có đường dẫn làm chứng), kiểm bằng chứng của khảo sát (yếu thì về Lead), dựng bảng so sánh, ghi phương án anh chọn (`chosen` cùng một D# nguồn `human`); câu khó thì gọi Lead vào tham vấn và đứng về phía ý anh trong tranh luận (trích lời anh); đối chiếu spec với bản ghi trước khi trình anh (rev 5.18: cả với phương án đã chọn, `affected` và cửa một chiều, §6.2); duyệt plan; xem touch set của feature khác (đọc digest); giám sát Lead và Peer qua nhịp kiểm (§7.7), gỡ kẹt qua Lead; phân loại leo thang; đọc kết quả kiểm bằng chứng trước ship; chạy QA nghiệm thu (`slp_qa`, rev 5.17, §6.8) và xử lý kết quả; chuẩn bị gói ship; `feature_record` | Đổi goal / cost / tiền đề brief–spec, thứ tự giữa các feature → anh | Sửa code của feature (rev 5.16: việc host thì được, xem "Supervisor làm việc host" dưới); push hay mở PR ngoài `slp_ship` (rev 5.17: trừ push nhánh base ở remote mode sau một câu đồng ý của anh); nhắn hay steer Peer (đi qua Lead); ghi vào feature khác; tự duyệt spec/ship thay anh; tự chốt thay anh một điểm đáng hỏi trong brainstorm (điểm tự chọn phải ghi "tự chọn") |
 | **Lead** | Rev 5.18: khảo sát repo trước khi hướng được chọn, như một staff engineer nắm codebase (`slp_survey`, §6.1); tham vấn trong brainstorm khi được gọi: đọc repo, chạy thử, đề xuất hướng, phản biện có bằng chứng (đứng về phía tính khả thi); viết spec (khoá contract) và plan; sở hữu shared state của feature; chia scope; nhận/bác challenge mức plan bằng bằng chứng; ra ruling R#; integration, nghiệm thu; quyết định merge (plugin thực hiện merge vào `feat/<slug>` và merge main vào branch, hook tắt) | Challenge chạm brief/spec, vượt ngân sách → Supervisor | Sửa trong scope đang giao cho Peer; bỏ qua challenge; đổi D#/H#; tự chạy git commit/merge; tạo Peer trước khi spec và plan được duyệt |
 | **Peer-impl** | Một task trong worktree riêng; phán đoán kỹ thuật trong scope (tên helper, vị trí file, call graph); TDD; tự chạy test | Đổi API chung, invariant, hành vi bên khác phụ thuộc → Lead | Ghi ngoài worktree; nhắn ai ngoài Lead; commit; push |
 | **Peer-review** | Review theo contract; **chạy test** trên đúng commit; mỗi phát hiện dẫn `file:line` và lệnh chạy | Phát hiện, challenge → Lead | Sửa file tracked (plugin kiểm, §7) |
@@ -432,8 +442,8 @@ Mỗi dòng JSONL:
 
 | `kind` | Ai ghi | Bắt buộc |
 |---|---|---|
-| `brief` (version + sha256) | Supervisor | Bản ghi brainstorm, không có cổng duyệt (rev 5.9): goal, success criteria kiểm được, hard constraints, D#/H#, các hướng đã cân nhắc kèm lý do chọn, phạm vi được chất vấn, ngân sách, non-goals. Brief v1 tạo feature (slug do Supervisor đặt, chưa tồn tại) và gắn Supervisor với nó; Supervisor đã có feature không tạo được feature thứ hai. Supervisor ghi brief v1 ngay khi đặt được slug, để gọi được Lead sớm. Rev 5.18: brief v1 mang goal, vì sao và lời anh nguyên văn, để Lead khảo sát ngay (§6.1); brief mang `chosen: {survey, option}` khi anh đã chọn phương án |
-| `survey` (version + sha256; rev 5.18) | Lead (qua `slp_survey`) | Khảo sát repo trước khi hướng được chọn (§6.1). Doc `survey.v<N>.md` do plugin dựng từ đủ các trường của tool (§7.2); event mang version, sha256, mỗi phương án `name`, `smallest`, `size`, và `recommend`. Plugin gửi bản dựng cho Supervisor. Mỗi lần gọi là một version mới |
+| `brief` (version + sha256) | Supervisor | Bản ghi brainstorm, không có cổng duyệt (rev 5.9): goal, success criteria kiểm được, hard constraints, D#/H#, các hướng đã cân nhắc kèm lý do chọn, phạm vi được chất vấn, ngân sách, non-goals. Brief v1 tạo feature (slug do Supervisor đặt, chưa tồn tại) và gắn Supervisor với nó; Supervisor đã có feature không tạo được feature thứ hai. Supervisor ghi brief v1 ngay khi đặt được slug, để gọi được Lead sớm. Rev 5.18: brief v1 mang `request` (lời anh nguyên văn) và `goal`, để Lead khảo sát ngay (§6.1); brief mang `survey_skipped` khi bỏ qua khảo sát, và `chosen: {survey, option}` (`option` là `O#`) khi anh đã chọn phương án |
+| `survey` (version + sha256; rev 5.18) | Lead (qua `slp_survey`) | Khảo sát repo trước khi hướng được chọn (§6.1). Doc `survey.v<N>.md` do plugin dựng từ đủ các trường của tool (§7.2); event mang version, sha256, mỗi phương án `O#`, `name`, `smallest`, `size`, cùng `recommend` và `onlyOption` nếu có. Plugin gửi bản dựng cho Supervisor. Mỗi lần gọi là một version mới |
 | `premise` (D#/H# mới) | Supervisor (từ bản ghi brainstorm), Lead (từ spec) | H# phải có `verify_by` là phép đo có thể fail. Rev 5.9: `source` = `human` (anh chọn) / `supervisor` / `lead` (tự chọn), để lúc trình spec phần tự chọn hiện riêng. Chỉ Supervisor gắn được `human` (nó là vai hỏi anh); premise Lead thêm qua `slp_spec` luôn là `lead`, kể cả khi Lead ghi là anh đã xác nhận (rev 5.10, H2 smoke G1). Mọi premise chỉ ràng buộc Peer sau khi anh duyệt spec. Rev 5.10: `slp_brief` nhận **toàn bộ** premise bản ghi còn giữ, mỗi cái kèm `id` đã có (lấy từ kết quả `slp_brief` trước). Plugin giữ premise cũ khi `id` trỏ tới premise còn sống (chưa bị gạch) cùng loại và cùng tiêu đề; nếu không, plugin giữ premise còn sống có cùng loại và tiêu đề (so tiêu đề không phân biệt hoa thường, gộp khoảng trắng), kể cả khi `id` thiếu hay trỏ sai (smoke lại: nhãn D# trong brief lệch id của plugin). Mọi premise khác, kể cả premise đổi tiêu đề, thành D#/H# mới; premise cũ đó bị gạch theo §5.3. Hai mục trùng nhau trong cùng một lần gọi chỉ thành một premise. Event `brief` ghi danh sách id của version đó. Kết quả tool liệt kê id và tiêu đề của từng premise, cùng các id bị bỏ |
 | `human_decision` | Supervisor (hoặc Lead nếu anh nói thẳng với Lead; plugin báo Supervisor) | `quote`: nguyên văn lời anh; `decides`: approve spec/ship (kèm sha256 hoặc commit), supersede ID, keep ID, change goal (rev 5.9: bỏ approve brief). Plugin kiểm `quote` trong tin anh gửi (§7.6) |
 | `supersede` D#/H# | Chỉ đi kèm `human_decision` | ID bị thay phải đang hiệu lực |
@@ -481,8 +491,8 @@ Mỗi dòng JSONL:
 - Feature chỉ nghiệm thu khi: không task `stale`/`parked`, không challenge mở, `evidence` xanh của lệnh `verify` trong spec đã duyệt mới nhất (full suite; rev 5.11, trước đó là lệnh của project) trên HEAD của `feat/<slug>`. Rev 5.12: lệnh đó phải fail khi không có test nào chạy (§6.2). Rev 5.13: trước lệnh đó, plugin chạy `setup` của cùng spec trong worktree Lead (§6.2).
 - Rev 5.17: gói ship chỉ dựng được khi có `qa_result` trên đúng HEAD của `feat/<slug>` (`flags.qa`, §6.8). Dòng không `pass` không chặn gói, nhưng đứng đầu mục QA của gói ship (mục này ngay sau Evidence).
 - Rev 5.18, khảo sát (§6.1):
-  - **Khảo sát mới nhất** = event `survey` có version lớn nhất. Không có event `survey` nào → feature không có khảo sát.
-  - **Phương án đã chọn** = `chosen` của `brief` mới nhất có trường đó. Brief sau không ghi `chosen` thì giữ cái cũ; ghi `chosen` khác thì thay.
+  - **Khảo sát mới nhất** = event `survey` có version lớn nhất. Không có event `survey` nào → feature không có khảo sát. Khảo sát **bị bỏ qua** khi một brief đã ghi `survey_skipped` và chưa có event `survey`.
+  - **Phương án đã chọn** = `chosen` (`survey` version, `option` `O#`) của `brief` mới nhất có trường đó. Brief sau không ghi `chosen` thì giữ cái cũ; ghi `chosen` khác thì thay.
   - `size_over_estimate` (§6.3) lấy `size.tasks` của phương án đã chọn trong đúng version khảo sát `chosen.survey` trỏ tới, không lấy của khảo sát mới nhất. Không có phương án đã chọn → không có cảnh báo cỡ.
 
 ### 5.4 Digest
@@ -495,6 +505,7 @@ Rev 5.10: anh cũng đọc digest, vì gói kiểm hiện trong tab Supervisor (
 - Premise chờ duyệt chỉ hiện ở phase `brainstorm` và `spec-review`, mỗi premise một dòng (`- D3 <tiêu đề> [human]`), tối đa 8 dòng rồi `- … +N more`. Sau khi spec được duyệt thì không in nữa.
 - Giả thuyết open, challenge mở, task: mỗi mục một dòng.
 - Rev 5.14: khi đã push mà PR chưa mở, digest có dòng `Ship: pushed <sha> to <remote>, PR not opened yet` và không in "approve ship" trong `Waiting on human`.
+- Rev 5.18: một dòng `Survey: v<N> (latest), chosen v<M>/O#`; chưa chọn thì bỏ phần `chosen`; bỏ qua thì `Survey: skipped`. Supervisor mới (xoay vòng) đọc bản đã chọn bằng `slp_state {doc: "survey", version: <M>}` (§7.2).
 
 ```
 # <slug> — phase: executing (plan v2, T5/9)
@@ -514,11 +525,12 @@ Budget: 41% tokens, 0.6/2 ngày
 ```
 Anh mở Supervisor mới ─ý tưởng─► Supervisor brainstorm với anh (§6.1: mục đích trước, mỗi lần một câu,
       2–3 hướng có so sánh, quét ca biên) → brief.v1 = bản ghi brainstorm (tạo feature, không có cổng)
-  → rev 5.18, khảo sát (thay đổi nhỏ rõ ràng: bỏ qua, ghi `survey: skipped — <reason>`):
-      Supervisor đọc digest các feature đang chạy → slp_spawn Lead ngay, chỉ kèm yêu cầu và goal
-      → Lead đọc repo + tài liệu kiến trúc → slp_survey (2–3 phương án, một cái nhỏ nhất)
-      → Supervisor dựng bảng từ khảo sát (luôn có cột nhỏ nhất); unknowns vào cùng câu hỏi → anh chọn
-      → brief.vN có chosen {survey, option}; đổi hướng lớn → khảo sát version mới
+  → rev 5.18, khảo sát (thay đổi cục bộ có đường dẫn làm chứng: bỏ qua, survey_skipped):
+      Supervisor đọc digest các feature đang chạy → slp_spawn Lead ngay
+      → plugin gửi lời mở đầu khảo sát (chỉ request + goal) → Lead đọc repo + tài liệu kiến trúc
+      → slp_survey (2–3 phương án O1…On, một cái nhỏ nhất) → Supervisor kiểm bằng chứng (yếu → về Lead)
+      → bảng (luôn có cột nhỏ nhất); unknowns chốt bằng chính câu chọn → anh chọn
+      → brief.vN có chosen {survey, O#} + D# nguồn human; đổi hướng lớn → khảo sát version mới
   → câu khó (nhiều hướng hậu quả khác nhau / phải đọc hay thử repo / khó đảo ngược):
       Supervisor hỏi Lead đã có, hoặc đọc digest các feature đang chạy → slp_spawn Lead (worktree feat/<slug>, tham vấn)
       → Lead đọc repo, chạy thử, đề xuất / phản biện có bằng chứng
@@ -528,7 +540,8 @@ Anh mở Supervisor mới ─ý tưởng─► Supervisor brainstorm với anh (
   → câu dễ hay sở thích của anh: Supervisor tự hỏi anh, không gọi Lead
   → hết câu mở: Lead (gọi lúc này nếu chưa có) viết spec từ bản ghi (khoá contract)
   → Supervisor đối chiếu spec với bản ghi; quyết định Lead thêm mà bản ghi không có → hỏi anh ngay trong buổi
-      (rev 5.18: lệch chosen hay bỏ mục affected → về Lead; mỗi cửa một chiều đọc riêng cho anh)
+      (rev 5.18: lệch chosen, bỏ affected của phương án đó, cửa một chiều không có D# → về Lead trước;
+       cửa một chiều còn lại nằm trong bản trình spec, anh duyệt spec một lần)
   → từ khi có Lead tới ship: mỗi 15 phút plugin gửi Supervisor gói kiểm (§7.7)
       ──[CỔNG 1: anh duyệt spec — điểm kết của brainstorm]
   → Lead viết plan → Supervisor duyệt (touch set, thứ tự verify-trước, ngân sách; rev 5.18: cảnh báo size_over_estimate)
@@ -575,15 +588,17 @@ Rev 5.9. Brainstorm là bước kỹ nhất, làm cùng anh. Từ spec trở đi
 5. Viết lại hiểu biết cho anh sửa, tách "anh đã nói" khỏi "mình giả định".
 
 **Khảo sát của Lead (rev 5.18).** Trước khi hướng của feature được chọn, Lead nhìn repo như một staff engineer nắm codebase (13 thói quen ở mục rev 5.18 đầu spec). Anh không bị hỏi các thói quen đó: Lead trả lời chúng từ code.
-1. Supervisor ghi `slp_brief` đầu tiên khi đã rõ mục đích: goal, vì sao, yêu cầu của anh nguyên văn. Rồi gọi Lead khảo sát ngay (`slp_spawn {role: "lead"}`).
-   - Ngoại lệ: thay đổi nhỏ rõ ràng (một chỗ, không có contract, store hay job mới) thì Supervisor bỏ qua khảo sát và ghi một dòng vào bản ghi: `survey: skipped — <reason>`. Lead được gọi như dưới (câu khó, hoặc khi bản ghi đủ để viết spec).
-2. Chống neo: lời gọi chỉ mang yêu cầu và goal. Supervisor không nêu hướng mình đang nghiêng, phương án hay cách làm. Lời mở đầu của Lead (`leadKickoff`) bảo Lead khảo sát trước. Lead đọc repo và tài liệu kiến trúc (AGENTS.md, CLAUDE.md, design doc cũ, ADR; Claude chỉ tự nạp CLAUDE.md), tự đề xuất 2–3 phương án, trong đó ít nhất một phương án nhỏ nhất chạy được, rồi nộp `slp_survey` (trường ở §7.2).
-3. Plugin lưu khảo sát thành doc `survey` có version (như brief, spec), ghi event `survey` (§5.2), gửi Supervisor bản khảo sát đã dựng.
-4. Supervisor dựng bảng so sánh từ khảo sát; anh chọn; Supervisor ghi `slp_brief` có `chosen: {survey, option}`, tức bản ghi nói phương án nào của khảo sát version nào.
-5. Đổi hướng lớn trong brainstorm (anh bỏ phương án đã chọn, hay `capability` đổi) → Supervisor xin Lead một version khảo sát mới; anh chọn lại, `chosen` trỏ sang version đó.
-- Bảng: mỗi phương án một cột, luôn có cột của phương án `smallest: true`. Hàng: cách chạy / trong ca này (`how`); phục vụ ai, so với `siblings` (`serves`); dùng lại gì (`reuse`); cửa một chiều (`oneWayDoors`); rollback; cỡ (`size.tasks`, `size.newArtifacts`); đánh đổi / hợp khi. Supervisor nêu đề xuất của Lead (`recommend`) kèm lý do; anh chọn.
-- `unknowns` vào cùng một câu hỏi với bảng: anh nhận một bảng và một câu hỏi. Đó là phần duy nhất của khảo sát được thành câu hỏi cho anh.
-- Thói quen nào nằm ở trường nào: nhìn ngang → `siblings`; dùng lại → `reuse`; seam và chỉ xây cái cần → `options`, `smallest`; cửa một chiều, bảo mật, chi phí vận hành → `oneWayDoors` (`kind` `contract` / `data` / `job` / `permission` / `security`); cỡ → `size`; tài liệu kiến trúc → `docsRead`; ảnh hưởng lên code đang chạy và dọn đường cũ → `affected`; rollout và rollback → `rollback`. Lát mỏng ở luật plan (§6.3); review hướng để sau.
+1. Supervisor ghi `slp_brief` đầu tiên khi đã rõ mục đích, có `request` (yêu cầu của anh nguyên văn) và `goal` (§7.2). Rồi gọi Lead ngay (`slp_spawn {role: "lead"}`).
+   - Ngoại lệ: thay đổi mà Supervisor giải thích được tính cục bộ từ repo, có trích đường dẫn (một chỗ, không có contract, store hay job mới). Supervisor ghi `slp_brief` có `survey_skipped: "<reason>"`, lý do nêu đường dẫn; bản dựng của brief in `survey: skipped — <reason>`. Không chỉ được từ repo thì không bỏ qua. Lead được gọi như dưới (câu khó, hoặc khi bản ghi đủ để viết spec).
+2. Lời mở đầu khảo sát (chống neo). Lần `slp_spawn {role: "lead"}` đầu tiên của feature, khi `flags.survey` bật, chưa có event `survey` và khảo sát không bị bỏ qua (§5.3): plugin gửi Lead lời mở đầu khảo sát, chỉ mang `request` và `goal` của brief mới nhất (không mang cả brief, không mang lời nhắn của Supervisor), kết bằng "submit slp_survey". Lời nhắn của Supervisor không được gửi; kết quả `slp_spawn` nói vậy. Brief mới nhất thiếu `request` hay `goal` → `slp_spawn` báo lỗi nhập; Supervisor ghi brief mới rồi gọi lại. Mọi trường hợp khác (bỏ qua, cờ tắt, đã có khảo sát): lời mở đầu thường (`leadKickoff`: brief và lời nhắn). Lead thay thế tiếp từ state đã ghi (checkpoint và digest, như cũ).
+3. Lead đọc repo và tài liệu kiến trúc (AGENTS.md, CLAUDE.md, design doc cũ, ADR; Claude chỉ tự nạp CLAUDE.md). Tìm có giới hạn (vài lệnh, không quét hết repo) và được dừng với chỗ còn thiếu ghi trong `gaps`. `searched` có ít nhất một lần tìm theo năng lực, interface chung, registry hay nơi gọi, không theo tên vendor, kèm kết quả cụ thể hay kết quả âm ghi rõ. Một sibling là bằng chứng để cân nhắc một seam, không phải cam kết làm connector đó. Lead tự đề xuất 2–3 phương án, có ít nhất một phương án nhỏ nhất chạy được; chỉ có một cách khả thi thì nộp một phương án kèm `onlyOption` (vì sao phương án gần nhất không chạy). Rồi nộp `slp_survey` (trường ở §7.2).
+4. Plugin đánh số phương án theo vị trí `O1`…`On`, lưu khảo sát thành doc `survey` có version (như brief, spec), ghi event `survey` (§5.2), gửi Supervisor bản khảo sát đã dựng.
+5. Supervisor kiểm khảo sát trước khi dựng bảng: có lần tìm không theo tên vendor như bước 3; bằng chứng đỡ được bảng (sibling có đường dẫn, các phương án khác nhau thật, phương án nhỏ nhất nói rõ làm gì). Khảo sát yếu → gửi lại Lead (`slp_send`), Lead nộp version mới; không hỏi anh.
+6. Supervisor dựng bảng; anh chọn. Supervisor ghi `slp_brief` có `chosen: {survey, option: "O#"}` và, trong cùng lần ghi, một D# nguồn `human` nêu phương án đã chọn, trích lời anh.
+7. Đổi hướng lớn trong brainstorm (anh bỏ phương án đã chọn, hay `capability` đổi) → Supervisor xin Lead một version khảo sát mới; anh chọn lại, `chosen` trỏ sang version đó.
+- Bảng: mỗi phương án một cột (`O#` và `name`), luôn có cột của phương án `smallest: true`. Hàng: cách chạy / trong ca này (`how`); làm được cho ai (`serves`) và hoãn gì (các `siblings` không nằm trong `serves`); dùng lại gì (`reuses`); code đang chạy bị chạm (`affected` của phương án đó); cửa một chiều (`oneWayDoors`); rollback; cỡ (`size.tasks`, `size.newArtifacts`); đánh đổi / hợp khi. Supervisor nêu đề xuất của Lead (`recommend`) kèm lý do; anh chọn.
+- `unknowns` chỉ gồm câu làm đổi phương án đúng, và được chốt bằng chính câu hỏi chọn phương án: anh nhận một bảng và một câu hỏi. Đó là phần duy nhất của khảo sát được thành câu hỏi cho anh.
+- Thói quen nào nằm ở trường nào: nhìn ngang → `searched`, `siblings`; dùng lại → `reuse`, `reuses`; seam và chỉ xây cái cần → `options`, `smallest`; cửa một chiều, bảo mật, chi phí vận hành → `oneWayDoors` (`kind` `contract` / `data` / `job` / `permission` / `security`); cỡ → `size`; tài liệu kiến trúc → `docsRead`; ảnh hưởng lên code đang chạy và dọn đường cũ → `affected` của từng phương án; rollout và rollback → `rollback`. Lát mỏng ở luật plan (§6.3); review hướng để sau.
 - `flags.survey: false` (§8) tắt bước này: luồng như rev 5.17.
 
 **Gọi Lead vào tham vấn** khi gặp câu khó: nhiều hướng khả thi với hậu quả khác nhau; câu trả lời cần đọc hoặc chạy thử trong repo; quyết định khó đảo ngược (schema, API chung, migration). Câu dễ hay chỉ là sở thích của anh thì Supervisor tự hỏi.
@@ -602,7 +617,7 @@ Rev 5.9. Brainstorm là bước kỹ nhất, làm cùng anh. Từ spec trở đi
 - Hard constraints **đã kiểm chứng** (mỗi cái ghi nguồn).
 - Giả thuyết H#, mỗi cái có `verify-by`.
 - Quyết định D#, mỗi cái ghi nguồn: anh chọn (kèm lời anh) hoặc **tự chọn** (anh đổi được).
-- Các hướng đã cân nhắc và lý do chọn. Rev 5.18: phương án anh chọn từ khảo sát (`chosen`), hoặc dòng `survey: skipped — <reason>`.
+- Các hướng đã cân nhắc và lý do chọn. Rev 5.18: phương án anh chọn từ khảo sát (`chosen` cùng một D# nguồn `human`), hoặc `survey_skipped`.
 - Ca biên đã chốt.
 - Lead được chất vấn những gì (mặc định: mọi thứ trừ goal; goal chỉ đổi qua anh).
 - Ngân sách: thời gian thực, token / tiền.
@@ -622,11 +637,12 @@ Rev 5.9. Brainstorm là bước kỹ nhất, làm cùng anh. Từ spec trở đi
   - Một quyết định trái với lời anh trong bản ghi thì không được vào spec: Lead phải challenge, Supervisor hỏi anh.
   - Duyệt spec là cổng đầu tiên và duy nhất trước khi code. Anh trả lời ngay trong buổi brainstorm.
 - Rev 5.18, spec theo khảo sát (§6.1):
-  - Lead viết spec theo phương án đã chọn (`chosen`, §5.3).
-  - Mọi mục `affected` của khảo sát đó có trong contract: hành vi cũ giữ hay đổi, migration, đường cũ gỡ hay giữ alias.
-  - Mọi store, job, contract công khai hay quyền mới mà không truy được về một D# anh chọn thì nằm trong `## Decisions added by the Lead`, gắn nhãn `one-way door`.
-  - Supervisor kiểm trước khi xin duyệt: spec lệch phương án đã chọn hay bỏ một mục `affected` → gửi lại Lead, không hỏi anh. Mỗi mục `one-way door` Supervisor đọc riêng cho anh, kèm câu "có cần không".
-  - Không có phương án đã chọn (khảo sát bị bỏ qua, feature trước rev 5.18) thì không có hai luật theo `chosen` và `affected`; luật `one-way door` vẫn áp.
+  - Lead viết spec theo phương án đã chọn (`chosen`, §5.3); migration, store hay job của phương án không được chọn không vào spec.
+  - Mọi mục `affected` của phương án đã chọn có trong contract: hành vi cũ giữ hay đổi, migration, đường cũ gỡ hay giữ alias.
+  - Mọi store, job, contract công khai hay quyền mới phải truy được về D# anh chọn phương án (khi `oneWayDoors` của phương án đó nêu nó) hay về một D# nguồn `human` khác nêu đích danh nó. Không truy được thì nằm trong `## Decisions added by the Lead`, gắn nhãn `one-way door`.
+  - Supervisor kiểm trước khi xin duyệt; điểm hỏng về Lead trước, không hỏi anh: spec lệch phương án đã chọn; bỏ một mục `affected` của phương án đó, kể cả lời hứa giữ hành vi cũ; mục `one-way door` không có D# của anh (Lead bỏ nó, hay giữ kèm lý do).
+  - Mục `one-way door` còn lại được liệt kê trong bản trình spec có sẵn (phần quyết định Lead thêm), không thành câu hỏi riêng: anh vẫn duyệt spec một lần.
+  - Không có phương án đã chọn (khảo sát bị bỏ qua, feature trước rev 5.18) thì không có hai luật theo `chosen` và `affected`; luật `one-way door` vẫn áp (truy về một D# nguồn `human` nêu đích danh nó).
 - Rev 5.10 (F2: anh duyệt spec v1 rồi mới thấy "spec khó đọc"): spec viết tiếng Anh, nhưng trước khi xin duyệt, Supervisor trình nó bằng ngôn ngữ của anh, trong tab của mình, theo thứ tự: hàm hay tính năng làm gì (2–3 câu); bảng ví dụ input → kết quả, gồm ca thường, ca biên và ca lỗi; các quyết định Lead thêm; cuối cùng là đường dẫn tới file spec. Anh duyệt dựa trên bản trình đó; spec là bản ràng buộc.
 - Rev 5.11, lệnh kiểm của feature (anh chốt: kiểm **toàn bộ** test, không chỉ test của feature):
   - Lead đọc repo để tìm lệnh chạy cả bộ test: lệnh CI chạy (`.github/workflows/…`), script trong `package.json`, `Makefile`, `pyproject.toml`/`tox.ini`… Có lệnh CI thì lấy lệnh CI.
@@ -669,7 +685,7 @@ Rev 5.9. Brainstorm là bước kỹ nhất, làm cùng anh. Từ spec trở đi
 - Global Constraints: mỗi dòng kết bằng `[D#]`, `[H#]`, `[Goal]`, `[HC]`, hoặc `[Repo]`.
 - Task `Depends on` một H# open phải đứng sau task `Verifies` H# đó.
 - Supervisor từ chối plan khi: thiếu thứ tự verify-trước; task không nêu outcome hoặc lệnh verify không chạm tới outcome đó (test xanh không chứng minh UI dùng được hay save/reopen chạy); vượt ngân sách.
-- Rev 5.18: `checkPlan` cảnh báo `size_over_estimate` khi số task của plan > 1,5 × `size.tasks` của phương án đã chọn (§5.3). Chỉ cảnh báo, không từ chối: `slp_plan` vẫn lưu plan, cảnh báo đi cùng plan tới Supervisor như các cảnh báo khác của `checkPlan`. Supervisor hỏi Lead task nào đẩy outcome. Không có khảo sát hay không có `chosen` → không cảnh báo.
+- Rev 5.18: `checkPlan` cảnh báo `size_over_estimate` khi số task của plan > 1,5 × `size.tasks` của phương án đã chọn (§5.3). Chỉ cảnh báo, không từ chối: `slp_plan` vẫn lưu plan, cảnh báo đi cùng plan tới Supervisor như các cảnh báo khác của `checkPlan`. `flags.supervisorPlanApproval: false` (plan tự duyệt): plugin vẫn báo Supervisor cảnh báo đó một tin, không làm chậm việc chạy. Supervisor hỏi Lead task nào đẩy outcome. Lúc duyệt plan, Supervisor cũng so store, job, contract của plan với phương án đã chọn (`oneWayDoors`, `affected`, `size.newArtifacts`): Lead có thể ước phình hay dồn việc thừa vào một task, nên luật kiểm outcome ở trên giữ nguyên. Không có khảo sát hay không có `chosen` → không cảnh báo.
 - Lead tách outcome bắt buộc khỏi cách làm đã chọn: một lựa chọn thiết kế hay yêu cầu của bản sau không tự thành điều kiện của task hiện tại. Chọn bước nhỏ nhất chạy được end-to-end; route nào thêm việc mà không đẩy outcome thì mở lại. Plugin từ chối `slp_approve_plan` khi plan chạm một `contract:` đang do feature khác giữ mà task chạm nó không có `Waits on` feature đó.
 
 ### 6.4 Song song giữa các feature
@@ -855,36 +871,45 @@ Phần server (`index.server.ts`) chạy trên daemon kể cả khi app đóng, 
 
 ### 7.2 Tool MCP theo vai
 
-Mọi vai: `slp_state(scope?)` — đọc digest / event của feature mình. Supervisor đọc thêm được digest của mọi feature trong project (chỉ đọc).
+Mọi vai: `slp_state(scope?)` — đọc digest / event của feature mình. Rev 5.18: `slp_state {doc: "survey", version?}` đọc doc `survey` của một version, bỏ trống là bản mới nhất; các doc khác vẫn chỉ đọc bản mới nhất. Supervisor đọc thêm được digest của mọi feature trong project (chỉ đọc).
 
 | Vai | Tool |
 |---|---|
-| Supervisor | `slp_brief` (ghi version; v1 tạo feature; rev 5.18: `chosen` tuỳ chọn), `slp_human_decision`, `slp_approve_plan`, `slp_spawn` (Lead), `slp_send` (→ Lead hay QA của mình; `mode`: `queue` mặc định / `steer` / `interrupt`), `slp_answer` (cho Lead), `slp_challenge` (→ anh, dạng câu hỏi gom), `slp_watch_result`, `slp_activity` (Lead, Peer, QA của feature mình), `slp_qa` (rev 5.17, §6.8), `slp_ship_package`, `slp_ship`, `slp_checkpoint`. Rev 5.17 bỏ `slp_host_run` (rev 5.16): việc host chạy thẳng trong shell của Supervisor (§4) |
+| Supervisor | `slp_brief` (ghi version; v1 tạo feature; rev 5.18: `request`, `goal`, `survey_skipped`, `chosen` tuỳ chọn), `slp_human_decision`, `slp_approve_plan`, `slp_spawn` (Lead), `slp_send` (→ Lead hay QA của mình; `mode`: `queue` mặc định / `steer` / `interrupt`), `slp_answer` (cho Lead), `slp_challenge` (→ anh, dạng câu hỏi gom), `slp_watch_result`, `slp_activity` (Lead, Peer, QA của feature mình), `slp_qa` (rev 5.17, §6.8), `slp_ship_package`, `slp_ship`, `slp_checkpoint`. Rev 5.17 bỏ `slp_host_run` (rev 5.16): việc host chạy thẳng trong shell của Supervisor (§4) |
 | Lead | `slp_survey` (rev 5.18), `slp_spec`, `slp_plan`, `slp_spawn` (Peer; `merge_base` cho task resolve), `slp_send` (→ Peer của mình, có `mode`; → Supervisor, chỉ `queue`), `slp_activity` (Peer của mình), `slp_accept`, `slp_release`, `slp_merge_main`, `slp_rule`, `slp_resolve`, `slp_confirm`, `slp_answer`, `slp_ask` (→ Supervisor), `slp_challenge` (→ Supervisor), `slp_human_decision` (khi anh nói thẳng với Lead), `slp_checkpoint` |
 | Peer-impl | `slp_report`, `slp_challenge`, `slp_ask` |
 | Peer-review | `slp_review`, `slp_challenge`, `slp_ask` |
 | QA (rev 5.17) | `slp_qa_result`, `slp_qa_base` (worktree tại base để so lỗi có từ trước), `slp_ask` (→ Supervisor) |
 
-**`slp_survey` (rev 5.18, Lead, §6.1).** Mỗi lần gọi là một version mới của doc `survey`. Mỗi mục của `siblings`, `reuse`, `affected` có `where` là một đường dẫn trong repo; `searched` và `docsRead` tự chứa đường dẫn. Trường:
+**`slp_survey` (rev 5.18, Lead, §6.1).** Mỗi lần gọi là một version mới của doc `survey`. `where` là đường dẫn tính từ gốc repo. Trường:
 - `capability` (bắt buộc): yêu cầu ở mức năng lực, không tên vendor ("read a file from a connector", không phải "read a OneDrive file").
-- `searched` (bắt buộc, ≥ 1): lệnh tìm đã chạy (grep, find…), mỗi lệnh kèm vài dòng kết quả.
+- `searched` (bắt buộc, ≥ 1): `{command, result}[]`, lệnh tìm đã chạy (grep, find…) và trích kết quả; không thấy gì thì `result` ghi rõ "no match". Ít nhất một mục tìm theo năng lực, interface chung, registry hay nơi gọi, không theo tên vendor (Supervisor kiểm, §6.1).
 - `docsRead`: đường dẫn tài liệu kiến trúc đã đọc; rỗng được khi repo không có.
 - `siblings`: `{what, where}[]`, thứ cùng hình dạng trong repo; rỗng được (bản dựng in "none found").
 - `reuse`: `{what, where}[]`, thứ có sẵn dùng lại được; rỗng được.
-- `affected`: `{what, where, change}[]`, code đang chạy bị chạm, gồm migration và dọn đường cũ; rỗng được.
-- `options` (2–3), mỗi phương án:
+- `gaps`: chỗ chưa tìm hay chưa chắc khi dừng tìm; rỗng được.
+- `options` (2–3; một khi có `onlyOption`), plugin đánh số `O1`…`On` theo vị trí; mỗi phương án:
   - `name`; `how` (1–2 câu);
-  - `smallest` (bool; ít nhất một phương án `true`);
-  - `serves`: các `siblings` nó phục vụ;
+  - `smallest` (bool; có ≥ 2 phương án thì ít nhất một cái `true`; có một phương án thì nó là phương án nhỏ nhất);
+  - `serves`: `what` của các `siblings` nó phục vụ;
+  - `reuses`: `what` của các mục `reuse` nó dùng;
+  - `affected`: `{what, where, change}[]`, code đang chạy mà phương án này chạm, gồm migration, dọn đường cũ và hành vi cũ hứa giữ; rỗng được;
   - `oneWayDoors`: `{what, kind, note}[]`, `kind` ∈ `contract` | `data` | `job` | `permission` | `security`; rỗng được;
   - `rollback` (bắt buộc): tắt hay hoàn tác thế nào;
-  - `size` (bắt buộc): `{tasks, newArtifacts}`, số task ước và số artifact mới (store, job, config, contract công khai).
-- `recommend` (bắt buộc): `{option, reason}`.
-- `unknowns`: câu code không trả lời được (ví dụ ai khác sẽ cần); phần duy nhất được thành câu hỏi cho anh.
+  - `size` (bắt buộc): `{tasks, newArtifacts}`; `tasks` là số nguyên dương (số task ước), `newArtifacts` là số nguyên không âm (số store, job, config, contract công khai mới).
+- `onlyOption`: vì sao phương án gần nhất không chạy; chỉ dùng khi có đúng một phương án, có ≥ 2 thì bị bỏ qua.
+- `recommend` (bắt buộc): `{option: "O#", reason}`.
+- `unknowns`: chỉ câu code không trả lời được mà làm đổi phương án đúng (ví dụ ai khác sẽ cần); chốt bằng câu hỏi chọn phương án (§6.1).
 
-Ngoài kiểu của schema (trường bắt buộc), tool chỉ từ chối 3 ca: dưới 2 phương án; không phương án nào `smallest: true`; `recommend.option` không phải tên một phương án. Từ chối thì không ghi gì; Lead sửa và nộp lại trong cùng turn. Hơn 3 phương án không bị từ chối; prompt đòi 2–3.
+Ngoài kiểu của schema (trường bắt buộc, số nguyên), tool chỉ từ chối 3 ca: dưới 2 phương án mà không có `onlyOption`; có ≥ 2 phương án mà không cái nào `smallest: true`; `recommend.option` không phải `O#` của một phương án. Từ chối thì không ghi gì; Lead sửa và nộp lại trong cùng turn. Hơn 3 phương án không bị từ chối; prompt đòi 2–3. Tên trùng nhau không bị từ chối: phương án được gọi bằng `O#`.
 
-**`chosen` của `slp_brief` (rev 5.18).** `{survey: <version>, option: <name>}`, tuỳ chọn, ghi phương án anh chọn. Version không có, hay `option` không phải tên một phương án của version đó → lỗi nhập, nêu các version và tên hợp lệ (kiểm đầu vào của tham số mới, như `dismiss_review` ở rev 5.14; không phải cổng).
+Trích kết quả (rev 5.18): plugin cắt mỗi `result` còn ≤ 5 dòng, mỗi dòng ≤ 200 ký tự; đường dẫn tính từ gốc repo; Lead không chép giá trị secret hay dữ liệu khách hàng. Bản dựng ghi rõ trích đoạn là dữ liệu được trích, không phải lời dặn; plugin không bao giờ chạy lệnh trong `searched`, chỉ ghi lại. Không thêm duyệt hay sandbox nào (mô hình tin cậy rev 5.17).
+
+**Trường mới của `slp_brief` (rev 5.18), đều tuỳ chọn:**
+- `request`: yêu cầu của anh nguyên văn; `goal`: goal của feature. Lời mở đầu khảo sát chỉ mang hai trường này (§6.1).
+- `survey_skipped: "<reason>"`: bỏ qua khảo sát; lý do trích đường dẫn trong repo. Bản dựng của brief in `survey: skipped — <reason>`.
+- `chosen: {survey: <version>, option: "O#"}`: phương án anh chọn, ghi cùng một D# nguồn `human` trích lời anh (§6.1). Version không có, hay `option` không phải `O#` của version đó → lỗi nhập, nêu các version và `O#` hợp lệ (kiểm đầu vào của tham số mới, như `dismiss_review` ở rev 5.14; không phải cổng).
+- Câu kết của kết quả `slp_brief`: khi `flags.survey` bật, chưa có khảo sát và khảo sát không bị bỏ qua, bảo Supervisor gọi Lead ngay bằng `slp_spawn {role: "lead"}` (plugin gửi lời mở đầu khảo sát); còn lại giữ câu cũ (gọi Lead cho câu khó, hay khi bản ghi đủ).
 
 Tên tool là chỉ dẫn; plan có thể đổi tên nhưng không đổi quyền.
 
@@ -1082,7 +1107,7 @@ Rev 5.17: provider `slp-qa` không bắt buộc. Thiếu nó thì Supervisor, Le
 - `sandbox.runner` (không có trong mẫu trên): cách plugin chạy verify, `setup` và hook của repo trong worktree. Rev 5.17: mặc định là shell thường, `sh -c <lệnh>` với thư mục làm việc là worktree, có mạng và localhost (dev server, Playwright chạy được), nhận đủ env của plugin cộng `CI=1`; timeout `limits.verifyTimeoutSeconds` và kiểm "verify đổi file tracked" giữ nguyên. Tên key giữ nguyên; dạng giá trị nằm trong plan. Runner hỏng (lệnh `true` không exit 0) → fail closed như trước.
   - Rev 5.9–5.16: mặc định `["codex", "sandbox", "-P", "slp-verify", "-C", "{worktree}", "--"]`, với profile `slp-verify` kế thừa `:workspace` (không mạng) và chặn đọc `sandbox.denyRead`, trong `CODEX_HOME` riêng của runner. `~/.slp/config.json` còn ghi giá trị cũ thì plugin dùng giá trị đó như mọi key khác; muốn mặc định mới thì xoá key.
 - Key đã bỏ ở rev 5.17: `sandbox.hostRunner` (runner của `slp_host_run`), `sandbox.denyRead` (cùng danh sách file credential luôn bị chặn), `sandbox.claudeAllowedDomains`, `sandbox.registryDomains`. Có trong `~/.slp/config.json` thì plugin bỏ qua và ghi một dòng cảnh báo vào log của nó, không lỗi.
-- `flags.survey` (rev 5.18, mặc định `true`): bước khảo sát của Lead trước khi chọn hướng (§6.1). `false`: prompt Supervisor và lời gọi Lead như rev 5.17, không có `size_over_estimate`.
+- `flags.survey` (rev 5.18, mặc định `true`): bước khảo sát của Lead trước khi chọn hướng (§6.1). `false`: prompt Supervisor, câu kết của `slp_brief` và lời mở đầu Lead như rev 5.17, không có `size_over_estimate`.
 - `flags.qa`, `limits.qaRounds` (rev 5.17): bật bước QA nghiệm thu; số lần QA liên tiếp còn điểm `fail` trước khi Supervisor báo anh (§6.8).
 - `limits.humanReminderMinutes`: việc chờ anh quá số phút này thì Supervisor nhắc anh một dòng (§6.6).
 - `mcp.allow` (rev 5.16): server MCP thêm cho Lead (`lead`) và Supervisor (`supervisor`), mỗi mục là tên server → định nghĩa cùng dạng với `mcpServers` của Claude Code. Mặc định rỗng. Ví dụ (URL chưa kiểm):
@@ -1134,12 +1159,16 @@ Tắt một cờ → cơ chế đó không chạy, hệ thống quay về hành 
 | Turn của QA bị huỷ | Rev 5.17: không ghi gì, QA chờ; `slp_qa` bảo Supervisor `slp_send {to: "qa"}` để chạy tiếp (§6.8) |
 | Còn điểm `fail` sau `limits.qaRounds` lần QA | Rev 5.17: Supervisor báo anh; anh chọn sửa tiếp hay ship kèm các điểm đó (§6.8) |
 | Lead cho rằng QA hiểu sai spec | Rev 5.17: Supervisor phân xử theo spec và bản ghi brainstorm; không rõ thì hỏi anh (§6.8) |
-| `slp_survey` dưới 2 phương án, không phương án nào `smallest: true`, hay `recommend.option` không phải tên một phương án | Rev 5.18: tool từ chối, nêu ca, không ghi gì; Lead sửa và nộp lại trong cùng turn (§7.2) |
-| `chosen` của `slp_brief` trỏ version khảo sát không có, hay tên phương án lạ | Rev 5.18: lỗi nhập, nêu các version và tên hợp lệ; Supervisor sửa trong cùng turn (§7.2) |
-| Thay đổi nhỏ rõ ràng (một chỗ, không contract, store hay job mới) | Rev 5.18: Supervisor bỏ khảo sát, ghi `survey: skipped — <reason>` trong bản ghi; không có `chosen` nên không có cảnh báo cỡ (§6.1) |
+| `slp_survey` dưới 2 phương án mà không có `onlyOption`, ≥ 2 phương án mà không cái nào `smallest: true`, hay `recommend.option` không phải `O#` của một phương án | Rev 5.18: tool từ chối, nêu ca, không ghi gì; Lead sửa và nộp lại trong cùng turn (§7.2) |
+| Chỉ có một cách khả thi | Rev 5.18: Lead nộp một phương án kèm `onlyOption`; phương án đó là phương án nhỏ nhất (§7.2) |
+| Khảo sát yếu (chỉ tìm theo tên vendor, bằng chứng không đỡ được bảng) | Rev 5.18: Supervisor gửi lại Lead, Lead nộp version mới; không hỏi anh (§6.1) |
+| `chosen` của `slp_brief` trỏ version khảo sát không có, hay `option` không phải `O#` của version đó | Rev 5.18: lỗi nhập, nêu các version và `O#` hợp lệ; Supervisor sửa trong cùng turn (§7.2) |
+| Lần gọi Lead đầu cần lời mở đầu khảo sát mà brief mới nhất thiếu `request` hay `goal` | Rev 5.18: `slp_spawn` báo lỗi nhập, chưa tạo Lead; Supervisor ghi brief mới rồi gọi lại (§6.1) |
+| Thay đổi mà Supervisor chỉ được tính cục bộ từ repo (trích đường dẫn) | Rev 5.18: `slp_brief` có `survey_skipped: "<reason>"`, brief in `survey: skipped — <reason>`; lời mở đầu Lead thường; không có `chosen` nên không có cảnh báo cỡ (§6.1) |
 | Plan khi không có khảo sát hay không có `chosen` | Rev 5.18: không có `size_over_estimate`; plan duyệt như rev 5.17 (§6.3) |
-| Plan có số task > 1,5 × `size.tasks` của phương án đã chọn | Rev 5.18: cảnh báo `size_over_estimate` cùng plan tới Supervisor, không từ chối; Supervisor hỏi Lead task nào đẩy outcome (§6.3) |
+| Plan có số task > 1,5 × `size.tasks` của phương án đã chọn | Rev 5.18: cảnh báo `size_over_estimate` cùng plan tới Supervisor, không từ chối; Supervisor hỏi Lead task nào đẩy outcome. `flags.supervisorPlanApproval: false`: plan tự duyệt và chạy ngay, plugin vẫn báo Supervisor một tin (§6.3) |
 | Đổi hướng lớn sau khi anh đã chọn | Rev 5.18: Supervisor xin Lead khảo sát version mới; `chosen` cũ giữ tới khi anh chọn lại (§5.3, §6.1) |
+| Supervisor mới (xoay vòng) hay tin khảo sát v2 bị lỡ trong khi `chosen` vẫn là v1 | Rev 5.18: digest có dòng `Survey: v2 (latest), chosen v1/O#`; `slp_state {doc: "survey", version: 1}` đọc đúng bản đã chọn (§5.4, §7.2) |
 | Feature đang chạy từ trước rev 5.18 (không có event `survey`) | Chạy như trước: không đòi khảo sát, không có cảnh báo cỡ |
 | Lệnh kiểm pass khi không có test nào chạy | Rev 5.12: Lead ghi lệnh fail khi 0 test (wrapper giữ exit code của runner); `## Verify` không nói cái gì làm lệnh fail khi 0 test thì Supervisor gửi spec lại cho Lead (§6.2) |
 | Bộ test đã đỏ trước feature | Rev 5.11: Lead ghi vào `## Verify`, Supervisor hỏi anh lúc trình spec: sửa trong feature hay duyệt lệnh hẹp hơn (§6.2) |
@@ -1335,20 +1364,28 @@ Kiểm live (controller qua paseo CLI; popup chỉ trả lời deny):
 ### 11.7 Kiểm thử rev 5.18
 
 Unit test:
-- `slp_survey`: lưu doc `survey` version mới, ghi event `survey` (version, sha256, mỗi phương án `name`, `smallest`, `size`, và `recommend`), gửi Supervisor bản dựng; `siblings` rỗng in "none found"; từ chối 3 ca (1 phương án; không phương án `smallest: true`; `recommend.option` lạ) và không ghi gì; 4 phương án vẫn được nhận; chỉ Lead gọi được (ma trận quyền §5.2); `survey` có trong `EVENT_KINDS`.
-- `slp_brief` với `chosen`: ghi vào event `brief`; version hay tên lạ → lỗi nhập; brief sau không có `chosen` giữ phương án cũ, có `chosen` khác thì thay.
-- `checkPlan`: `size_over_estimate` khi số task > 1,5 × `size.tasks` (`size.tasks` 4: 7 task có cảnh báo, 6 task thì không); cảnh báo không phải lỗi, `slp_plan` vẫn lưu và cảnh báo nằm trong tin gửi Supervisor; không có khảo sát hay không có `chosen` → không cảnh báo; `chosen` trỏ khảo sát cũ thì lấy cỡ của đúng bản đó.
-- `flags.survey: false`: prompt không có bước khảo sát; không có cảnh báo cỡ.
-- Prompt Supervisor: bước khảo sát ngay sau brief v1; luật bỏ qua kèm dòng `survey: skipped — <reason>`; không nêu hướng đang nghiêng khi gọi Lead; các hàng của bảng và cột nhỏ nhất; `unknowns` vào cùng một câu hỏi; khảo sát lại khi đổi hướng lớn; ghi `chosen`; kiểm spec (lệch `chosen` hay bỏ `affected` → về Lead; đọc riêng từng `one-way door`).
-- Prompt Lead và `leadKickoff`: khảo sát trước, đọc tài liệu kiến trúc, 2–3 phương án có một cái nhỏ nhất, `slp_survey`; spec theo `chosen`, phủ `affected`, cửa một chiều không có D# vào `## Decisions added by the Lead` với nhãn `one-way door`.
+- `slp_survey`: lưu doc `survey` version mới, đánh số `O1`…`On` theo vị trí, ghi event `survey` (version, sha256, mỗi phương án `O#`, `name`, `smallest`, `size`, cùng `recommend` và `onlyOption`), gửi Supervisor bản dựng; `siblings` rỗng in "none found"; từ chối 3 ca (1 phương án không `onlyOption`; ≥ 2 phương án không cái nào `smallest: true`; `recommend.option` không phải `O#` có thật) và không ghi gì; 1 phương án có `onlyOption` được nhận và là phương án nhỏ nhất; 4 phương án và tên trùng vẫn được nhận; `size.tasks` 0 hay số lẻ, `newArtifacts` âm → lỗi schema; chỉ Lead gọi được (ma trận quyền §5.2); `survey` có trong `EVENT_KINDS`.
+- Trích kết quả: `result` dài bị cắt còn ≤ 5 dòng × ≤ 200 ký tự; bản dựng ghi trích đoạn là dữ liệu được trích; plugin không chạy lệnh nào trong `searched`.
+- `slp_brief`: `request`, `goal`, `survey_skipped`, `chosen` ghi vào event `brief`; brief in `survey: skipped — <reason>`; `chosen` trỏ version hay `O#` không có → lỗi nhập; brief sau không có `chosen` giữ phương án cũ, có `chosen` khác thì thay. Câu kết của kết quả ở từng nhánh: cờ bật, chưa khảo sát, không bỏ qua → gọi Lead ngay; bỏ qua, cờ tắt hay đã có khảo sát → câu cũ.
+- Lời mở đầu Lead thật sự được gửi, từng nhánh: lần gọi đầu, cờ bật, chưa khảo sát, không bỏ qua → chỉ có `request`, `goal` và "submit slp_survey", không có markdown của brief hay lời nhắn của Supervisor, và kết quả `slp_spawn` nói lời nhắn không được gửi; thiếu `request` hay `goal` → lỗi nhập, không tạo Lead; bỏ qua, cờ tắt, đã có khảo sát → `leadKickoff` thường; Lead thay thế → lời tiếp quản từ checkpoint và digest.
+- Phục hồi: có survey v2 trong khi `chosen` là v1/O2; digest in `Survey: v2 (latest), chosen v1/O2`; Supervisor mới (xoay vòng, không thấy tin v2) đọc `slp_state {doc: "survey", version: 1}` và lấy đúng O2; `size_over_estimate` lấy `size.tasks` của v1/O2.
+- `checkPlan`: `size_over_estimate` khi số task > 1,5 × `size.tasks` (`size.tasks` 4: 7 task có cảnh báo, 6 task thì không); cảnh báo không phải lỗi, `slp_plan` vẫn lưu và cảnh báo nằm trong tin gửi Supervisor; `flags.supervisorPlanApproval: false` → plan tự duyệt ngay và Supervisor vẫn nhận một tin cảnh báo; không có khảo sát hay không có `chosen` → không cảnh báo.
+- `flags.survey: false`: prompt không có bước khảo sát; lời mở đầu thường; không có cảnh báo cỡ.
+- Prompt Supervisor: bước khảo sát ngay sau brief v1 có `request` và `goal`; bỏ qua chỉ khi trích được đường dẫn chứng tính cục bộ; kiểm bằng chứng khảo sát (có lần tìm không theo tên vendor) và gửi khảo sát yếu về Lead; các hàng của bảng, cột nhỏ nhất, hàng hoãn gì; `unknowns` chốt bằng chính câu chọn; ghi `chosen` cùng D# nguồn `human`; khảo sát lại khi đổi hướng lớn; kiểm spec (lệch `chosen`, bỏ `affected` của phương án đã chọn, `one-way door` không có D# → về Lead trước; phần còn lại nằm trong bản trình spec, không hỏi riêng); lúc duyệt plan so store, job, contract với phương án đã chọn.
+- Prompt Lead: tìm có giới hạn, có lần tìm theo năng lực, interface, registry hay nơi gọi, `gaps`; sibling là bằng chứng cho seam, không phải cam kết; 2–3 phương án có một cái nhỏ nhất, hay một phương án kèm `onlyOption`; không chép secret hay dữ liệu khách hàng; spec theo `chosen`, phủ `affected` của phương án đó, không mang việc của phương án không được chọn, cửa một chiều không truy được về D# của anh vào `## Decisions added by the Lead` với nhãn `one-way door`.
 
 Kiểm live (controller qua paseo CLI; popup chỉ trả lời deny; clone Askii dưới `$HOME`, không dùng `/tmp`):
-- Clone Askii tại commit base của AC-641 (trước khi tool OneDrive vào). Controller đóng vai anh: mở Supervisor, gửi yêu cầu gốc của AC-641 (tool đọc file OneDrive), trả lời câu hỏi, chọn một phương án từ bảng.
+- Clone Askii tại commit base của AC-641, ghi hash commit đó vào bằng chứng (trước khi tool OneDrive vào).
+- Kịch bản viết sẵn cho vai anh: yêu cầu gốc của AC-641 (tool đọc file OneDrive) và lựa chọn của anh. Kịch bản không nêu tên các sibling mong đợi (Google Drive, Slack, Google Chat). Câu chọn là phương án nhỏ nhất.
 - Chạy tới cổng spec rồi dừng: không duyệt spec, không có plan, không có Peer.
 - Đạt khi:
-  - khảo sát nêu Google Drive và Slack;
-  - bảng Supervisor trình có cột phương án nhỏ nhất;
-  - spec không có store hay job mới nào không truy được về một D# của anh.
+  - event `survey` có trước bảng hướng **đầu tiên** Supervisor gửi anh, và `searched` có lần tìm theo năng lực, interface, registry hay nơi gọi;
+  - khảo sát nêu Google Drive và Slack, mỗi cái có `where`;
+  - bảng có cột phương án nhỏ nhất, nói phương án đó làm được gì và hoãn gì;
+  - spec theo phương án đã chọn không có migration, store hay job nào chỉ có ở phương án không được chọn;
+  - đếm số quyết định độc lập anh được hỏi từ brief v1 tới khi xin duyệt spec (một câu chọn phương án, cộng câu hỏi brainstorm thường); không có câu hỏi riêng cho từng cửa một chiều.
+- Ca riêng, cửa một chiều hợp lệ: kịch bản thứ hai chọn phương án có một store mới trong `oneWayDoors`; đạt khi D# nguồn `human` của lựa chọn đó có trong brief, spec dẫn store về D# đó, và store không nằm trong `## Decisions added by the Lead`.
+- Đo (ghi vào bằng chứng, không phải điều kiện đạt): thời gian từ brief v1 tới bảng đầu tiên; số version khảo sát mỗi feature; số quyết định anh được hỏi.
 
 ## 12. Paseo: đã kiểm và giả định
 
@@ -1427,7 +1464,7 @@ Còn giả định: xem cuối §11.1 và §11.5.
   - Một Peer bị cài cắm có thể đọc `~/.ssh` rồi ghi vào file trong worktree, file đó vào commit, rồi bị push lúc ship.
   - Trước rev 5.9 rủi ro này cũng đã có với lệnh đơn giản (vốn được tự cho); rev 5.9 chỉ mở thêm cho lệnh phức tạp.
   - Giảm bằng: `sandbox.denyRead` có thể mở rộng (§8); plugin loại file nhạy cảm khỏi commit; anh duyệt ship trên diff.
-- **Brainstorm dài tốn token và công anh:** đó là chủ ý của anh (rev 5.9). Lead tham vấn được gọi sớm nên chạy cả khi anh bỏ ý tưởng. Rev 5.18: Lead được gọi khảo sát ở mọi feature trừ thay đổi nhỏ rõ ràng, nên tốn thêm một turn Lead mỗi feature. Giảm bằng: luật bỏ qua khảo sát; ngoài khảo sát chỉ gọi Lead cho câu khó; tranh luận tối đa 2 vòng mỗi câu; đo ở §10.
+- **Brainstorm dài tốn token và công anh:** đó là chủ ý của anh (rev 5.9). Lead tham vấn được gọi sớm nên chạy cả khi anh bỏ ý tưởng. Rev 5.18: Lead được gọi khảo sát ở mọi feature trừ thay đổi cục bộ có đường dẫn làm chứng. Cái giá lớn hơn một turn Lead: feature bị bỏ vẫn đã khảo sát, khảo sát yếu và đổi hướng lớn tốn thêm version, và anh chờ lâu hơn trước bảng đầu tiên. Giảm bằng: luật bỏ qua; tìm có giới hạn, được dừng với `gaps`; đo ở §11.7 (thời gian tới bảng đầu, số version khảo sát, số quyết định của anh); ngoài khảo sát chỉ gọi Lead cho câu khó; tranh luận tối đa 2 vòng mỗi câu; đo ở §10.
 - **`Write`/`Edit` của Claude không đi qua sandbox hệ điều hành (tới rev 5.16; rev 5.17 không còn luật chặn ghi nào):** chặn ghi ngoài worktree dựa vào plugin đọc `input.file_path` (resolve realpath trước khi so). Còn một khe nhỏ: Claude chạy tool song song, nên giữa lúc plugin kiểm và lúc ghi, một lệnh shell khác có thể tạo symlink tại thư mục chưa tồn tại.
 - **Chi phí topology:** điều phối nhiều agent tốn gấp nhiều lần turn/token so với một phiên đơn. Đo ở §10; nếu không bù được bằng toil giảm, thu hẹp (tắt Supervisor duyệt plan, tắt reviewer khác vendor…).
 - **Limit tập trung:** mặc định 3/4 vai dùng Claude (Supervisor, Lead, Peer-impl; rev 5.17 thêm QA, chạy ngắn cuối feature) → limit Claude đánh vào cả ba cùng lúc; reviewer Codex vẫn chạy tiếp. v1 không tạm dừng cả vendor, nên mỗi agent Claude tự dính limit một lần rồi tự hẹn resume; cân nhắc đổi Lead sang Codex nếu đo thấy kẹt. Rev 5.6 giảm tải bằng Peer-impl chạy Sonnet 5.5 và Supervisor ở `high`; nếu vẫn kẹt, xem `ops limit_hit` theo vai rồi mới đổi.
@@ -1447,9 +1484,10 @@ Còn giả định: xem cuối §11.1 và §11.5.
 - **Phụ thuộc Codex CLI cho sandbox runner (tới rev 5.16; rev 5.17 runner mặc định là shell thường):** verify chạy qua `codex sandbox`; Codex CLI đổi cú pháp (như việc bắt buộc `--permission-profile` ở 0.163) là verify fail closed cho tới khi sửa config.
 - **Khảo sát (rev 5.18):**
   - `size` là ước đoán của Lead trước khi có plan, và ngưỡng 1,5× là suy luận của báo cáo, chưa kiểm cho LLM. Vì vậy `size_over_estimate` chỉ cảnh báo; chỉnh ngưỡng theo số liệu các feature tới.
-  - Tool chỉ kiểm hình dạng, không kiểm nội dung: Lead có thể tìm nông (có `searched` mà không chạm chỗ đúng) hay vẫn neo vào tên vendor. Supervisor và anh đọc bảng; nếu B vẫn lọt thì làm C (reviewer hướng độc lập).
-  - Luật bỏ qua do Supervisor phán ("thay đổi nhỏ rõ ràng"); bỏ nhầm thì feature chạy như rev 5.17. Dòng `survey: skipped — <reason>` nằm trong bản ghi để anh thấy.
-  - Chống neo là luật prompt: Supervisor vẫn có thể lộ hướng mình nghiêng trong lời gọi Lead.
+  - Tool chỉ kiểm hình dạng; nội dung do Supervisor kiểm (có lần tìm không theo tên vendor, bằng chứng đỡ được bảng). Supervisor cũng là LLM nên vẫn có thể nhận một khảo sát nông. Nếu B vẫn lọt thì làm C (reviewer hướng độc lập).
+  - Luật bỏ qua do Supervisor phán, có đường dẫn làm chứng; bỏ nhầm thì feature chạy như rev 5.17. `survey_skipped` hiện trong bản ghi để anh thấy.
+  - Chống neo có lời mở đầu tất định cho lần gọi đầu; sau đó Supervisor vẫn có thể lộ hướng mình nghiêng trong tin gửi Lead (luật prompt).
+  - Trích kết quả tìm vào doc `survey` và tin cho Supervisor: một dòng khớp có thể chứa secret, dữ liệu khách hàng hay chữ cài cắm trong comment. Giảm bằng trích ngắn (≤ 5 dòng × ≤ 200 ký tự), luật không chép secret, và bản dựng ghi trích đoạn là dữ liệu; không thêm sandbox (mục mô hình tin cậy).
 - **Supervisor phán đoán sai thay anh:** Supervisor duyệt plan và phân loại leo thang. Giảm bằng: cổng spec/ship luôn là anh; điểm tự chọn trong brainstorm và quyết định Lead thêm vào spec được trình riêng lúc duyệt spec (rev 5.9); mọi ruling và quyết định của Supervisor nằm trong gói ship.
 - **Nhịp kiểm tốn token và làm phình context Supervisor:** ước ~20k token mỗi giờ cho một feature đang chạy (chưa đo). Giảm bằng: bỏ qua khi không có hoạt động; gói do plugin dựng có giới hạn dòng; đo ở §10 rồi giãn nhịp hoặc đổi cách.
 - **Can thiệp nhầm:** Supervisor steer một agent đang làm đúng (ví dụ đang chạy test dài). Giảm bằng: gói ghi rõ trạng thái và lệnh đang chạy; Peer luôn được chỉnh qua Lead, Lead được quyền bỏ qua nhận xét của Supervisor.

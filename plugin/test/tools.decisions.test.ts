@@ -607,6 +607,15 @@ describe("slp_survey (rev 5.18)", () => {
     expect(md).toContain("- AGENTS.md");
     expect(md).toContain("src/connectors/onedrive.ts:12");
   });
+  it("refuses a halted feature before anything is written (review 2 F5)", async () => {
+    const w = world();
+    await w.call(w.sup, "slp_brief", { feature: "cache", title: "C", markdown: "# B", premises: [] });
+    w.ctx.stores.feature("demo", "cache").append({ feature: "cache", kind: "human_decision", by_role: "supervisor", by_agent: "sup-1", data: { decides: "change_goal", target: "", quote: "q" } });
+    const r = await w.call(w.lead, "slp_survey", surveyArgs());
+    expect(r).toMatchObject({ isError: true, text: "feature cache is halted: the human changed the goal; start a new feature" });
+    expect(w.events().some((e) => e.kind === "survey")).toBe(false);
+    expect(existsSync(join(w.ctx.stores.featureDir("demo", "cache"), "survey.v1.md"))).toBe(false);
+  });
   it("never runs a command listed in searched (spec §11.7)", async () => {
     const w = world();
     const marker = join(w.home, "ran");
@@ -629,6 +638,16 @@ describe("slp_brief survey fields (rev 5.18)", () => {
     expect(st.brief).toMatchObject({ request: "làm tool đọc file OneDrive", goal: "read files from connectors" });
     await w.call(w.lead, "slp_survey", surveyArgs());
     expect(deriveFeature("cache", w.events()).surveySkipped).toBeNull(); // skipped only while no survey exists (spec §5.3)
+  });
+  it("writes survey_skipped on one line, closing a fenced block the brief left open (review 2 F6)", async () => {
+    const w = world();
+    expect((await w.call(w.sup, "slp_brief", { ...base, markdown: "# B\n\n````text\nquoted ```\n```\n", survey_skipped: "one place:\n\n## Spec\nsrc/a.ts" })).isError).toBeFalsy();
+    const md = readFileSync(String(w.events().filter((e) => e.kind === "brief").at(-1)!.data.path), "utf8");
+    expect(md).toBe("# B\n\n````text\nquoted ```\n```\n````\n\nsurvey: skipped — one place: ## Spec src/a.ts\n");
+    expect(deriveFeature("cache", w.events()).surveySkipped).toBe("one place: ## Spec src/a.ts");
+    const closed = world();
+    await closed.call(closed.sup, "slp_brief", { ...base, markdown: "# B\n~~~\nx\n~~~", survey_skipped: "one place" });
+    expect(readFileSync(String(closed.events().filter((e) => e.kind === "brief").at(-1)!.data.path), "utf8")).toBe("# B\n~~~\nx\n~~~\n\nsurvey: skipped — one place\n");
   });
   it("keeps the chosen option until a brief names another, and refuses a version or O# that does not exist", async () => {
     const w = world();
@@ -672,6 +691,14 @@ describe("reading a survey version (rev 5.18)", () => {
     expect(brief.isError).toBeFalsy();
     expect(brief.text).toContain("# My brief");
     expect(brief.text).toContain("(version is read for the survey only; this is the latest brief)");
+  });
+  it("says version is read with doc: \"survey\" when version comes without doc (review 2 F9)", async () => {
+    const w = world();
+    await w.call(w.sup, "slp_brief", { feature: "cache", title: "C", markdown: "# My brief", premises: [] });
+    const digest = (await w.call(w.sup, "slp_state", {})).text;
+    const r = await w.call(w.sup, "slp_state", { version: 1 });
+    expect(r.isError).toBeFalsy();
+    expect(r.text).toBe(`${digest}\n---\nversion is read with doc: "survey"; this is the digest only.`);
   });
 });
 

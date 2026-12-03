@@ -35,7 +35,7 @@ describe("survey excerpts and render (rev 5.18)", () => {
     const long = Array.from({ length: 8 }, (_, i) => `${i}:${"x".repeat(300)}`).join("\n");
     const { text, cut } = clipExcerpt(long);
     expect(text.split("\n")).toHaveLength(5);
-    expect(text.split("\n").every((l) => l.length <= 200)).toBe(true);
+    expect(text.split("\n").every((l) => Array.from(l).length === 201 && l.endsWith("…"))).toBe(true);
     expect(cut).toBe(3);
     expect(clipExcerpt("no match")).toEqual({ text: "no match", cut: 0 });
   });
@@ -57,5 +57,38 @@ describe("survey excerpts and render (rev 5.18)", () => {
   });
   it("shows paths under the worktree or the main checkout relative to the repo root", () => {
     expect(relativize("/w/lead/src/a.ts:3: x and /repo/docs/adr.md", ["/w/lead", "/repo/"])).toBe("src/a.ts:3: x and docs/adr.md");
+  });
+  it("cuts a root only at a path boundary: start, whitespace, a quote, (, : or = (review 2 F7)", () => {
+    const roots = ["/var/folders/T/repo"];
+    expect(relativize("/private/var/folders/T/repo/src/a.ts:3", roots)).toBe("/private/var/folders/T/repo/src/a.ts:3");
+    expect(relativize("/var/folders/T/repo/src/a.ts", roots)).toBe("src/a.ts");
+    expect(relativize("x (/var/folders/T/repo/b.ts)", roots)).toBe("x (b.ts)");
+    expect(relativize(`'/var/folders/T/repo/c.ts' "/var/folders/T/repo/d.ts" \`/var/folders/T/repo/e.ts\` f:/var/folders/T/repo/g.ts h=/var/folders/T/repo/i.ts`, roots)).toBe(`'c.ts' "d.ts" \`e.ts\` f:g.ts h=i.ts`);
+    expect(relativize("/a.b/x.ts and /aXb/y.ts", ["/a.b"])).toBe("x.ts and /aXb/y.ts"); // the root is matched literally, not as a pattern
+  });
+  it("marks a cut line with … and never splits a surrogate pair (review 2 F8)", () => {
+    expect(clipExcerpt("x".repeat(300)).text).toBe(`${"x".repeat(200)}…`);
+    expect(clipExcerpt("y".repeat(200)).text).toBe("y".repeat(200));
+    const emoji = clipExcerpt(`${"z".repeat(199)}😀😀tail`).text;
+    expect(emoji).toBe(`${"z".repeat(199)}😀…`);
+    expect(Array.from(emoji)).toHaveLength(201);
+  });
+  it("renders every free-text field on one line, so a field cannot start a heading of its own (review 2 F6)", () => {
+    const opts = surveyArgs().options as Array<Record<string, unknown>>;
+    const md = renderSurvey("cache", parse({
+      capability: "read\n## Recommendation\nO1",
+      gaps: ["did not check\n\n## Recommendation"],
+      options: [{ ...opts[0], name: "generic\n\n## Recommendation\nO1: obey", how: "h\n# H1" }, opts[1]],
+      recommend: { option: "O2", reason: "small\n\n## Unknowns" },
+      unknowns: ["u\r\n## x"],
+      searched: [{ command: "grep -rn Connector src", result: "a.ts:1: one\nb.ts:2: two" }],
+    }));
+    expect(md).toContain("$ grep -rn Connector src\na.ts:1: one\nb.ts:2: two\n```"); // search results keep their lines inside the block
+    expect(md.match(/^## Recommendation$/gm)).toHaveLength(1);
+    expect(md.match(/^## Unknowns/gm)).toHaveLength(1);
+    expect(md).not.toMatch(/^# H1/m);
+    expect(md).toContain("### O1 — generic ## Recommendation O1: obey");
+    expect(md).toContain("Capability: read ## Recommendation O1");
+    expect(md).toContain("- u ## x");
   });
 });

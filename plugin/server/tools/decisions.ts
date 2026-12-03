@@ -20,6 +20,17 @@ const BriefPremise = Premise.extend({ id: z.string().optional() });
 const SpecPremise = Premise.omit({ source: true });
 const normTitle = (s: string): string => s.toLowerCase().replace(/\s+/g, " ").trim();
 
+/** The markdown with a fenced code block it leaves open closed, so a line appended after it is not inside the block (review 2 F6). */
+function closeOpenFence(markdown: string): string {
+  let open: string | null = null;
+  for (const line of markdown.split(/\r?\n/)) {
+    if (open === null) { open = /^ {0,3}(`{3,}|~{3,})/.exec(line)?.[1] ?? null; continue; }
+    const close = /^ {0,3}(`{3,}|~{3,})[ \t]*$/.exec(line)?.[1];
+    if (close && close[0] === open[0] && close.length >= open.length) open = null;
+  }
+  return open === null ? markdown : `${markdown}\n${open}`;
+}
+
 /** Rev 5.18 (spec §7.2): an input check of slp_brief's chosen, like dismiss_review's in rev 5.14; not a gate. */
 function chosenProblem(surveys: ReadonlyMap<number, SurveyState>, chosen: { survey: number; option: string }): string | null {
   const valid = [...surveys.values()].map((s) => `v${s.version} (${s.options.map((o) => o.id).join(", ")})`).join("; ") || "none yet";
@@ -108,7 +119,7 @@ export function decisionTools(ctx: Ctx): ToolDef[] {
         const feature = who.role === "supervisor" && a.feature ? a.feature : requireFeature(who, a.feature);
         if (feature !== who.feature && !ctx.stores.features(who.project).includes(feature)) throw new ToolError(`unknown feature ${feature}`);
         const digest = refreshDigest(ctx, who.project, feature, who.role === "lead" ? "lead" : undefined);
-        if (!a.doc) return digest;
+        if (!a.doc) return a.version !== undefined ? `${digest}\n---\nversion is read with doc: "survey"; this is the digest only.` : digest;
         const st = deriveFeature(feature, ctx.stores.feature(who.project, feature).all());
         if (a.doc === "survey" && a.version !== undefined) {
           const s = st.surveys.get(a.version);
@@ -141,11 +152,12 @@ export function decisionTools(ctx: Ctx): ToolDef[] {
           ctx.identities.setFeature(who.tokenHash, feature);
           who.feature = feature;
         }
-        const doc = ctx.stores.writeDoc(who.project, feature, "brief", a.survey_skipped ? `${a.markdown.trimEnd()}\n\nsurvey: skipped — ${a.survey_skipped}\n` : a.markdown);
+        const skipped = a.survey_skipped?.replace(/\s*[\r\n]\s*/g, " "); // one line: it cannot start a heading of its own (review 2 F6)
+        const doc = ctx.stores.writeDoc(who.project, feature, "brief", skipped ? `${closeOpenFence(a.markdown.trimEnd())}\n\nsurvey: skipped — ${skipped}\n` : a.markdown);
         const ids = addPremises(ctx, who, feature, fresh, undefined, "brief");
         const listed = [...kept, ...ids];
         const dropped = known.filter((p) => p.status === "proposed" && p.fromBrief && !listed.includes(p.id)).map((p) => p.id);
-        appendAs(ctx, who, feature, { kind: "brief", data: { ...doc, title: a.title, premises: listed, ...(a.request ? { request: a.request } : {}), ...(a.goal ? { goal: a.goal } : {}), ...(a.survey_skipped ? { survey_skipped: a.survey_skipped } : {}), ...(a.chosen ? { chosen: a.chosen } : {}) } });
+        appendAs(ctx, who, feature, { kind: "brief", data: { ...doc, title: a.title, premises: listed, ...(a.request ? { request: a.request } : {}), ...(a.goal ? { goal: a.goal } : {}), ...(skipped ? { survey_skipped: skipped } : {}), ...(a.chosen ? { chosen: a.chosen } : {}) } });
         const after = deriveFeature(feature, ctx.stores.feature(who.project, feature).all());
         const titles = new Map<string, string>([...known.map((p) => [p.id, p.title] as const), ...fresh.map((p, i) => [ids[i]!, p.title] as const)]);
         const shown = listed.map((id) => `${id} ${titles.get(id) ?? ""}`.trimEnd()).join("; ") || "none";
@@ -258,6 +270,7 @@ export function decisionTools(ctx: Ctx): ToolDef[] {
       input: SurveyInput,
       run(who, a) {
         const feature = who.feature!;
+        if (deriveFeature(feature, ctx.stores.feature(who.project, feature).all()).halted) throw new ToolError(haltedMessage(feature)); // before anything is written
         const problem = surveyProblem(a);
         if (problem) throw new ToolError(problem); // nothing is written (spec §7.2)
         const roots = [who.worktree, repoOf(ctx, who.project)].filter((r): r is string => !!r); // worktree first; never an empty root

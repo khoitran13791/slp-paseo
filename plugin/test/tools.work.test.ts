@@ -851,6 +851,14 @@ describe("slp_checkpoint", () => {
     expect(r.ctx.identities.byAgent(r.lead.agentId!)).toBeNull();
     expect(r.paseo.archived).toContain(r.lead.agentId);
   });
+  it("refuses a Lead with no recorded workspace before it writes the checkpoint file or event (review 2 F10)", async () => {
+    const r = await withLeadAndPlan();
+    const orphan = bound(r.ctx, { role: "lead", project: "demo", feature: "cache", task: null, worktree: r.lead.worktree, reviewCommit: null, parentAgentId: "sup-1" }, "lead-orphan");
+    const res = await r.call(orphan, "slp_checkpoint", { summary: "T1 next", pending_human: [], promises: [] });
+    expect(res).toMatchObject({ isError: true, text: expect.stringMatching(/no workspace recorded for this Lead/) });
+    expect(existsSync(join(r.ctx.stores.featureDir("demo", "cache"), "checkpoint-lead.md"))).toBe(false);
+    expect(r.events().some((e) => e.kind === "checkpoint")).toBe(false);
+  });
   it("rotates a Supervisor within its feature, in the project directory", async () => {
     const r = await withLeadAndPlan();
     expect((await r.call(r.sup, "slp_checkpoint", { summary: "waiting on T1", pending_human: ["ship later"], promises: [] })).text).toMatch(/replacement/);
@@ -1089,6 +1097,21 @@ describe("the digest withholds the premises from a survey-kickoff Lead (rev 5.18
     const after = (await r.call(lead, "slp_state", {})).text;
     expect(after).toContain(`D1 ${PREMISE} [supervisor]`);
     expect(after).not.toContain(WITHHELD);
+  });
+  it("shows a survey-kickoff Lead the premises again once a spec exists, with no survey (review 2 F2)", async () => {
+    const r = await ready();
+    const HYP = "OneDrive answers in under 2 s";
+    await r.call(r.sup, "slp_brief", { ...intake, premises: [{ kind: "hypothesis", title: HYP, verify_by: "time a read" }] });
+    await r.call(r.sup, "slp_spawn", { role: "lead", feature: "cache", prompt: "go" });
+    const lead = leadOf(r);
+    expect((await r.call(lead, "slp_state", {})).text).toContain(WITHHELD);
+    expect((await r.call(lead, "slp_spec", specArgs("# Spec\n## Premises\n- H1\n## Decisions added by the Lead\nNone."))).isError).toBeFalsy();
+    const saved = (await r.call(lead, "slp_state", {})).text;
+    expect(saved).not.toContain(WITHHELD);
+    expect(saved).toContain(`H1 ${HYP}`);
+    await r.human("spec ok");
+    expect((await r.call(r.sup, "slp_human_decision", { feature: "cache", decides: "approve_spec", quote: "spec ok" })).isError).toBeFalsy();
+    expect((await r.call(lead, "slp_state", {})).text).toContain(`Open hypotheses:\n- H1 ${HYP}`);
   });
   it("leaves a consult-kickoff Lead's slp_state the same as the Supervisor's", async () => {
     const r = await ready();

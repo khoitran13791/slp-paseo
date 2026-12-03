@@ -536,6 +536,7 @@ export function workTools(ctx: Ctx): ToolDef[] {
       roles: ["supervisor", "lead"],
       input: z.object({ summary: z.string().min(1), pending_human: z.array(z.string()).default([]), promises: z.array(z.string()).default([]) }),
       async run(who, a) {
+        if (who.role === "lead" && !who.workspaceId) throw new ToolError("no workspace recorded for this Lead; cannot rotate in place"); // before anything is written
         const feature = requireFeature(who, undefined);
         const body = `# Checkpoint (${who.role} · ${feature})\n\n## In progress\n${a.summary}\n\n## Waiting on the human\n${a.pending_human.map((x) => `- ${x}`).join("\n") || "- none"}\n\n## Promises made to the human\n${a.promises.map((x) => `- ${x}`).join("\n") || "- none"}\n`;
         const file = join(ctx.stores.featureDir(who.project, feature), `checkpoint-${who.role}.md`);
@@ -543,7 +544,6 @@ export function workTools(ctx: Ctx): ToolDef[] {
         writeFileSync(file, body, { mode: 0o600 });
         appendAs(ctx, who, feature, { kind: "checkpoint", data: { path: file } });
         const digest = refreshDigest(ctx, who.project, feature, who.role === "lead" ? "lead" : undefined);
-        if (who.role === "lead" && !who.workspaceId) throw new ToolError("no workspace recorded for this Lead; cannot rotate in place");
         const placement: Placement = who.role === "lead" ? { kind: "workspace", workspaceId: who.workspaceId! } : { kind: "dir", cwd: repoOf(ctx, who.project) };
         const { agentId } = await createAgent(ctx, who.role, { project: who.project, feature, task: null, placement, parent: who.parentAgentId, title: who.role === "lead" ? `[Lead] ${feature}` : `[Supervisor] ${feature}`, prompt: `[SLP] You take over the ${who.role} role for feature ${feature} from a previous agent.\n\n${body}\n\n## Current state\n${digest}` });
         ctx.identities.retire(who.tokenHash);

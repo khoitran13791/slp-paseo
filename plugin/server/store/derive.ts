@@ -68,9 +68,9 @@ export function chosenOption(st: FeatureState): SurveyOptionSummary | null {
   return st.surveys.get(st.chosen.survey)?.options.find((o) => o.id === st.chosen!.option) ?? null;
 }
 
-/** A survey is still expected: flag on, none recorded, not skipped (spec §6.1, §7.2). */
+/** A survey is still expected: flag on, none recorded, not skipped, no spec yet (spec §5.3, §6.1, §7.2). */
 export function surveyPending(st: FeatureState, on: boolean): boolean {
-  return on && !st.survey && st.surveySkipped === null;
+  return on && !st.survey && st.surveySkipped === null && !st.spec;
 }
 
 export function deriveFeature(slug: string, events: readonly SlpEvent[]): FeatureState {

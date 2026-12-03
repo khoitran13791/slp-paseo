@@ -33,6 +33,12 @@ describe("deriveFeature", () => {
     expect(surveyPending(deriveFeature("f", [brief({ survey_skipped: "one place" })]), true)).toBe(false);
     expect(surveyPending(deriveFeature("f", [brief({}), survey]), true)).toBe(false);
   });
+  it("expects no survey once a spec exists, even with none recorded and no skip (rev 5.18 review 2 F2)", () => {
+    const brief = ev("brief", { version: 1, sha256: "b", path: "p", request: "r", goal: "g" }, { by_role: "supervisor" });
+    const spec = ev("spec", { version: 1, sha256: "s", path: "spec.v1.md", premises: [] });
+    expect(surveyPending(deriveFeature("f", [brief]), true)).toBe(true);
+    expect(surveyPending(deriveFeature("f", [brief, spec]), true)).toBe(false);
+  });
   it("takes request and goal from the latest brief, chosen from the latest brief that has it, and drops the skip once a survey exists (rev 5.18)", () => {
     const brief = (data: Record<string, unknown>) => ev("brief", { version: 1, sha256: "b", path: "p", ...data }, { by_role: "supervisor" });
     const survey = ev("survey", { version: 1, sha256: "s", path: "s1", options: [{ id: "O1", name: "a", smallest: true, size: { tasks: 3, newArtifacts: 0 } }], recommend: { option: "O1", reason: "r" } });

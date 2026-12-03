@@ -8,7 +8,7 @@ import { optionSummaries, renderSurvey, SurveyInput, surveyProblem } from "../su
 import { exampleIds, sectionOf } from "../specSections";
 import type { Address } from "../router";
 import type { Role } from "../roles";
-import { chosenOption, deriveFeature, surveyPending, type FeatureState, type PlanTask, type PremiseState, type SurveyState } from "../store/derive";
+import { chosenOption, deriveFeature, surveyPending, taskDef, type FeatureState, type PlanTask, type PremiseState, type SurveyState } from "../store/derive";
 import { defineTool, ToolError } from "./define";
 
 const haltedMessage = (feature: string): string => `feature ${feature} is halted: the human changed the goal; start a new feature`;
@@ -24,7 +24,7 @@ const normTitle = (s: string): string => s.toLowerCase().replace(/\s+/g, " ").tr
 function closeOpenFence(markdown: string): string {
   let open: string | null = null;
   for (const line of markdown.split(/\r?\n/)) {
-    if (open === null) { open = /^ {0,3}(`{3,}|~{3,})/.exec(line)?.[1] ?? null; continue; }
+    if (open === null) { const m = /^ {0,3}(?:(`{3,})[^`]*|(~{3,}).*)$/.exec(line); open = m ? (m[1] ?? m[2]!) : null; continue; } // a backtick run with a backtick after it is inline code, not a fence
     const close = /^ {0,3}(`{3,}|~{3,})[ \t]*$/.exec(line)?.[1];
     if (close && close[0] === open[0] && close.length >= open.length) open = null;
   }
@@ -152,7 +152,7 @@ export function decisionTools(ctx: Ctx): ToolDef[] {
           ctx.identities.setFeature(who.tokenHash, feature);
           who.feature = feature;
         }
-        const skipped = a.survey_skipped?.replace(/\s*[\r\n]\s*/g, " "); // one line: it cannot start a heading of its own (review 2 F6)
+        const skipped = a.survey_skipped?.replace(/\s+/g, (m) => (/[\r\n]/.test(m) ? " " : m)); // one line: it cannot start a heading of its own (review 2 F6)
         const doc = ctx.stores.writeDoc(who.project, feature, "brief", skipped ? `${closeOpenFence(a.markdown.trimEnd())}\n\nsurvey: skipped — ${skipped}\n` : a.markdown);
         const ids = addPremises(ctx, who, feature, fresh, undefined, "brief");
         const listed = [...kept, ...ids];
@@ -293,7 +293,7 @@ export function decisionTools(ctx: Ctx): ToolDef[] {
         if (!st.spec?.approved) throw new ToolError("the spec is not approved by the human yet");
         const tasks = a.tasks as PlanTask[];
         const pick = ctx.config.flags.survey ? chosenOption(st) : null;
-        const issues = checkPlan(tasks, { premises: st.premises, others: otherFeatures(ctx, who.project, feature), modelsAllowed: ctx.config.models.allowed, heldBy: heldByOthers(ctx, who.project, feature), feature, waits: waitsOfOthers(ctx, who.project, feature), ...(pick ? { sizeEstimate: { tasks: pick.size.tasks, option: `v${st.chosen!.survey}/${pick.id}`, accepted: new Set([...st.tasks.values()].filter((t) => t.status === "accepted").map((t) => t.id)) } } : {}) });
+        const issues = checkPlan(tasks, { premises: st.premises, others: otherFeatures(ctx, who.project, feature), modelsAllowed: ctx.config.models.allowed, heldBy: heldByOthers(ctx, who.project, feature), feature, waits: waitsOfOthers(ctx, who.project, feature), ...(pick ? { sizeEstimate: { tasks: pick.size.tasks, option: `v${st.chosen!.survey}/${pick.id}`, accepted: new Set(tasks.filter((t) => { const old = st.tasks.get(t.id); return old?.status === "accepted" && JSON.stringify(taskDef(old)) === JSON.stringify(taskDef(t)); }).map((t) => t.id)) } } : {}) });
         const errors = issues.filter((i) => i.severity === "error");
         if (errors.length) throw new ToolError(`plan rejected:\n${errors.map((i) => `- ${i.code}: ${i.message}`).join("\n")}`);
         // The approved hash must cover what runs, not only the prose (review Codex 2026-10-22): the tasks go into the file.

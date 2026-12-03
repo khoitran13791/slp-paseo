@@ -1147,6 +1147,16 @@ describe("a Lead that replaces a survey Lead before its survey (review 2 F1, F3)
     expect(queued(again, "LEANING-2")).toHaveLength(0);
     expect(delivered(again, "LEANING-2")).toBe(false);
   });
+  it("says the queued Lead messages were dropped when the survey Lead then fails to start", async () => {
+    const w = await ready();
+    await w.call(w.sup, "slp_brief", intake);
+    await w.call(w.sup, "slp_send", { to: "lead", text: "LEANING-3" });
+    w.paseo.failWorkspaceCreate = 1;
+    w.paseo.failWorkspaceAgentCreate = 1;
+    const out = await w.call(w.sup, "slp_spawn", { role: "lead", feature: "cache", prompt: "go" });
+    expect(out.isError).toBe(true);
+    expect(out.text).toMatch(/1 queued message\(s\) for the Lead were already dropped/);
+  });
   it("keeps messages queued for a consult-kickoff Lead", async () => {
     const r = await ready(); // its brief has no request or goal
     expect((await r.call(r.sup, "slp_send", { to: "lead", text: "CONSULT-NOTE" })).isError).toBeFalsy();

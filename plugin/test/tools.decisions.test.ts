@@ -648,6 +648,9 @@ describe("slp_brief survey fields (rev 5.18)", () => {
     const closed = world();
     await closed.call(closed.sup, "slp_brief", { ...base, markdown: "# B\n~~~\nx\n~~~", survey_skipped: "one place" });
     expect(readFileSync(String(closed.events().filter((e) => e.kind === "brief").at(-1)!.data.path), "utf8")).toBe("# B\n~~~\nx\n~~~\n\nsurvey: skipped — one place\n");
+    const inline = world();
+    await inline.call(inline.sup, "slp_brief", { ...base, markdown: "# B\n```npm test``` is red on main", survey_skipped: "a  b\n c" });
+    expect(readFileSync(String(inline.events().filter((e) => e.kind === "brief").at(-1)!.data.path), "utf8")).toBe("# B\n```npm test``` is red on main\n\nsurvey: skipped — a  b c\n");
   });
   it("keeps the chosen option until a brief names another, and refuses a version or O# that does not exist", async () => {
     const w = world();
@@ -735,6 +738,12 @@ describe("size_over_estimate (rev 5.18)", () => {
     await grown.call(grown.lead, "slp_plan", { markdown: "# P", tasks: many(2) });
     accept(grown, 2);
     expect((await grown.call(grown.lead, "slp_plan", { markdown: "# P v2", tasks: many(9) })).text).toMatch(/size_over_estimate: the plan has 7 tasks not yet accepted, more than 1\.5 × the 4/);
+    const redone = world();
+    await specAfter(redone, [surveyArgs()], { survey: 1, option: "O2" });
+    await redone.call(redone.lead, "slp_plan", { markdown: "# P", tasks: many(6) });
+    accept(redone, 6);
+    const changed = many(7).map((t) => (t.id === "T7" ? t : { ...t, verify: "npm test" }));
+    expect((await redone.call(redone.lead, "slp_plan", { markdown: "# P v2", tasks: changed })).text).toMatch(/size_over_estimate: the plan has 7 tasks not yet accepted/);
   });
   it("does not warn at 6 tasks for an estimate of 4", async () => {
     const w = world();

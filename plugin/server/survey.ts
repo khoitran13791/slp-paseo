@@ -66,7 +66,7 @@ export function relativize(text: string, roots: readonly string[]): string {
 }
 
 /** Free text on one line: a run of whitespace with a line break becomes one space, so a field cannot start a heading or a block (review 2 F6). */
-const oneLine = (s: string): string => s.replace(/\s*[\r\n]\s*/g, " ");
+const oneLine = (s: string): string => s.replace(/\s+/g, (m) => (/[\r\n]/.test(m) ? " " : m)); // linear: no backtracking over long blank runs
 
 /** A fence longer than any backtick run in `body`, so quoted text cannot close the block. */
 const fenceFor = (body: string): string => "`".repeat(Math.max(3, ...[...body.matchAll(/`+/g)].map((m) => m[0].length + 1)));

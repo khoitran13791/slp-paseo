@@ -247,7 +247,11 @@ export function workTools(ctx: Ctx): ToolDef[] {
             : surveyFirst ? surveyKickoff(feature, st.brief.request!, st.brief.goal!) : leadKickoff(feature, ctx.stores.readDoc(st.brief.path), a.prompt);
           // Messages queued for the Lead (a Supervisor's slp_send) would anchor the survey (review 2 F3): drop them before the Lead exists.
           const dropped = surveyFirst || surveyAgain ? ctx.router.drop((to) => to.role === "lead" && to.project === who.project && to.feature === feature) : 0;
-          const { agentId, ident } = await createAgent(ctx, "lead", { project: who.project, feature, task: null, placement, parent: who.agentId, title: `[Lead] ${feature}`, prompt });
+          const { agentId, ident } = await createAgent(ctx, "lead", { project: who.project, feature, task: null, placement, parent: who.agentId, title: `[Lead] ${feature}`, prompt }).catch((error: unknown) => {
+            if (!dropped) throw error;
+            const message = error instanceof Error ? error.message : String(error);
+            throw new ToolError(`${message} (${dropped} queued message(s) for the Lead were already dropped so they do not anchor the survey; resend after the survey if still needed)`);
+          });
           appendAs(ctx, who, feature, { kind: "assign", data: { role: "lead", agentId, worktree: ident.worktree, branch: ident.branch, baseBranch: baseBranch ?? null, kickoff, ...(resolved?.warning ? { baseWarning: resolved.warning } : {}) } });
           // Rev 5.14: say what the human may not expect, so the Supervisor can tell them.
           const local = resolved?.local ? ` This is local mode: the repo has no remote "${ctx.config.ship.remote}"; the feature starts from ${baseBranch} as committed in the main checkout, ship leaves ${ident.branch} in the repo, and the Supervisor merges it into the base after the human approves the ship.` : "";

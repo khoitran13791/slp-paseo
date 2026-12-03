@@ -1074,6 +1074,89 @@ describe("the Lead's kickoff (rev 5.18)", () => {
   });
 });
 
+describe("a Lead that replaces a survey Lead before its survey (review 2 F1, F3)", () => {
+  const PREMISE = "Tool reads OneDrive files";
+  const NOTE = "I lean to a generic reader";
+  const intake = { feature: "cache", title: "Cache", markdown: "# Brief BRIEF-BODY", premises: [{ kind: "decision", title: PREMISE }], request: "làm tool đọc file OneDrive", goal: "agents read files from any connector" };
+  const leadOf = (r: Awaited<ReturnType<typeof ready>>) => r.ctx.identities.byAgent(r.paseo.created.at(-1)!.id)!;
+  const queued = (r: Awaited<ReturnType<typeof ready>>, marker: string) => r.ctx.router.pending().filter((p) => p.to.role === "lead" && p.to.feature === "cache" && p.text.includes(marker));
+  const delivered = (r: Awaited<ReturnType<typeof ready>>, marker: string) => r.paseo.sent.some((m) => m.text.includes(marker));
+  async function stopped(): Promise<Awaited<ReturnType<typeof ready>>> {
+    const r = await ready();
+    await r.call(r.sup, "slp_brief", intake);
+    await r.call(r.sup, "slp_spawn", { role: "lead", feature: "cache", prompt: "go" });
+    r.ctx.identities.retire(leadOf(r).tokenHash);
+    return r;
+  }
+  it("sends the replacement the survey kickoff again, the checkpoint and the withheld digest, never the Supervisor's note", async () => {
+    const r = await stopped();
+    writeFileSync(join(r.ctx.stores.featureDir("demo", "cache"), "checkpoint-lead.md"), "# Checkpoint CHECKPOINT-BODY\n");
+    const out = await r.call(r.sup, "slp_spawn", { role: "lead", prompt: NOTE });
+    expect(out.isError).toBeFalsy();
+    expect(out.text).toMatch(/got the survey kickoff again \(request and goal only\); your prompt was not sent/);
+    const sent = String(r.paseo.created.at(-1)!.prompt);
+    expect(sent.startsWith("[SLP] You take over as Lead for feature cache; the previous Lead stopped before submitting its survey.\n\n[SLP] You are the Lead for feature cache.")).toBe(true);
+    expect(sent).toContain("làm tool đọc file OneDrive");
+    expect(sent).toContain("agents read files from any connector");
+    expect(sent.indexOf("CHECKPOINT-BODY")).toBeGreaterThan(sent.indexOf("submit slp_survey."));
+    expect(sent).toContain("## Current state\n# cache — phase: brainstorm");
+    expect(sent).toContain("Premises are withheld until you submit slp_survey (anti-anchoring).");
+    for (const hidden of [NOTE, PREMISE, "BRIEF-BODY", "Note from the Supervisor"]) expect(sent).not.toContain(hidden);
+  });
+  it("keeps the takeover prompt with the Supervisor's note once the survey is submitted", async () => {
+    const r = await ready();
+    await r.call(r.sup, "slp_brief", intake);
+    await r.call(r.sup, "slp_spawn", { role: "lead", feature: "cache", prompt: "go" });
+    expect((await r.call(leadOf(r), "slp_survey", surveyArgs())).isError).toBeFalsy();
+    r.ctx.identities.retire(leadOf(r).tokenHash);
+    const out = await r.call(r.sup, "slp_spawn", { role: "lead", prompt: NOTE });
+    expect(out.isError).toBeFalsy();
+    expect(out.text).not.toMatch(/survey kickoff/);
+    const sent = String(r.paseo.created.at(-1)!.prompt);
+    expect(sent).toContain("the previous Lead stopped. Call slp_state first.");
+    expect(sent).toContain(`## Note from the Supervisor\n${NOTE}`);
+    expect(sent).not.toContain("before submitting its survey");
+  });
+  it("puts the survey kickoff into the fresh Lead's prompt when a survey Lead rotates with slp_checkpoint", async () => {
+    const r = await ready();
+    await r.call(r.sup, "slp_brief", intake);
+    await r.call(r.sup, "slp_spawn", { role: "lead", feature: "cache", prompt: "go" });
+    expect((await r.call(leadOf(r), "slp_checkpoint", { summary: "SURVEYING-SUMMARY", pending_human: [], promises: [] })).isError).toBeFalsy();
+    const fresh = String(r.paseo.created.at(-1)!.prompt);
+    expect(fresh).toContain("làm tool đọc file OneDrive");
+    expect(fresh).toContain("agents read files from any connector");
+    expect(fresh.indexOf("submit slp_survey.")).toBeLessThan(fresh.indexOf("# Checkpoint (lead · cache)"));
+    expect(fresh).toContain("SURVEYING-SUMMARY");
+    expect(fresh).not.toContain(PREMISE);
+  });
+  it("drops messages queued for the Lead before a survey kickoff, first Lead or replacement, and says so", async () => {
+    const first = await ready();
+    await first.call(first.sup, "slp_brief", intake);
+    expect((await first.call(first.sup, "slp_send", { to: "lead", text: "LEANING-1 use a generic reader" })).isError).toBeFalsy();
+    expect(queued(first, "LEANING-1")).toHaveLength(1);
+    const out = await first.call(first.sup, "slp_spawn", { role: "lead", feature: "cache", prompt: "go" });
+    expect(out.text).toMatch(/1 queued message\(s\) for the Lead were dropped so they do not anchor the survey; resend after the survey if still needed\./);
+    await first.ctx.router.flush();
+    expect(queued(first, "LEANING-1")).toHaveLength(0);
+    expect(delivered(first, "LEANING-1")).toBe(false);
+    const again = await stopped();
+    expect((await again.call(again.sup, "slp_send", { to: "lead", text: "LEANING-2" })).isError).toBeFalsy();
+    const out2 = await again.call(again.sup, "slp_spawn", { role: "lead", prompt: NOTE });
+    expect(out2.text).toMatch(/1 queued message\(s\) for the Lead were dropped/);
+    await again.ctx.router.flush();
+    expect(queued(again, "LEANING-2")).toHaveLength(0);
+    expect(delivered(again, "LEANING-2")).toBe(false);
+  });
+  it("keeps messages queued for a consult-kickoff Lead", async () => {
+    const r = await ready(); // its brief has no request or goal
+    expect((await r.call(r.sup, "slp_send", { to: "lead", text: "CONSULT-NOTE" })).isError).toBeFalsy();
+    const out = await r.call(r.sup, "slp_spawn", { role: "lead", feature: "cache", prompt: "Which cache store fits?" });
+    expect(out.text).not.toMatch(/dropped/);
+    await r.ctx.router.flush();
+    expect(queued(r, "CONSULT-NOTE").length + (delivered(r, "CONSULT-NOTE") ? 1 : 0)).toBe(1);
+  });
+});
+
 describe("the digest withholds the premises from a survey-kickoff Lead (rev 5.18 anti-anchoring)", () => {
   const PREMISE = "Tool reads OneDrive files";
   const WITHHELD = "Premises are withheld until you submit slp_survey (anti-anchoring).";

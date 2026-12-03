@@ -234,18 +234,28 @@ export function workTools(ctx: Ctx): ToolDef[] {
           const baseBranch = resolved ? resolved.ref : st.baseBranch;
           const placement: Placement = previous?.workspaceId ? { kind: "workspace", workspaceId: previous.workspaceId, worktree: previous.worktree } : { kind: "worktree", branch: `feat/${feature}`, base: baseBranch! };
           // Rev 5.18 (spec §6.1): the feature's first Lead surveys first when the latest brief has request and goal; it gets only those two.
-          const surveyFirst = !previous && surveyPending(st, ctx.config.flags.survey) && !!st.brief.request && !!st.brief.goal;
+          const surveyAsked = surveyPending(st, ctx.config.flags.survey) && !!st.brief.request && !!st.brief.goal;
+          const surveyFirst = !previous && surveyAsked;
+          // A Lead that stopped before its survey: the replacement gets the survey kickoff again, never the Supervisor's note (review 2 F1).
+          const surveyAgain = !!previous && st.leadKickoff === "survey" && surveyAsked;
           const kickoff: "survey" | "consult" = previous ? (st.leadKickoff ?? "consult") : surveyFirst ? "survey" : "consult";
-          const prompt = previous
-            ? `[SLP] You take over as Lead for feature ${feature}; the previous Lead stopped. Call slp_state first.\n\n${existsSync(checkpoint) ? `${readFileSync(checkpoint, "utf8")}\n\n` : ""}## Current state\n${refreshDigest(ctx, who.project, feature, "lead")}\n\n## Note from the Supervisor\n${a.prompt}`
+          const saved = existsSync(checkpoint) ? `${readFileSync(checkpoint, "utf8")}\n\n` : "";
+          const prompt = surveyAgain
+            ? `[SLP] You take over as Lead for feature ${feature}; the previous Lead stopped before submitting its survey.\n\n${surveyKickoff(feature, st.brief.request!, st.brief.goal!)}\n\n${saved}## Current state\n${refreshDigest(ctx, who.project, feature, "lead")}`
+            : previous
+            ? `[SLP] You take over as Lead for feature ${feature}; the previous Lead stopped. Call slp_state first.\n\n${saved}## Current state\n${refreshDigest(ctx, who.project, feature, "lead")}\n\n## Note from the Supervisor\n${a.prompt}`
             : surveyFirst ? surveyKickoff(feature, st.brief.request!, st.brief.goal!) : leadKickoff(feature, ctx.stores.readDoc(st.brief.path), a.prompt);
+          // Messages queued for the Lead (a Supervisor's slp_send) would anchor the survey (review 2 F3): drop them before the Lead exists.
+          const dropped = surveyFirst || surveyAgain ? ctx.router.drop((to) => to.role === "lead" && to.project === who.project && to.feature === feature) : 0;
           const { agentId, ident } = await createAgent(ctx, "lead", { project: who.project, feature, task: null, placement, parent: who.agentId, title: `[Lead] ${feature}`, prompt });
           appendAs(ctx, who, feature, { kind: "assign", data: { role: "lead", agentId, worktree: ident.worktree, branch: ident.branch, baseBranch: baseBranch ?? null, kickoff, ...(resolved?.warning ? { baseWarning: resolved.warning } : {}) } });
           // Rev 5.14: say what the human may not expect, so the Supervisor can tell them.
           const local = resolved?.local ? ` This is local mode: the repo has no remote "${ctx.config.ship.remote}"; the feature starts from ${baseBranch} as committed in the main checkout, ship leaves ${ident.branch} in the repo, and the Supervisor merges it into the base after the human approves the ship.` : "";
           const warn = resolved?.warning ? ` Warning: ${resolved.warning}` : "";
-          const survey = surveyFirst ? " It got the survey kickoff: only the request and the goal of the latest brief. Your prompt was not sent, so the survey is not anchored on your leaning. Wait for its survey; send any material clarification with slp_send." : "";
-          return `Lead ${agentId} started in ${ident.worktree} on ${ident.branch}.${survey}${local}${warn}`;
+          const survey = surveyFirst ? " It got the survey kickoff: only the request and the goal of the latest brief. Your prompt was not sent, so the survey is not anchored on your leaning. Wait for its survey; send any material clarification with slp_send."
+            : surveyAgain ? " The previous Lead stopped before its survey: the replacement got the survey kickoff again (request and goal only); your prompt was not sent. Wait for its survey." : "";
+          const drops = dropped ? ` ${dropped} queued message(s) for the Lead were dropped so they do not anchor the survey; resend after the survey if still needed.` : "";
+          return `Lead ${agentId} started in ${ident.worktree} on ${ident.branch}.${survey}${drops}${local}${warn}`;
         }
         if (who.role !== "lead") throw new ToolError("only the Lead spawns Peers");
         if (!st.plan?.approved) throw new ToolError("the plan is not approved yet");
@@ -544,8 +554,11 @@ export function workTools(ctx: Ctx): ToolDef[] {
         writeFileSync(file, body, { mode: 0o600 });
         appendAs(ctx, who, feature, { kind: "checkpoint", data: { path: file } });
         const digest = refreshDigest(ctx, who.project, feature, who.role === "lead" ? "lead" : undefined);
+        // A survey Lead that rotates before its survey hands on the survey kickoff too (review 2 F1).
+        const st = stateOf(ctx, who.project, feature);
+        const again = who.role === "lead" && st.leadKickoff === "survey" && surveyPending(st, ctx.config.flags.survey) && st.brief?.request && st.brief.goal ? `${surveyKickoff(feature, st.brief.request, st.brief.goal)}\n\n` : "";
         const placement: Placement = who.role === "lead" ? { kind: "workspace", workspaceId: who.workspaceId! } : { kind: "dir", cwd: repoOf(ctx, who.project) };
-        const { agentId } = await createAgent(ctx, who.role, { project: who.project, feature, task: null, placement, parent: who.parentAgentId, title: who.role === "lead" ? `[Lead] ${feature}` : `[Supervisor] ${feature}`, prompt: `[SLP] You take over the ${who.role} role for feature ${feature} from a previous agent.\n\n${body}\n\n## Current state\n${digest}` });
+        const { agentId } = await createAgent(ctx, who.role, { project: who.project, feature, task: null, placement, parent: who.parentAgentId, title: who.role === "lead" ? `[Lead] ${feature}` : `[Supervisor] ${feature}`, prompt: `[SLP] You take over the ${who.role} role for feature ${feature} from a previous agent.\n\n${again}${body}\n\n## Current state\n${digest}` });
         ctx.identities.retire(who.tokenHash);
         if (who.agentId) await ctx.paseo().agents.ref(who.agentId).archive().catch(() => undefined);
         return `Started replacement agent ${agentId}. End your turn now.`;

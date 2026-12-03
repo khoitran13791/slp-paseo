@@ -14,9 +14,15 @@ describe("checkPlan", () => {
   it("warns size_over_estimate only above 1.5 × the chosen option's size.tasks (rev 5.18)", () => {
     const many = (n: number) => Array.from({ length: n }, (_, i) => t(`T${i + 1}`, { touchSet: [] }));
     const run = (n: number) => checkPlan(many(n), { premises, others: [], modelsAllowed: [], sizeEstimate: { tasks: 4, option: "v1/O2" } });
-    expect(run(7)).toEqual([{ severity: "warning", code: "size_over_estimate", message: "the plan has 7 tasks, more than 1.5 × the 4 the chosen option v1/O2 estimated. Which task moves the outcome?" }]);
+    expect(run(7)).toEqual([{ severity: "warning", code: "size_over_estimate", message: "the plan has 7 tasks not yet accepted, more than 1.5 × the 4 the chosen option v1/O2 estimated. Which task moves the outcome?" }]);
     expect(run(6)).toEqual([]);
     expect(checkPlan(many(9), { premises, others: [], modelsAllowed: [] })).toEqual([]);
+  });
+  it("counts only the tasks not yet accepted, so a fix round after QA does not warn again (review 2 F4)", () => {
+    const many = (n: number) => Array.from({ length: n }, (_, i) => t(`T${i + 1}`, { touchSet: [] }));
+    const ids = (n: number) => new Set(Array.from({ length: n }, (_, i) => `T${i + 1}`));
+    expect(checkPlan(many(7), { premises, others: [], modelsAllowed: [], sizeEstimate: { tasks: 4, option: "v1/O2", accepted: ids(6) } })).toEqual([]);
+    expect(checkPlan(many(9), { premises, others: [], modelsAllowed: [], sizeEstimate: { tasks: 4, option: "v1/O2", accepted: ids(2) } })).toEqual([{ severity: "warning", code: "size_over_estimate", message: "the plan has 7 tasks not yet accepted, more than 1.5 × the 4 the chosen option v1/O2 estimated. Which task moves the outcome?" }]);
   });
   it("says a dependency was dropped from the brainstorm record when no premise replaced it", () => {
     const issue = checkPlan([t("T1", { dependsOn: ["D0"] })], { premises, others: [], modelsAllowed: [] }).find((i) => i.code === "superseded_dependency");

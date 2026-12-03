@@ -34,7 +34,7 @@ export const holderOf = (queues: Map<string, string[]>, contract: string): strin
 
 const unapproved = (task: string, id: string) => `${task} relies on ${id}, which no approved spec version activated`;
 
-export function checkPlan(tasks: PlanTask[], ctx: { premises: Map<string, PremiseState>; others: Array<{ slug: string; touchSet: string[] }>; modelsAllowed: string[]; heldBy?: Map<string, string>; feature?: string; waits?: Map<string, string[]>; sizeEstimate?: { tasks: number; option: string } }): PlanIssue[] {
+export function checkPlan(tasks: PlanTask[], ctx: { premises: Map<string, PremiseState>; others: Array<{ slug: string; touchSet: string[] }>; modelsAllowed: string[]; heldBy?: Map<string, string>; feature?: string; waits?: Map<string, string[]>; sizeEstimate?: { tasks: number; option: string; accepted?: ReadonlySet<string> } }): PlanIssue[] {
   const issues: PlanIssue[] = [];
   const err = (code: string, task: string, message: string) => issues.push({ severity: "error", code, task, message });
   const seen = new Set<string>();
@@ -87,8 +87,11 @@ export function checkPlan(tasks: PlanTask[], ctx: { premises: Map<string, Premis
     for (const t of tasks) for (const w of t.waitsOn ?? []) if (reaches(w)) err("contract_cycle", t.id, `${t.id} waits on ${w}, which already waits on ${ctx.feature}; neither can finish. Ask the human which feature goes first.`);
   }
   // Rev 5.18 (spec §6.3): a warning, never a refusal; the threshold is the report's inference, to tune with data (spec §13).
-  if (ctx.sizeEstimate && tasks.length > 1.5 * ctx.sizeEstimate.tasks) {
-    issues.push({ severity: "warning", code: "size_over_estimate", message: `the plan has ${tasks.length} tasks, more than 1.5 × the ${ctx.sizeEstimate.tasks} the chosen option ${ctx.sizeEstimate.option} estimated. Which task moves the outcome?` });
+  // Only tasks not yet accepted count, so a fix round after QA does not warn again (review 2 F4).
+  const est = ctx.sizeEstimate;
+  const open = est ? tasks.filter((t) => !est.accepted?.has(t.id)).length : 0;
+  if (est && open > 1.5 * est.tasks) {
+    issues.push({ severity: "warning", code: "size_over_estimate", message: `the plan has ${open} tasks not yet accepted, more than 1.5 × the ${est.tasks} the chosen option ${est.option} estimated. Which task moves the outcome?` });
   }
   return issues;
 }

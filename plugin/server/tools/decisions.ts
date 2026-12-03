@@ -270,7 +270,7 @@ export function decisionTools(ctx: Ctx): ToolDef[] {
       },
     }),
     defineTool({
-      name: "slp_plan", description: "Save a new plan version: markdown plus structured tasks. Rejected if structural checks fail. Warns (size_over_estimate) when it has more than 1.5 × the tasks the chosen survey option estimated.",
+      name: "slp_plan", description: "Save a new plan version: markdown plus structured tasks. Rejected if structural checks fail. Warns (size_over_estimate) when it has more than 1.5 × the tasks the chosen survey option estimated, counting only tasks not yet accepted.",
       roles: ["lead"],
       input: z.object({ markdown: z.string().min(1), tasks: z.array(Task).min(1) }),
       run(who, a) {
@@ -280,7 +280,7 @@ export function decisionTools(ctx: Ctx): ToolDef[] {
         if (!st.spec?.approved) throw new ToolError("the spec is not approved by the human yet");
         const tasks = a.tasks as PlanTask[];
         const pick = ctx.config.flags.survey ? chosenOption(st) : null;
-        const issues = checkPlan(tasks, { premises: st.premises, others: otherFeatures(ctx, who.project, feature), modelsAllowed: ctx.config.models.allowed, heldBy: heldByOthers(ctx, who.project, feature), feature, waits: waitsOfOthers(ctx, who.project, feature), ...(pick ? { sizeEstimate: { tasks: pick.size.tasks, option: `v${st.chosen!.survey}/${pick.id}` } } : {}) });
+        const issues = checkPlan(tasks, { premises: st.premises, others: otherFeatures(ctx, who.project, feature), modelsAllowed: ctx.config.models.allowed, heldBy: heldByOthers(ctx, who.project, feature), feature, waits: waitsOfOthers(ctx, who.project, feature), ...(pick ? { sizeEstimate: { tasks: pick.size.tasks, option: `v${st.chosen!.survey}/${pick.id}`, accepted: new Set([...st.tasks.values()].filter((t) => t.status === "accepted").map((t) => t.id)) } } : {}) });
         const errors = issues.filter((i) => i.severity === "error");
         if (errors.length) throw new ToolError(`plan rejected:\n${errors.map((i) => `- ${i.code}: ${i.message}`).join("\n")}`);
         // The approved hash must cover what runs, not only the prose (review Codex 2026-10-22): the tasks go into the file.

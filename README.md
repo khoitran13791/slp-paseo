@@ -230,7 +230,7 @@ Before you choose a feature's direction, the Lead looks at the repo the way a st
   The survey is saved as `~/.slp/<project>/features/<slug>/survey.v<N>.md`.
 - You get one table, always with a column for the smallest option, and one question: which option. Questions the code cannot answer, and that change the right option, are folded into that same question. You are not asked the staff-engineer questions themselves.
 - The spec follows the option you chose. A new store, job, public contract or permission must trace to your choice or to another decision of yours; otherwise the spec lists it among the Lead's added decisions as a one-way door, and you see it when you approve the spec.
-- When the plan has more than 1.5 × the tasks the chosen option estimated, the Supervisor gets a `size_over_estimate` warning and asks the Lead which task moves the outcome. It never blocks the plan.
+- When the plan has more than 1.5 × the tasks the chosen option estimated (counting only tasks not yet accepted, so a fix round does not warn again), the Supervisor gets a `size_over_estimate` warning and asks the Lead which task moves the outcome. It never blocks the plan.
 - A change the Supervisor can show is local from the repo (one place, no new contract, store or job) skips the survey, and the brief says `survey: skipped — <reason>`.
 - Excerpts are short (at most 5 lines of 200 characters) and marked as quoted data. The plugin never runs the Lead's search commands.
 - In-flight features from before rev 5.18 run as before: no survey, no size warning.

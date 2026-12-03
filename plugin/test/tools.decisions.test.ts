@@ -692,9 +692,22 @@ describe("size_over_estimate (rev 5.18)", () => {
     await specAfter(w, [surveyArgs()], { survey: 1, option: "O2" });
     const r = await w.call(w.lead, "slp_plan", { markdown: "# P", tasks: many(7) });
     expect(r.isError).toBeFalsy();
-    expect(r.text).toMatch(/size_over_estimate: the plan has 7 tasks, more than 1\.5 × the 4 the chosen option v1\/O2 estimated/);
+    expect(r.text).toMatch(/size_over_estimate: the plan has 7 tasks not yet accepted, more than 1\.5 × the 4 the chosen option v1\/O2 estimated/);
     expect(deriveFeature("cache", w.events()).plan!.version).toBe(1);
     expect(toSupervisor(w).some((p) => p.text.includes("Plan v1"))).toBe(true);
+  });
+  it("counts only the plan's tasks not yet accepted: a fix-round plan does not warn again (review 2 F4)", async () => {
+    const accept = (w: ReturnType<typeof world>, n: number) => { for (let i = 1; i <= n; i++) w.ctx.stores.feature("demo", "cache").append({ feature: "cache", kind: "release", by_role: "lead", by_agent: "lead-1", data: { task: `T${i}`, outcome: "accepted" } }); };
+    const fixRound = world();
+    await specAfter(fixRound, [surveyArgs()], { survey: 1, option: "O2" });
+    expect((await fixRound.call(fixRound.lead, "slp_plan", { markdown: "# P", tasks: many(6) })).text).not.toMatch(/size_over_estimate/);
+    accept(fixRound, 6);
+    expect((await fixRound.call(fixRound.lead, "slp_plan", { markdown: "# P v2", tasks: many(7) })).text).not.toMatch(/size_over_estimate/);
+    const grown = world();
+    await specAfter(grown, [surveyArgs()], { survey: 1, option: "O2" });
+    await grown.call(grown.lead, "slp_plan", { markdown: "# P", tasks: many(2) });
+    accept(grown, 2);
+    expect((await grown.call(grown.lead, "slp_plan", { markdown: "# P v2", tasks: many(9) })).text).toMatch(/size_over_estimate: the plan has 7 tasks not yet accepted, more than 1\.5 × the 4/);
   });
   it("does not warn at 6 tasks for an estimate of 4", async () => {
     const w = world();

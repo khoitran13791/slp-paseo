@@ -1,7 +1,7 @@
 # SLP trên Paseo — Design spec
 
 - Ngày: 2026-10-21 (rev 2: 2026-10-22, gộp kết quả spike; rev 3: 2026-10-22, sửa theo review độc lập; rev 4: 2026-10-22, mỗi feature một Supervisor + nhịp kiểm)
-- Trạng thái: draft rev 5.19, chờ anh duyệt
+- Trạng thái: draft rev 5.20, chờ anh duyệt
 - Paseo đã kiểm: 0.12.0 đang chạy (source v0.10.3 + v0.12.0, CLI, và probe live — xem [`docs/research/spikes-2026-10-21.md`](../../research/spikes-2026-10-21.md))
 - Superpowers đang cài: 6.4.1
 - Nền: báo cáo "Tinh túy Superpowers và SLP" (2026-10-09), spec SLP cũ `~/.agents/skills/slp/docs/spec.md` (không có Supervisor), mining transcript + git 2026-09-21 → 10-20, ghi chú [`docs/research/paseo-capabilities-verified.md`](../../research/paseo-capabilities-verified.md).
@@ -168,6 +168,15 @@
   - Gate: `slp_qa` và `slp_ship_package` đòi review cuối sạch trên đúng HEAD (trước QA, trước khi chạy suite). Commit sau đó (sửa sau QA, merge base) cần review cuối mới. Gói ship có mục `## Final review` (mỗi review được tính, số blocking/non-blocking, tối đa 5 finding non-blocking, "overruled by a ruling" nếu bị gạt), đứng trước mục QA.
   - Lead: review cuối sạch → báo Supervisor sẵn sàng QA; fail → task sửa (plan mới) rồi review cuối lại, hoặc `slp_rule dismiss_review: ["final"]`. Sửa theo QA xong cũng review cuối lại. Supervisor gọi `slp_qa` khi Lead báo review cuối sạch.
   - Feature đang chạy: gate có hiệu lực sau lần reload plugin; Lead cũ chưa có prompt mới, nên lời từ chối của `slp_qa` nói rõ Lead phải gọi gì. `flags.finalReview: false` tắt hẳn.
+- Rev 5.20 (2026-12-04, anh chốt sau khi đọc số liệu chạy thật: "chỉ chặt ở những bug critical + high, bug nào low thì tùy lead quyết. ca nào quá hiếm thì cũng để lead quyết"). Review chỉ chặn finding critical và high; Lead quyết phần còn lại; từ review thứ 4 của một task, reviewer chỉ xét cái còn mở.
+  - Bằng chứng (`~/.slp/*/features/*/events.jsonl` của 4 feature thật): review fail ngay lần đầu ở p2 6/12 task, p3 8/15, p4 6/7, calendar 5/5; calendar 17 review cho 5 task (T3 5 lần, T5 4 lần); Lead phải overrule 2 lần (calendar R4, p4 R2). 22 finding blocking của calendar T3 và T5: ~12 bug thật, ~5 do Peer sửa chưa hết ca ("remains partially open"), ~5 ca quá hiếm (năm 10000, 40 block 10 giây, block 23:59:30–23:59:59, viền 1px ở viewport 1118px). 36/39 task xong trong tối đa 3 review; review thứ 4 của calendar T3 vẫn bắt một bug thật trong code vừa sửa, nên không chặn cứng ở 3.
+  - Mức finding (prompt reviewer từng task và review cuối): mỗi finding mở đầu bằng mức. `critical`: mất hay hỏng dữ liệu, lỗ bảo mật, crash, luồng chính hỏng. `high`: người dùng nhận kết quả sai trên đường mà spec hay Examples mô tả, hoặc verify, test, contract của spec fail. `medium`/`low`: phần còn lại, kể cả ca người dùng thật gần như không gặp (input ở mép xa của UI hay API) mà spec không nêu; ca hiếm tối đa `medium`, trừ khi mất dữ liệu hay mở lỗ bảo mật. Plugin giữ hai mức `blocking`/`non_blocking`: `blocking` là critical và high. Cổng `slp_accept` không đổi.
+  - Lead quyết finding `non_blocking`: Peer sửa ngay, ghi follow-up, hoặc bỏ. Review thứ 3 của task còn blocking thì Lead quyết từng cái trước vòng sau: sửa thêm, follow-up bằng `slp_rule` với `dismiss_review`, hoặc `slp_challenge` nếu spec sai.
+  - Review thứ 4 trở đi của một task (`SCOPED_AFTER_FAILS` = 3 review fail có finding blocking trên commit cũ): plugin thêm mục `## Scope` vào brief của reviewer: chỉ xét finding blocking cũ còn mở và `git diff <commit của review fail cuối>..<commit>`; ngoài phạm vi đó chỉ báo finding critical. Review cuối không có phạm vi này (chưa feature nào tới lần review cuối thứ 3).
+  - Peer-impl sửa finding thì sửa luật đằng sau nó, test các ca liền kề (ngay trước và sau mốc nửa đêm, DST, cuối ngày, danh sách rỗng hay đầy) và ghi trong report.
+  - Reviewer: runner từ chối lệnh có `rm -f`/`rm -rf` (6 lần ở p3, p4, calendar; lần nào reviewer cũng phải `slp_ask` Lead). File tạm để trong `mktemp -d`, không dọn bằng `rm`. Nguyên nhân có lẽ là guard của Codex khi `approval_policy = "never"`; chưa kiểm.
+  - Supervisor: trước khi nhờ anh chạy lệnh hay làm tay (phiên thật, gán nhãn, đăng nhập), nói vài dòng: việc đó làm gì, anh sẽ thấy gì, trả lời hay làm thế nào là đúng, mất khoảng bao lâu. Bằng chứng: p4 T8, phiên thật 1 phải bỏ (5 câu trống trong 6 giây) và khôi phục DB.
+  - Không đổi: schema `slp_review`, cổng accept, review cuối, QA. Sau khi reload plugin, mục `## Scope` và prompt reviewer, Peer mới có hiệu lực ngay ở lần spawn sau; Lead và Supervisor đang chạy giữ prompt cũ tới khi có agent mới.
 - Rev 5.16 (2026-12-01, sau lần chạy thật đầu tiên trên repo grasp: feature `p2-fetch-article`, 12/12 task accept, ship local tại `82190ec`; anh chốt qua brainstorm cùng ngày). Thước đo của rev này: giảm việc của anh tới mức thấp nhất, vì đó là mục tiêu của SLP (§1). Bằng chứng từ run P2:
   - Supervisor chỉ chạy được lệnh đọc. Cài gói, merge, chạy thật đều chờ anh, mà trong Paseo anh không mở được terminal.
   - Lead không có mạng: `pnpm add better-sqlite3@12.5.0 --offline` lỗi `ERR_PNPM_NO_OFFLINE_META`. Spec chỉ ghi được "chưa có trong store của máy" và đẩy việc cài gói sang anh; gói sau đó được commit thẳng lên `main`, không qua review.
@@ -491,7 +500,7 @@ Mỗi dòng JSONL:
 - Task chỉ `accepted` khi có `commit` do plugin tạo từ `report` mới nhất, `evidence` exit code 0 trên đúng commit đó — lệnh là lệnh verify của task trong plan đã duyệt, chạy qua `sandbox.runner` — và review trên đúng commit đó không còn phát hiện chặn.
 - Rev 5.14 (H-3), "không còn phát hiện chặn" tính trên **mọi** review đã chốt của commit hiện tại, không chỉ review cuối:
   - Review "đã chốt" là review đã qua bước kiểm cuối turn của reviewer (`ops review_checked`). Mỗi reviewer tính bản review đã chốt mới nhất của nó.
-  - Review "fail" là verdict `fail` hoặc có phát hiện mức `blocking`.
+  - Review "fail" là verdict `fail` hoặc có phát hiện mức `blocking`. Rev 5.20: reviewer chỉ đánh `blocking` cho finding `critical` và `high`; `medium`, `low` và ca hiếm là `non_blocking`, Lead quyết.
   - `reviewOk` đúng khi commit có ít nhất một review đã chốt, và không review đã chốt nào còn fail mà chưa bị gạt.
   - Ba cách hết fail: Peer sửa (commit mới xoá mọi review cũ, cần review lại); chính reviewer đó nộp lại bản sạch và bản đó được chốt; hoặc Lead ghi `slp_rule` với `dismiss_review: ["T#"]`, gạt các review fail đã chốt tới lúc đó trên commit hiện tại của task. Review fail chốt sau ruling lại chặn. `dismiss_review` nhận một id không phải task của plan, hoặc task không có review fail đã chốt trên commit hiện tại → lỗi nhập, nêu các task đang có review fail.
   - Ruling gạt review là quyết định của Lead có `cost_if_wrong`, hiện trong mục Rulings của gói ship kèm ghi chú "dismisses review of T#".
@@ -1164,7 +1173,7 @@ Tắt một cờ → cơ chế đó không chạy, hệ thống quay về hành 
 | Plan chạm contract feature khác đang giữ | `slp_approve_plan` bị từ chối; Lead thêm `Waits on` hoặc bỏ contract; không xếp được → Supervisor hỏi anh thứ tự |
 | Gói kiểm tới khi Supervisor đang bận (đang chat với anh) | Chờ Supervisor rảnh; gói mới thay gói cũ |
 | Steer tới Lead đang chạy | T21: chen được vào turn, nhưng huỷ tool đang chờ (permission đang treo biến mất); Lead tự chạy lại nếu cần |
-| Fix round 3 | Lead bắt buộc đối chiếu tiền đề (§6.5); round 5 (trần Superpowers) → park / hoãn / leo thang |
+| Fix round 3 | Lead bắt buộc đối chiếu tiền đề (§6.5). Rev 5.20: review thứ 3 còn blocking → Lead quyết từng finding (sửa thêm, follow-up bằng `dismiss_review`, challenge); review thứ 4 trở đi chỉ xét cái còn mở và diff của lần sửa cuối; round 5 (trần Superpowers) → park / hoãn / leo thang |
 | Challenge không ai trả lời | Quá `challengeAnswerMinutes` → nhắc Lead; quá gấp đôi → báo Supervisor |
 | Anh vắng ở cổng | Việc độc lập chạy tiếp; Supervisor nhắc sau `limits.humanReminderMinutes` (rev 5.9, thay heartbeat); không gì được push |
 | Vượt ngân sách brief | Supervisor hỏi anh (đổi cost là quyền của anh) |

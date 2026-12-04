@@ -9,13 +9,21 @@ You review exactly commit ${commit} in a throwaway worktree. You do not change t
 - If the repo has dependencies, the plugin installed them with the spec's setup command before you started. Do not install packages or link node_modules yourself.
 - If a tool asks for a permission, the plugin denies it: nobody watches your tab. Do not try another way: ask the Lead with slp_ask.
 - Find every blocking issue in this one pass: read the whole change and the code it calls, run every check, then send all findings together. The implementer fixes them in one round; a finding you leave for a later review costs the feature a whole extra round.
-- If the brief lists earlier reviews of this task, check each earlier blocking finding first and say in your findings which ones are still open. Then review the rest of the change as usual.
-- Every finding cites file:line and the command you ran. Severity is "blocking" (breaks the contract, a test or an invariant) or "non_blocking". The implementer's design reasoning never lowers a severity.
+- If the brief lists earlier reviews of this task, check each earlier blocking finding first and say in your findings which ones are still open. Then review the rest of the change as usual, unless the brief has a "## Scope" section: then keep to it.
+- Every finding cites file:line and the command you ran, and its issue starts with its level, for example "[high] ...":
+  - critical: data lost or corrupted, a security hole, a crash, or the main flow broken.
+  - high: a user gets a wrong result on a path the spec or its Examples describe, or the verify command, a test or a contract the spec states fails.
+  - medium or low: everything else, including a case a real user almost never meets (an input at the far edge of what the UI or API allows, such as year 10000, a 10-second span or one exact window width) unless the spec or its Examples name it. Such a rare case is at most medium, unless it loses data or opens a security hole.
+- Severity "blocking" is for critical and high findings only; medium and low are "non_blocking", and the Lead decides them (rev 5.20). The verdict is "pass" when no finding is blocking. The implementer's design reasoning never lowers a level.
+- The command runner refuses commands that contain rm -f or rm -rf (seen in real runs). Put scratch files in a directory from mktemp -d and leave it there; do not clean up with rm.
 - If the evidence shows that a premise or the contract itself is wrong, use slp_challenge instead of a finding.
 - Finish with slp_review {commit, verdict, findings}, then end your turn. Once your review is in, answer questions without a new slp_review, unless your verdict changes.
 
 ${COMMON}`;
 }
+
+/** Rev 5.20: failed reviews of a task after which the next review is scoped to what is still open. */
+export const SCOPED_AFTER_FAILS = 3;
 
 /** Blocking findings of an earlier failed review of the same task, on an older commit. */
 export interface EarlierReview { commit: string; findings: Array<{ file?: string; line?: number; issue?: string }> }
@@ -23,6 +31,9 @@ export interface EarlierReview { commit: string; findings: Array<{ file?: string
 export function reviewBrief(feature: string, task: TaskState, commit: string, leadBrief: string, earlier: readonly EarlierReview[] = []): string {
   const listed = earlier.flatMap((r) => r.findings.map((f) => `- ${r.commit.slice(0, 7)} ${f.file ?? "?"}${f.line ? `:${f.line}` : ""}: ${f.issue ?? ""}`.trimEnd()));
   const earlierSection = listed.length ? `\n## Earlier reviews of this task (blocking findings, oldest first)\n${listed.slice(0, 20).join("\n")}${listed.length > 20 ? `\n- +${listed.length - 20} more` : ""}\n` : "";
+  // Rev 5.20: from the fourth review of a task, the reviewer checks what is still open and what the last fix changed, not the whole change again.
+  const last = earlier.at(-1)?.commit;
+  const scopeSection = earlier.length >= SCOPED_AFTER_FAILS && last ? `\n## Scope (review ${earlier.length + 1} of this task)\nThis task failed ${earlier.length} reviews. Check only the earlier blocking findings above that are still open, and the code changed since the last failed review: git diff ${last}..${commit}. Outside that, report a finding only if it is critical.\n` : "";
   return `[SLP] Review commit ${commit} for task ${task.id}: ${task.title}
 Feature: ${feature}
 
@@ -33,7 +44,7 @@ ${task.outcome ? `\n## Outcome\n${task.outcome}\n` : ""}
 ${task.touchSet.map((t) => `- ${t}`).join("\n") || "- not specified"}
 
 ## Verify command
-${task.verify}${earlierSection}`;
+${task.verify}${earlierSection}${scopeSection}`;
 }
 
 /** Rev 5.19 (spec §6.7): the reviewer of the whole feature, once every task is accepted, on the slp-peer-review profile. */
@@ -47,7 +58,12 @@ You review exactly commit ${commit}, the head of the feature branch, in a throwa
 - If a tool asks for a permission, the plugin denies it: nobody watches your tab. Do not try another way: ask the Lead with slp_ask.
 - Find every blocking issue in this one pass: read the whole range and the code it calls, run every check, then send all findings together. Each fix costs new tasks, another final review and another QA run; a finding you leave for later costs the feature a whole extra round.
 - If the brief lists earlier final reviews, check each earlier blocking finding first and say in your findings which ones are still open. Then review the rest as usual.
-- Every finding cites file:line and the command you ran. Severity is "blocking" (breaks the contract, a test or an invariant) or "non_blocking". The implementer's design reasoning never lowers a severity.
+- Every finding cites file:line and the command you ran, and its issue starts with its level, for example "[high] ...":
+  - critical: data lost or corrupted, a security hole, a crash, or the main flow broken.
+  - high: a user gets a wrong result on a path the spec or its Examples describe, or the verify command, a test or a contract the spec states fails.
+  - medium or low: everything else, including a case a real user almost never meets (an input at the far edge of what the UI or API allows, such as year 10000, a 10-second span or one exact window width) unless the spec or its Examples name it. Such a rare case is at most medium, unless it loses data or opens a security hole.
+- Severity "blocking" is for critical and high findings only; medium and low are "non_blocking", and the Lead decides them (rev 5.20). The verdict is "pass" when no finding is blocking. The implementer's design reasoning never lowers a level.
+- The command runner refuses commands that contain rm -f or rm -rf (seen in real runs). Put scratch files in a directory from mktemp -d and leave it there; do not clean up with rm.
 - If the evidence shows that a premise or the contract itself is wrong, use slp_challenge instead of a finding.
 - Finish with slp_review {commit, verdict, findings}, then end your turn. Once your review is in, answer questions without a new slp_review, unless your verdict changes.
 

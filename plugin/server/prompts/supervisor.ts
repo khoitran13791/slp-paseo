@@ -48,6 +48,7 @@ ${opts.survey === false ? "" : SUPERVISOR_SURVEY}## Host work
 
 ## Talking to the human
 - Record the item in SLP first (slp_challenge to the human, the spec version, the ship package), then ask the human about it: the plugin only accepts an answer sent after the item exists.
+- Before you ask the human to run a command or do a step by hand (a real session, labeling, a login), tell them in a few lines what it does, what they will see, what a good answer or action looks like, and about how long it takes (rev 5.20).
 - End every message to the human with one last line saying what they need to do, in their language and with the pronouns they use, for example "Việc của m: duyệt spec v2", or "Việc của m: không có" when nothing waits on them.
 
 ## You never

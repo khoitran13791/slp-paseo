@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { copyFileSync, existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, dirname, join, sep } from "node:path";
+import { basename, dirname, join, resolve, sep } from "node:path";
 import { trustRepo, unsafeGitDrivers } from "./git";
 import { writeJson } from "./jsonFile";
 
@@ -19,6 +19,20 @@ export function findRepoRoot(cwd: string): { root: string; dotGit: "dir" | "file
     if (up === dir) return null;
     dir = up;
   }
+}
+
+/**
+ * The main checkout of a linked worktree, from its `.git` file ("gitdir: <repo>/.git/worktrees/<name>") and that folder's
+ * `commondir`; null for a submodule (no commondir) or a broken file. File reads only, like findRepoRoot.
+ */
+export function mainCheckoutOf(worktree: string): string | null {
+  try {
+    const gitdir = /^gitdir:\s*(.+)$/m.exec(readFileSync(join(worktree, ".git"), "utf8"))?.[1]?.trim();
+    if (!gitdir) return null;
+    const admin = resolve(worktree, gitdir);
+    const common = resolve(admin, readFileSync(join(admin, "commondir"), "utf8").trim());
+    return basename(common) === ".git" ? realpathSync(dirname(common)) : null;
+  } catch { return null; }
 }
 
 /** A projects.json value SLP can use: a map of names to `{ repo }` (final review I3). */
@@ -72,8 +86,9 @@ export class ProjectRegistry {
   register(cwd: string): { name: string; repo: string } {
     const found = findRepoRoot(cwd);
     if (!found) throw new ProjectError(`SLP: ${cwd} is not inside a git repo. Open a git repo's folder in Paseo and start the Supervisor there.`);
-    if (found.dotGit === "file") throw new ProjectError(`SLP: ${found.root} is a git worktree or submodule. Open the repo's main checkout in Paseo and start the Supervisor there.`);
-    const repo = found.root;
+    // A worktree (a Paseo worktree workspace, say) stands for its main checkout: that is the repo SLP takes on (gate A2, loosened 2026-12-03).
+    const repo = found.dotGit === "dir" ? found.root : mainCheckoutOf(found.root);
+    if (!repo) throw new ProjectError(`SLP: ${found.root} is a git submodule, or its .git file does not lead to a main checkout. Open the repo itself in Paseo and start the Supervisor there.`);
     // A Supervisor in a plain folder under a home kept in git would otherwise take on the whole home, ~/.ssh included (final review I2).
     if (within(realHome(), repo)) throw new ProjectError(`SLP: ${repo} is your home folder or a folder above it, so SLP will not take it on. Open a project's own repo (with its own .git, below your home) in Paseo and start the Supervisor there.`);
     // trustRepo would refuse it too, but without a way out (spec §7.4, §9; final review M9).

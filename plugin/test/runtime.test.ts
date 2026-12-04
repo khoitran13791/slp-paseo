@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { headOf } from "../server/git";
 import { createRuntime } from "../server/runtime";
-import { FAKE_RUNNER, FakePaseo, initRepo, tmpDir } from "./helpers";
+import { FAKE_RUNNER, FakePaseo, initRepo, sh, tmpDir } from "./helpers";
 
 describe("runtime", () => {
   const saved = process.env.SLP_HOME;
@@ -121,5 +121,18 @@ describe("runtime", () => {
     };
     expect(await promptFor({ survey: false }, "supervisor")).not.toMatch(/survey_skipped/);
     expect(await promptFor({}, "supervisor")).toMatch(/survey_skipped/);
+  });
+  it("starts a Supervisor in a worktree (a Paseo worktree workspace) and names the main checkout for its host chores", async () => {
+    const home = tmpDir(); process.env.SLP_HOME = home;
+    const repo = initRepo("app"); const wt = join(tmpDir(), "wt"); sh(repo, "git", ["worktree", "add", "-q", "-b", "x", wt]);
+    writeFileSync(join(home, "config.json"), JSON.stringify({ sandbox: { runner: FAKE_RUNNER }, mcp: { port: 0 }, runtime: { claudePluginDir: home } }));
+    const off = { enabled: false };
+    const rt = createRuntime();
+    const paseo = new FakePaseo();
+    paseo.daemonConfig = { providers: Object.fromEntries(["supervisor", "lead", "peer-impl", "peer-review", "qa"].map((r) => [`slp-${r}`, { extends: r === "peer-review" ? "codex" : "claude", paseoTools: off }])), agentProfiles: [] };
+    await rt.capture(paseo);
+    const out = await rt.transformCreate({ config: { provider: "slp-supervisor", cwd: wt }, env: {} } as never);
+    await rt.close();
+    expect((out as { config: { systemPrompt: string } }).config.systemPrompt).toContain(`host chores in the repo's main checkout, ${repo}`);
   });
 });

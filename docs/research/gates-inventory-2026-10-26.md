@@ -21,7 +21,7 @@ Many of the throws are internal invariants, such as an unknown token or a corrup
 | # | Gate | Where | Protects | Seen | Verdict |
 |---|---|---|---|---|---|
 | A1 | The Supervisor's folder must be inside a git repo | projects.ts:73 | SLP needs git | — | Keep |
-| A2 | Not a worktree or submodule; must be the main checkout | projects.ts:74 | Trusted git dir (git.ts `gitDirFor`) | — | Keep |
+| A2 | Not a worktree or submodule; must be the main checkout | projects.ts:74 | Trusted git dir (git.ts `gitDirFor`) | **huskit** (2026-12-03, Paseo worktree workspace) | **Loosened 2026-12-03**: a worktree registers its main checkout; a submodule is still refused |
 | A3 | Not the home folder or above | projects.ts:77 | `~/.ssh` and the rest of home | — | Keep |
 | A4 | `.git/HEAD` must exist | projects.ts:79 | Broken clone | — | Keep |
 | A5 | No custom git drivers (filter, merge driver, textconv), except plain LFS; checked at register, spawn, worktree, commit, verify and setup | projects.ts:81, work.ts:78, git.ts:124, evidence.ts | Drivers run Peer-edited files outside the sandbox | — | Keep. Risk: repos using nbstripout or git-crypt cannot use SLP at all; revisit when one shows up |

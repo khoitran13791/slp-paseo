@@ -60,11 +60,22 @@ describe("ProjectRegistry.register (rev 5.11)", () => {
     const r = withOrigin(); rmSync(join(r, ".git", "HEAD"));
     expect(() => registry().register(r)).toThrow(/\.git has no HEAD, so the repo looks broken or incomplete.*git status.*clone the repo again/);
   });
-  it("refuses a folder outside any git repo, a worktree and a repo with command-running git drivers, saying how to fix each", () => {
+  it("registers a worktree's main checkout, under the same name as from the main checkout itself (gate A2 loosened, huskit 2026-12-03)", () => {
+    const reg = registry();
+    const r = withOrigin("app"); const wt = join(tmpDir(), "wt"); sh(r, "git", ["worktree", "add", "-q", "-b", "x", wt]);
+    mkdirSync(join(wt, "src"));
+    expect(reg.register(join(wt, "src"))).toEqual({ name: "app", repo: r });
+    expect(reg.register(r)).toEqual({ name: "app", repo: r });
+    expect(reg.names()).toEqual(["app"]);
+  });
+  it("still refuses a submodule: its .git file points into the parent repo, not at a main checkout", () => {
+    const sub = withOrigin("lib"); const parent = withOrigin("parent");
+    sh(parent, "git", ["-c", "protocol.file.allow=always", "submodule", "add", "-q", sub, "lib"]);
+    expect(() => registry().register(join(parent, "lib"))).toThrow(/submodule/);
+  });
+  it("refuses a folder outside any git repo and a repo with command-running git drivers, saying how to fix each", () => {
     const reg = registry();
     expect(() => reg.register(tmpDir())).toThrow(/not inside a git repo/);
-    const r = withOrigin(); const wt = join(tmpDir(), "wt"); sh(r, "git", ["worktree", "add", "-q", "-b", "x", wt]);
-    expect(() => reg.register(wt)).toThrow(/open the repo's main checkout/i);
     const d = withOrigin(); sh(d, "git", ["config", "filter.fmt.clean", "node x.js"]);
     expect(() => reg.register(d)).toThrow(/filter\.fmt\.clean/);
     expect(reg.names()).toEqual([]);

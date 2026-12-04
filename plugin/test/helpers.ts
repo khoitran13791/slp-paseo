@@ -142,7 +142,8 @@ export const TEST_SETUP: RoleSetup = {
 export function makeCtx(over: Record<string, unknown> = {}): { ctx: Ctx; paseo: FakePaseo; repo: string; home: string; config: SlpConfig; origin: string } {
   const repo = initRepo("demo"); // the folder name is the project name (rev 5.11)
   const home = tmpDir("slp-home-");
-  const config = parseSlpConfig({ sandbox: { runner: FAKE_RUNNER }, ...over });
+  // The final review gate (rev 5.19) is off unless a test turns it on: most tests are about other gates.
+  const config = parseSlpConfig({ sandbox: { runner: FAKE_RUNNER }, ...over, flags: { finalReview: false, ...(over.flags as Record<string, unknown> | undefined) } });
   // Since rev 5.11 every project has a remote: features start from it and ship pushes to it.
   const origin = pjoin(home, "origin.git"); sh(home, "git", ["init", "-q", "--bare", origin]);
   sh(repo, "git", ["remote", "add", config.ship.remote, origin]); sh(repo, "git", ["push", "-q", config.ship.remote, "main"]);

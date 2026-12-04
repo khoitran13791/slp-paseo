@@ -5,7 +5,7 @@ SLP is a Paseo plugin that runs a feature with a small team of agents. You talk 
 1. The Supervisor brainstorms the feature with you.
 2. A **Lead** turns the brainstorm into a spec and a plan.
 3. **Peer impl** agents (Claude) write the code, one task at a time, each in its own worktree.
-4. A **Peer review** agent (Codex) reviews each task.
+4. A **Peer review** agent (Codex) reviews each task, and once every task is in, the whole feature.
 5. A **QA** agent (Claude) runs the finished feature end to end, the way its user would, before you see the ship package.
 
 You make three kinds of decisions: the answers in the brainstorm, the spec approval, and the ship approval. Merging into `main` stays with you.
@@ -113,6 +113,8 @@ All keys are optional; defaults are in [`plugin/server/config.ts`](plugin/server
 | `limits.verifyTimeoutSeconds` | `900` | Longest a single verify run may take |
 | `limits.maxWriters` | `2` | Peer-impls running at once in one project |
 | `models.allowed` | `[]` (any) | Models a plan may assign to a task |
+| `review.task` | `{ "model": null, "thinkingOptionId": null }` | Model and thinking of each task's reviewer; `null` keeps the "Peer review" profile's. The final review always uses the profile (see "Final review" below) |
+| `flags.finalReview` | `true` | One review of the whole feature before QA and ship (see "Final review" below). If `false`, QA and the ship package do not wait for it |
 | `mcp.allow` | `{ "lead": {}, "supervisor": {} }` | MCP servers added for the Lead and the Supervisor, each as name → definition (same shape as Claude Code's `mcpServers`). See "Supervisor host work" below |
 | `flags.supervisorPlanApproval` | `true` | The Supervisor checks and approves the Lead's plan. If `false`, plans are approved automatically |
 | `flags.qa` | `true` | Run QA before the ship package (see "QA" below). If `false`, `slp_qa` says "QA is off" and the ship package does not need a QA result |
@@ -235,12 +237,28 @@ Before you choose a feature's direction, the Lead looks at the repo the way a st
 - Excerpts are short (at most 5 lines of 200 characters) and marked as quoted data. The plugin never runs the Lead's search commands.
 - In-flight features from before rev 5.18 run as before: no survey, no size warning.
 
+## Final review (rev 5.19)
+
+Each task gets its own review, and a feature has many tasks, so these reviews add up. You can run them on a lighter model and keep the strong one for a single review of the whole feature:
+
+```json
+{ "review": { "task": { "model": "gpt-6.2-sol", "thinkingOptionId": "high" } } }
+```
+
+in `~/.slp/config.json`, then `$PASEO plugin reload slp`. Each task's reviewer then runs `gpt-6.2-sol` with thinking `high`. The final reviewer runs on the "Peer review" agent profile.
+
+- Once every task is accepted or dropped, the Lead starts the final review (`slp_spawn {role: "peer-review", final: true}`). The reviewer gets a throwaway worktree at the feature head and the whole range since the base branch. It looks first for what a review of one task at a time misses: how the tasks fit together, the spec traced through the code end to end, invariants that span files.
+- A clean final review lets the Supervisor start QA. Blocking findings go back to the Lead, who fixes them with new tasks and runs the final review again, or overrules a finding with a ruling (`slp_rule dismiss_review: ["final"]`); the ruling shows in the ship package.
+- Both QA and the ship package need a clean final review of the exact feature head: a commit after it (a QA fix, a base merge) needs a new one. A new final review starts with the blocking findings of the earlier ones, and names the range changed since the last one.
+- The ship package has a `## Final review` section with each counted review and its non-blocking findings.
+- An in-flight feature gets the gate on the next plugin reload. Its Lead still has the old prompt, so the first `slp_qa` refusal tells the Supervisor what the Lead must run. Set `flags.finalReview: false` to finish a run without it.
+
 ## QA (rev 5.17)
 
 Before you see the ship package, a QA agent runs the feature the way its user would: a headless browser for a UI, real HTTP calls for an API, the commands for a CLI, a short script for a library.
 
 - The spec must have a `## Examples` table: one row per example, ids `E1`, `E2`…, with what the user does and what they see. The Supervisor shows you exactly this table when you approve the spec, so you approve what QA runs. An optional `## Run` section says how to start the app (command, URL, test accounts, config files not in git such as `.env`).
-- QA runs after the Lead accepts the feature and before the ship package. The plugin makes a throwaway worktree at the feature head, runs the spec's setup, and starts QA there. QA runs every `E#` row, then everything else the spec says, and submits one result: each row `pass` / `fail` / `unclear` / `blocked`, plus other points (`F#`, including `note`). A bug that is already on the base branch is a `note`, not a `fail`.
+- QA runs after the Lead accepts the feature and its final review is clean, and before the ship package. The plugin makes a throwaway worktree at the feature head, runs the spec's setup, and starts QA there. QA runs every `E#` row, then everything else the spec says, and submits one result: each row `pass` / `fail` / `unclear` / `blocked`, plus other points (`F#`, including `note`). A bug that is already on the base branch is a `note`, not a `fail`.
 - Fail points go to the Lead as new tasks, then QA runs again. Unclear points come to you in one question. After `limits.qaRounds` (default 2) rounds in a row that still fail, the Supervisor asks you: fix more, or ship with them. A round with only blocked points does not count.
 - The ship package needs a QA result on the exact feature head: a commit after QA (a fix, a base merge) needs a new run.
 - The evidence lands in `~/.slp/<project>/features/<slug>/qa/<n>/`.

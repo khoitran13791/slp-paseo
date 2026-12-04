@@ -15,6 +15,7 @@ export const SlpConfigSchema = z.object({
     watch: z.boolean().default(true),
     qa: z.boolean().default(true),
     survey: z.boolean().default(true), // rev 5.18 (spec §8): the Lead's survey before the direction is chosen
+    finalReview: z.boolean().default(true), // rev 5.19 (spec §6.7): one review of the whole feature on the reviewer profile, before QA and ship
   }).prefault({}),
   limits: z.object({
     resumeMaxAttempts: z.number().int().nonnegative().default(6),
@@ -27,6 +28,10 @@ export const SlpConfigSchema = z.object({
     qaRounds: z.number().int().positive().default(2),
   }).prefault({}),
   models: z.object({ allowed: z.array(z.string()).default([]) }).prefault({}),
+  // Rev 5.19 (spec §8): a lighter model or thinking for each task's reviewer; null keeps the slp-peer-review profile's. The final review uses the profile.
+  review: z.object({
+    task: z.object({ model: z.string().min(1).nullable().default(null), thinkingOptionId: z.string().min(1).nullable().default(null) }).prefault({}),
+  }).prefault({}),
   sandbox: z.object({
     // Rev 5.17 (spec §8): [] runs `sh -c <command>` in the worktree, with network, localhost and the plugin's env. A runner argv
     // from an older config.json (codex sandbox -P slp-verify …) still works: the command is appended after it.

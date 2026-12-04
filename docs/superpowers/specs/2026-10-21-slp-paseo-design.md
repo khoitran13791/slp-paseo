@@ -1,7 +1,7 @@
 # SLP trên Paseo — Design spec
 
 - Ngày: 2026-10-21 (rev 2: 2026-10-22, gộp kết quả spike; rev 3: 2026-10-22, sửa theo review độc lập; rev 4: 2026-10-22, mỗi feature một Supervisor + nhịp kiểm)
-- Trạng thái: draft rev 5.18, chờ anh duyệt
+- Trạng thái: draft rev 5.19, chờ anh duyệt
 - Paseo đã kiểm: 0.12.0 đang chạy (source v0.10.3 + v0.12.0, CLI, và probe live — xem [`docs/research/spikes-2026-10-21.md`](../../research/spikes-2026-10-21.md))
 - Superpowers đang cài: 6.4.1
 - Nền: báo cáo "Tinh túy Superpowers và SLP" (2026-10-09), spec SLP cũ `~/.agents/skills/slp/docs/spec.md` (không có Supervisor), mining transcript + git 2026-09-21 → 10-20, ghi chú [`docs/research/paseo-capabilities-verified.md`](../../research/paseo-capabilities-verified.md).
@@ -160,6 +160,14 @@
     9. kiểm live chặt hơn (§11.7).
   - Review Codex vòng 2 (trên `90fe1d1`, REVISE): lời mở đầu khảo sát chỉ khi brief mới nhất có `request` và `goal`, brief cũ chạy lời mở đầu thường, bỏ lỗi nhập của `slp_spawn`; câu kết của `slp_brief` xét cả Lead đang sống, không bảo gọi Lead thứ hai; kiểm live chạy local mode trên fixture ghim ở commit base của AC-641 và kiểm HEAD ban đầu của worktree Lead (§6.1, §7.2, §9, §11.7).
   - Review Codex vòng 3 (trên `e21fba2`): `assign` của Lead ghi `kickoff` (`survey` / `consult`); câu kết của `slp_brief` chỉ nói khảo sát đang chạy khi Lead sống nhận lời mở đầu khảo sát và chưa nộp (§5.2, §6.1, §7.2, §9, §11.7).
+- Rev 5.19 (2026-12-04, anh báo reviewer dùng `gpt-6.2-astra` review từng task: tốn quota và chậm; anh chọn "nhẹ từng task + gate review cuối", model task `gpt-6.2-sol` `high`). Review từng task chạy model nhẹ; model mạnh chỉ review một lần cả feature, trước QA và ship.
+  - Bằng chứng (2026-12-04): feature `scheduling-1b3-calendar` (huskit) review 2–4 vòng mỗi task, mỗi vòng ~4 phút với `gpt-6.2-astra` `high`, 9 fail / 3 pass; `p4-learner-quiz` (grasp) 2–3 vòng mỗi task. Phần lớn finding blocking là ca biên sâu (DST, năm 10000, trang 1.000 dòng).
+  - `review.task: {model, thinkingOptionId}` (§8, mặc định `null` = profile `slp-peer-review` như cũ): model và thinking của reviewer từng task. Anh đặt `gpt-6.2-sol` `high`.
+  - Review cuối (`flags.finalReview`, mặc định `true`): khi mọi task accepted hay dropped, không challenge mở, spec và plan đã duyệt, Lead gọi `slp_spawn {role: "peer-review", final: true, prompt}`. Plugin tạo worktree dùng-một-lần tại HEAD của `feat/<slug>`, chạy `setup`, tạo reviewer theo profile `slp-peer-review` (không áp `review.task`). Reviewer mang task `final` (plan task là `T#`, không trùng). Brief: dải `git diff <merge-base>..<HEAD>`, dải đổi từ lần review cuối trước, đường dẫn spec và plan, danh sách task, lệnh verify của spec, finding blocking của các lần review cuối trước. Prompt vai: tìm trước điều review từng task bỏ sót (task ghép với nhau, contract và ví dụ của spec chạy xuyên code, bất biến nhiều file, code trùng hay chết giữa các task, test thiếu ở mức feature).
+  - Đếm như review task (§5.3): review mới nhất của mỗi reviewer trên đúng HEAD, chỉ tính sau khi turn reviewer kết thúc sạch; ruling `dismiss_review: ["final"]` gạt các review cuối fail đã kiểm trước nó; reviewer đổi file tracked → hết sạch tới khi có review khác. Một reviewer cuối trên HEAD chưa có review được tính → `slp_spawn` final từ chối ("already running"); reviewer cuối của HEAD cũ bị retire khi spawn mới.
+  - Gate: `slp_qa` và `slp_ship_package` đòi review cuối sạch trên đúng HEAD (trước QA, trước khi chạy suite). Commit sau đó (sửa sau QA, merge base) cần review cuối mới. Gói ship có mục `## Final review` (mỗi review được tính, số blocking/non-blocking, tối đa 5 finding non-blocking, "overruled by a ruling" nếu bị gạt), đứng trước mục QA.
+  - Lead: review cuối sạch → báo Supervisor sẵn sàng QA; fail → task sửa (plan mới) rồi review cuối lại, hoặc `slp_rule dismiss_review: ["final"]`. Sửa theo QA xong cũng review cuối lại. Supervisor gọi `slp_qa` khi Lead báo review cuối sạch.
+  - Feature đang chạy: gate có hiệu lực sau lần reload plugin; Lead cũ chưa có prompt mới, nên lời từ chối của `slp_qa` nói rõ Lead phải gọi gì. `flags.finalReview: false` tắt hẳn.
 - Rev 5.16 (2026-12-01, sau lần chạy thật đầu tiên trên repo grasp: feature `p2-fetch-article`, 12/12 task accept, ship local tại `82190ec`; anh chốt qua brainstorm cùng ngày). Thước đo của rev này: giảm việc của anh tới mức thấp nhất, vì đó là mục tiêu của SLP (§1). Bằng chứng từ run P2:
   - Supervisor chỉ chạy được lệnh đọc. Cài gói, merge, chạy thật đều chờ anh, mà trong Paseo anh không mở được terminal.
   - Lead không có mạng: `pnpm add better-sqlite3@12.5.0 --offline` lỗi `ERR_PNPM_NO_OFFLINE_META`. Spec chỉ ghi được "chưa có trong store của máy" và đẩy việc cài gói sang anh; gói sau đó được commit thẳng lên `main`, không qua review.
@@ -291,7 +299,7 @@ Không gắn với project nào. Lần chạy đầu: một project mới, anh �
 | State | `~/.slp/<project>/`, append-only JSONL, plugin là writer duy nhất | Bền qua run; không để dấu vết trong repo |
 | Feedback ngược | Challenge có bằng chứng ở mọi tầng + `slp_ask` không chặn | Lõi khác biệt của SLP |
 | Pilot | Project mới, anh định nghĩa sau; **không làm replay** | Anh chốt |
-| Model | Supervisor `claude-opus-5-5` `high`, Lead `claude-opus-5-5` `xhigh`, Peer-impl `claude-sonnet-5-5` `high`, Peer-review `gpt-6-astra` `xhigh`, QA `claude-opus-5-5` `high` (rev 5.17), đặt trong Paseo agent profile của từng vai (§8). Lead nâng model cho từng task trong danh sách anh cho phép (`models.allowed`), Supervisor duyệt khi duyệt plan | Plan sai thì mọi Peer làm sai theo, nên Lead mạnh nhất; Supervisor duyệt plan nên không yếu hơn Lead; Peer là vai đông nhất và có verify + review kiểm sau; reviewer là chốt độc lập duy nhất trước accept. Anh đổi model một chỗ |
+| Model | Supervisor `claude-opus-5-5` `high`, Lead `claude-opus-5-5` `xhigh`, Peer-impl `claude-sonnet-5-5` `high`, Peer-review `gpt-6-astra` `xhigh`, QA `claude-opus-5-5` `high` (rev 5.17), đặt trong Paseo agent profile của từng vai (§8). Rev 5.19: reviewer từng task dùng `review.task` khi anh đặt (model nhẹ), profile Peer-review dành cho review cuối cả feature. Lead nâng model cho từng task trong danh sách anh cho phép (`models.allowed`), Supervisor duyệt khi duyệt plan | Plan sai thì mọi Peer làm sai theo, nên Lead mạnh nhất; Supervisor duyệt plan nên không yếu hơn Lead; Peer là vai đông nhất và có verify + review kiểm sau; reviewer là chốt độc lập duy nhất trước accept. Anh đổi model một chỗ |
 | Vendor | Supervisor, Lead, Peer-impl = Claude; Peer-review = Codex; QA = Claude (rev 5.17). Đổi được qua `extends`; ràng buộc: reviewer khác vendor với implementer. Rev 5.9: anh chọn giữ reviewer Codex cho pilot trên repo của anh (T21 dòng 19, phương án c). Rev 5.17: reviewer Codex chạy full access, không chặn đọc | Review độc lập là lý do duy nhất còn lại. Trước rev 5.17, lý do còn gồm sandbox của từng vendor (S3, S10a, T21); rev 5.17 bỏ mọi sandbox (§4) |
 | Commit | Peer không commit; plugin commit thay Peer lúc `slp_report`, luôn tắt hook | Plugin biết chắc commit hash để verify/review/merge, và bộ lọc commit loại file secret, file được bảo vệ. Trước rev 5.17 sandbox còn giữ `.git` chỉ đọc (Codex cố ý, S9); rev 5.17: "Peer không commit" là luật prompt; Peer tự commit thì plugin vẫn lọc lịch sử first-parent `tip..HEAD` (tip = commit đã ghi cuối của task, chưa có thì BASE; §7.1 Commit thay Peer) |
 | Chạy code của Peer | Rev 5.17: plugin chạy verify và hook của repo qua `sandbox.runner`, mặc định là shell thường trong worktree, có mạng và localhost, có timeout; verify đổi file tracked thì không xanh. Rev 5.9–5.16: trong `codex sandbox -P slp-verify` | Test cần dev server, Playwright, mạng. Hook/test do Peer sửa chạy với toàn quyền của anh (S10): anh chấp nhận rủi ro này ở rev 5.17 (§13) |
@@ -1090,7 +1098,7 @@ Rev 5.17: provider `slp-qa` không bắt buộc. Thiếu nó thì Supervisor, Le
   "flags": {
     "ask": true, "evidenceCheck": true, "touchSetGuard": true,
     "crossVendorReview": true, "supervisorPlanApproval": true, "autoResume": true,
-    "watch": true, "qa": true, "survey": true
+    "watch": true, "qa": true, "survey": true, "finalReview": true
   },
   "limits": {
     "resumeMaxAttempts": 6, "challengeAnswerMinutes": 30,
@@ -1100,6 +1108,7 @@ Rev 5.17: provider `slp-qa` không bắt buộc. Thiếu nó thì Supervisor, Le
   "models": {
     "allowed": ["claude-sonnet-5-5", "claude-opus-5-5"]
   },
+  "review": { "task": { "model": null, "thinkingOptionId": null } },
   "mcp": { "allow": { "lead": {}, "supervisor": {} } },
   "rotation": { "contextRatio": 0.6, "maxTurns": 200 },
   "runtime": { "claudePluginDir": null },
@@ -1118,6 +1127,7 @@ Rev 5.17: provider `slp-qa` không bắt buộc. Thiếu nó thì Supervisor, Le
 - Key đã bỏ ở rev 5.17: `sandbox.hostRunner` (runner của `slp_host_run`), `sandbox.denyRead` (cùng danh sách file credential luôn bị chặn), `sandbox.claudeAllowedDomains`, `sandbox.registryDomains`. Có trong `~/.slp/config.json` thì plugin bỏ qua và ghi một dòng cảnh báo vào log của nó, không lỗi.
 - `flags.survey` (rev 5.18, mặc định `true`): bước khảo sát của Lead trước khi chọn hướng (§6.1). `false`: prompt Supervisor, câu kết của `slp_brief` và lời mở đầu Lead như rev 5.17 (trừ một điểm: Lead đang sống thì câu kết chỉ bảo gửi điều làm rõ cho Lead bằng `slp_send`, §7.2), không có `size_over_estimate`.
 - `flags.qa`, `limits.qaRounds` (rev 5.17): bật bước QA nghiệm thu; số lần QA liên tiếp còn điểm `fail` trước khi Supervisor báo anh (§6.8).
+- `review.task` (rev 5.19): model và thinking của reviewer từng task; `null` = của profile `slp-peer-review`. `flags.finalReview` (rev 5.19, mặc định `true`): review cuối cả feature theo profile, trước QA và ship (rev 5.19 ở đầu spec).
 - `limits.humanReminderMinutes`: việc chờ anh quá số phút này thì Supervisor nhắc anh một dòng (§6.6).
 - `mcp.allow` (rev 5.16): server MCP thêm cho Lead (`lead`) và Supervisor (`supervisor`), mỗi mục là tên server → định nghĩa cùng dạng với `mcpServers` của Claude Code. Mặc định rỗng. Ví dụ (URL chưa kiểm):
   ```json

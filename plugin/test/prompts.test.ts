@@ -150,6 +150,20 @@ describe("role prompts", () => {
     expect(p).toContain("abc1234");
     expect(p).toContain("unverified testimony");
   });
+  it("tells the Lead to run the final review once every task is accepted, and the Supervisor to start QA only after it (rev 5.19)", () => {
+    const lead = leadPrompt("cache", {});
+    expect(lead).toContain('slp_spawn {role: "peer-review", final: true, prompt}');
+    expect(lead).toContain('slp_rule dismiss_review: ["final"]');
+    expect(lead).toMatch(/QA fail points[^\n]*run the final review again/);
+    expect(supervisorPrompt("demo", "cache", {})).toMatch(/clean final review[^\n]*call slp_qa/);
+  });
+  it("a final reviewer (rev 5.19) gets the whole-feature prompt, not the per-task one", () => {
+    const p = promptFor(ident("peer-review", { task: "final" }), {});
+    expect(p).toContain("# Role: Final review (feature cache, commit abc1234)");
+    expect(p).toContain("whole feature");
+    expect(p).toContain("unverified testimony");
+    expect(p).not.toContain("Read the task brief");
+  });
   it("task brief lists premises and marks open hypotheses", () => {
     const b = taskBrief("cache", task, premises, "Keep retries consistent.");
     expect(b).toContain("[SLP] Task T4: Cache results");

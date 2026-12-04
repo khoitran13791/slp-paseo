@@ -1,5 +1,7 @@
 import { z } from "zod";
 import { appendAs, claimContracts, heldByOthers, humanMessagesFor, leadAddress, notify, refreshDigest, releaseContracts, repoOf, requireFeature, routeFrom, supervisorAddress, syncHumanMessages, waitsOfOthers, type Ctx } from "../context";
+import { FINAL, finalReviewOn } from "../finalReview";
+import { headOf } from "../git";
 import type { Identity } from "../identity";
 import type { ToolDef } from "../mcp/server";
 import { checkPlan, contractsOf } from "../planCheck";
@@ -332,16 +334,20 @@ export function decisionTools(ctx: Ctx): ToolDef[] {
       },
     }),
     defineTool({
-      name: "slp_rule", description: "Record a plan-level ruling R# (and optionally drop tasks). dismiss_review: tasks whose failing reviews on their current commit you overrule; the ruling shows in the ship package.",
+      name: "slp_rule", description: 'Record a plan-level ruling R# (and optionally drop tasks). dismiss_review: tasks whose failing reviews on their current commit you overrule, or "final" for the failing final review of the feature head; the ruling shows in the ship package.',
       roles: ["lead"],
       input: z.object({ decision: z.string().min(1), reason: z.string().min(1), cost_if_wrong: z.string().min(1), drop: z.array(z.string()).default([]), dismiss_review: z.array(z.string()).default([]), about: z.string().optional() }),
       run(who, a) {
         // Input check of dismiss_review (rev 5.14 review fix), not a gate: a typo must not print a dismissal of nothing in the ship package.
         if (a.dismiss_review.length) {
-          const tasks = deriveFeature(who.feature!, ctx.stores.feature(who.project, who.feature!).all()).tasks;
+          const events = ctx.stores.feature(who.project, who.feature!).all();
+          const tasks = deriveFeature(who.feature!, events).tasks;
           const failing = [...tasks.values()].filter((t) => t.reviewFails.length).map((t) => t.id);
+          // Rev 5.19: "final" overrules the failing final review of the feature head (the Lead's worktree).
+          if (who.worktree && finalReviewOn(events, headOf(who.worktree)).fails.length) failing.push(FINAL);
           const choices = `tasks with a failing checked review: ${failing.join(", ") || "none"}`;
           for (const id of a.dismiss_review) {
+            if (id === FINAL) { if (!failing.includes(FINAL)) throw new ToolError(`dismiss_review: final has no failing checked review on the feature head; ${choices}`); continue; }
             if (!tasks.has(id)) throw new ToolError(`dismiss_review: ${id} is not a task of the current plan; ${choices}`);
             if (!failing.includes(id)) throw new ToolError(`dismiss_review: ${id} has no failing checked review on its current commit; ${choices}`);
           }

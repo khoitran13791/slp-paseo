@@ -1,5 +1,6 @@
 import { assertCanWrite } from "./authority";
 import type { SlpConfig } from "./config";
+import { FINAL } from "./finalReview";
 import { extractHumanMessages, type SeenIds, type TimelineItemLike, type TimelineMarks } from "./human";
 import type { Identity, IdentityRegistry } from "./identity";
 import { contractQueues, holderOf } from "./planCheck";
@@ -199,7 +200,7 @@ export async function syncHumanMessages(ctx: Ctx, ident: Identity): Promise<void
     // sentAt: when the human sent it; a message recorded late (a dropped turn_started) must not read as newer than what it answers (rev 5.14, H-1).
     appendPlugin(ctx, ident.project, store, { kind: "human_message", data: { agentId: ident.agentId, text: m.text, messageId: m.messageId, role: ident.role, ...(m.timestamp ? { sentAt: m.timestamp } : {}) } });
     if (ident.role === "peer-impl" || ident.role === "peer-review") {
-      const who = ident.role === "peer-review" ? `the reviewer of ${ident.task}` : `Peer ${ident.task}`; // T21 B-6
+      const who = ident.role === "peer-review" ? (ident.task === FINAL ? "the final reviewer" : `the reviewer of ${ident.task}`) : `Peer ${ident.task}`; // T21 B-6
       notify(ctx, leadAddress(ident.project, ident.feature!), `The human messaged ${who} directly: "${m.text.slice(0, 500)}". Decide whether it changes direction and record it (slp_rule or slp_challenge).`);
     }
     // Spec §6.1: the human may talk to the Lead directly, and the Supervisor keeps the brainstorm record, so it hears every such message.

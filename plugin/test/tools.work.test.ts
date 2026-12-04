@@ -515,6 +515,69 @@ describe("report → review → accept", () => {
   });
 });
 
+describe("review models and the final review (rev 5.19)", () => {
+  const FINAL_ON = { flags: { qa: false, finalReview: true } };
+  const LIGHT = { review: { task: { model: "gpt-6.2-sol", thinkingOptionId: "high" } } };
+  it("runs a task's reviewer on review.task's model and thinking when they are set", async () => {
+    const r = await withLeadAndPlan(undefined, undefined, LIGHT);
+    await r.call(r.lead, "slp_spawn", { role: "peer-impl", task: "T1", prompt: "x" });
+    const peer = r.ctx.identities.byAgent(r.paseo.created[1]!.id)!;
+    writeFileSync(join(peer.worktree!, "src.ts"), "export const x = 1;\n");
+    await r.call(peer, "slp_report", { status: "done", message: "add src", report: "Added src.ts." });
+    await processReportFor(r.ctx, peer);
+    expect((await r.call(r.lead, "slp_spawn", { role: "peer-review", task: "T1", prompt: "review" })).isError).toBeFalsy();
+    expect(r.paseo.created.at(-1)!.config).toMatchObject({ provider: "slp-peer-review/gpt-6.2-sol", thinkingOptionId: "high" });
+  });
+  it("starts the final review only once every task is accepted or dropped, at the feature head, on the profile's model", async () => {
+    const r = await withLeadAndPlan(undefined, undefined, { ...FINAL_ON, ...LIGHT });
+    expect(await r.call(r.lead, "slp_spawn", { role: "peer-review", final: true, prompt: "x" })).toMatchObject({ isError: true, text: expect.stringMatching(/not ready for the final review[\s\S]*T1 is pending/) });
+    dropAll(r);
+    expect(await r.call(r.lead, "slp_spawn", { role: "peer-review", final: true, task: "T1", prompt: "x" })).toMatchObject({ isError: true, text: expect.stringMatching(/drop task/) });
+    expect(await r.call(r.lead, "slp_spawn", { role: "peer-impl", final: true, prompt: "x" })).toMatchObject({ isError: true, text: expect.stringMatching(/final is for role "peer-review"/) });
+    const head = headOf(r.lead.worktree!);
+    expect((await r.call(r.lead, "slp_spawn", { role: "peer-review", final: true, prompt: "Look at the retry path." })).isError).toBeFalsy();
+    const made = r.paseo.created.at(-1)!;
+    expect(made.config).toMatchObject({ provider: "slp-peer-review/gpt-6-astra" });
+    expect((made.config as { thinkingOptionId?: string }).thinkingOptionId).toBeUndefined();
+    expect(headOf(made.cwd)).toBe(head);
+    expect(r.ctx.identities.byAgent(made.id)).toMatchObject({ role: "peer-review", task: "final", reviewCommit: head });
+    const base = sh(r.repo, "git", ["merge-base", head, featureBase(r.ctx, "demo", "cache")]);
+    expect(made.prompt).toContain(`git diff ${base}..${head}`);
+    expect(made.prompt).toContain("Look at the retry path.");
+    expect(await r.call(r.lead, "slp_spawn", { role: "peer-review", final: true, prompt: "again" })).toMatchObject({ isError: true, text: expect.stringMatching(/already running/) });
+  });
+  it("builds the ship package only on a clean final review of the head; a ruling can overrule a failing one, and a new commit needs a new review", async () => {
+    const r = await withLeadAndPlan(undefined, undefined, FINAL_ON);
+    dropAll(r);
+    const head = headOf(r.lead.worktree!);
+    const pkg = () => r.call(r.sup, "slp_ship_package", { feature: "cache", summary: "s" });
+    expect(await pkg()).toMatchObject({ isError: true, text: expect.stringMatching(new RegExp(`no clean final review on ${head.slice(0, 7)}[\\s\\S]*final: true`)) });
+    const rule = () => r.call(r.lead, "slp_rule", { decision: "the keys differ on purpose", reason: "r", cost_if_wrong: "a stale read", dismiss_review: ["final"] });
+    expect(await rule()).toMatchObject({ isError: true, text: expect.stringMatching(/dismiss_review: final has no failing checked review/) });
+    await r.call(r.lead, "slp_spawn", { role: "peer-review", final: true, prompt: "x" });
+    const rev = r.ctx.identities.byAgent(r.paseo.created.at(-1)!.id)!;
+    await r.call(rev, "slp_review", { commit: head, verdict: "fail", findings: [{ severity: "blocking", file: "src.ts", line: 3, issue: "T1 and T2 disagree on the key" }] });
+    expect(await pkg()).toMatchObject({ isError: true, text: expect.stringMatching(/no clean final review/) }); // counted only after the turn-end check
+    expect(finalizeReview(r.ctx, rev)).toBe(true);
+    await r.ctx.router.flush();
+    expect(r.paseo.sent.find((s) => s.agentId === r.lead.agentId && s.text.startsWith("[SLP") && s.text.includes("Final review"))?.text).toMatch(/fail, 1 blocking[\s\S]*dismiss_review: \["final"\]/);
+    expect(await pkg()).toMatchObject({ isError: true, text: expect.stringMatching(new RegExp(`reviewer ${rev.agentId} still has a failing final review \\(1 blocking\\)`)) });
+    expect((await rule()).isError).toBeFalsy();
+    const ok = await pkg();
+    expect(ok.isError).toBeFalsy();
+    expect(ok.text).toMatch(new RegExp(`## Final review\\n- fail, 1 blocking, 0 non-blocking \\(reviewer ${rev.agentId}\\), overruled by a ruling`));
+    sh(r.lead.worktree!, "git", ["-c", "core.hooksPath=/dev/null", "commit", "-q", "--allow-empty", "-m", "fix after QA"]);
+    const next = headOf(r.lead.worktree!);
+    expect(await pkg()).toMatchObject({ isError: true, text: expect.stringMatching(new RegExp(`no clean final review on ${next.slice(0, 7)}`)) });
+    // A new final review retires the one of the old head, and checks the earlier blocking findings first.
+    expect((await r.call(r.lead, "slp_spawn", { role: "peer-review", final: true, prompt: "y" })).isError).toBeFalsy();
+    expect(r.ctx.identities.byAgent(rev.agentId!)).toBeNull();
+    const again = r.paseo.created.at(-1)!;
+    expect(again.prompt).toContain(`git diff ${head}..${next}`);
+    expect(again.prompt).toMatch(/## Earlier final reviews[^\n]*\n- [0-9a-f]{7} src\.ts:3: T1 and T2 disagree on the key/);
+  });
+});
+
 describe("ship", () => {
   it("tells the human what approval does: a push, and a PR only when ship.openPr is on (rev 5.10 F7)", async () => {
     const r = await withLeadAndPlan();

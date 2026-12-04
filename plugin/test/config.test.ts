@@ -28,7 +28,8 @@ describe("parseSlpConfig", () => {
   });
   it("applies every default from the spec", () => {
     const c = parseSlpConfig({});
-    expect(c.flags).toEqual({ ask: true, evidenceCheck: true, touchSetGuard: true, crossVendorReview: true, supervisorPlanApproval: true, autoResume: true, watch: true, qa: true, survey: true });
+    expect(c.flags).toEqual({ ask: true, evidenceCheck: true, touchSetGuard: true, crossVendorReview: true, supervisorPlanApproval: true, autoResume: true, watch: true, qa: true, survey: true, finalReview: true });
+    expect(c.review).toEqual({ task: { model: null, thinkingOptionId: null } });
     expect(c.limits).toEqual({ resumeMaxAttempts: 6, challengeAnswerMinutes: 30, noReportNudges: 1, verifyTimeoutSeconds: 900, maxCommitFiles: 500, humanReminderMinutes: 30, maxWriters: 2, qaRounds: 2 });
     expect(c.sandbox.runner).toEqual([]);
     expect(c.rotation).toEqual({ contextRatio: 0.6, maxTurns: 200 });

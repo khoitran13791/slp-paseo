@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { headOf } from "../server/git";
 import { onTurnEnded, onTurnStarted, reconcile } from "../server/hooks";
-import { featureBase } from "../server/tools/work";
+import { featureBase, finalizeReview } from "../server/tools/work";
 import { approveSetup, dropAll, sh, TEST_SETUP, withLeadAndPlan } from "./helpers";
 
 type World = Awaited<ReturnType<typeof withLeadAndPlan>>;
@@ -14,6 +14,15 @@ const ops = (r: World, type: string) => r.events().filter((e) => e.kind === "ops
 const toSup = (r: World) => r.paseo.sent.filter((s) => s.agentId === "sup-1" && s.text.startsWith("[SLP qa #"));
 
 describe("slp_qa (rev 5.17)", () => {
+  it("waits for a clean final review of the feature head when flags.finalReview is on (rev 5.19)", async () => {
+    const r = await withLeadAndPlan(undefined, undefined, { flags: { finalReview: true } }); dropAll(r);
+    expect(await r.call(r.sup, "slp_qa", { feature: "cache" })).toMatchObject({ isError: true, text: expect.stringMatching(/no clean final review on [0-9a-f]{7}[\s\S]*final: true/) });
+    await r.call(r.lead, "slp_spawn", { role: "peer-review", final: true, prompt: "x" });
+    const rev = qaIdent(r);
+    await r.call(rev, "slp_review", { commit: rev.reviewCommit, verdict: "pass", findings: [] });
+    finalizeReview(r.ctx, rev);
+    expect((await r.call(r.sup, "slp_qa", { feature: "cache" })).isError).toBeFalsy();
+  });
   it("refuses while tasks are open, then starts a background QA in Bypass in a worktree at the feature head, with a brief from the spec", async () => {
     const r = await withLeadAndPlan();
     expect((await r.call(r.sup, "slp_qa", { feature: "cache" })).text).toMatch(/T1 is pending/);

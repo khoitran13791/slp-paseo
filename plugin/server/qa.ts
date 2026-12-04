@@ -1,3 +1,4 @@
+import { finalReviewBlockers } from "./finalReview";
 import type { FeatureState } from "./store/derive";
 import type { SlpEvent } from "./store/events";
 
@@ -13,11 +14,7 @@ const asResult = (e: SlpEvent): QaResult => e.data as unknown as QaResult;
  * covers the stale and parked ones: derive gives them those statuses.
  */
 export function qaBlockers(st: FeatureState): string[] {
-  const out: string[] = [];
-  if (st.halted) out.push("the feature is halted (the human changed the goal)");
-  for (const [name, doc] of [["spec", st.spec], ["plan", st.plan]] as const) if (!doc || !doc.approved) out.push(doc ? `${name} v${doc.version} is not approved` : `no ${name}`);
-  for (const t of st.tasks.values()) if (t.status !== "accepted" && t.status !== "dropped") out.push(`${t.id} is ${t.status}`);
-  for (const c of st.challenges.values()) if (c.open) out.push(`${c.id} is open`);
+  const out = finalReviewBlockers(st);
   if (st.spec?.approved && !st.approvedExamples?.length) out.push(`spec v${st.spec.version} has no "## Examples" rows; ask the Lead for a new spec version with them`);
   return out;
 }

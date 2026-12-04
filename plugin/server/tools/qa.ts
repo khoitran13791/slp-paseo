@@ -8,6 +8,7 @@ import { addWorktree, deleteBranch, git, headOf, removeWorktree, trackedChanges 
 import type { Identity } from "../identity";
 import type { ToolDef } from "../mcp/server";
 import { qaBrief } from "../prompts";
+import { finalReviewMissing } from "../finalReview";
 import { failRounds, qaBases, qaBlockers, recheckList, renderQa, type QaResult } from "../qa";
 import { sectionOf } from "../specSections";
 import { deriveFeature } from "../store/derive";
@@ -58,6 +59,9 @@ export function qaTools(ctx: Ctx): ToolDef[] {
         const blockers = qaBlockers(st);
         if (blockers.length) throw new ToolError(`not ready for QA:\n${blockers.map((b) => `- ${b}`).join("\n")}`);
         const head = headOf(lead.worktree);
+        // Rev 5.19 (spec §6.7): the final review comes first; QA runs on a head that it found clean.
+        const unreviewed = ctx.config.flags.finalReview ? finalReviewMissing(events, head) : null;
+        if (unreviewed) throw new ToolError(unreviewed);
         const round = events.filter((e) => e.kind === "qa").length + 1;
         const evidenceDir = join(ctx.stores.featureDir(who.project, feature), "qa", String(round));
         const md = ctx.stores.readDoc(st.spec!.path);

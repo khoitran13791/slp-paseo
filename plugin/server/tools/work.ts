@@ -9,7 +9,8 @@ import { addWorktree, type BaseBranch, changedFiles, deleteBranch, diffStat, git
 import type { Identity } from "../identity";
 import type { ToolDef } from "../mcp/server";
 import { contractQueues, contractsOf, holderOf, isContract } from "../planCheck";
-import { leadKickoff, reviewBrief, surveyKickoff, taskBrief, type EarlierReview } from "../prompts";
+import { FINAL, finalReviewBlockers, finalReviewMissing, renderFinalReview } from "../finalReview";
+import { finalReviewBrief, leadKickoff, reviewBrief, surveyKickoff, taskBrief, type EarlierReview } from "../prompts";
 import { latestQaResult, qaBases, renderQa, type QaResult } from "../qa";
 import type { SlpEvent } from "../store/events";
 import { findHumanQuote, messageUsed, verifyShipApproval } from "../quote";
@@ -92,7 +93,7 @@ async function projectIdOf(ctx: Ctx, repo: string): Promise<string | null> {
   }
 }
 
-export async function createAgent(ctx: Ctx, role: Role, o: { project: string; feature: string | null; task: string | null; placement: Placement; reviewCommit?: string | null; parent: string | null; title: string; prompt: string; model?: string; deferPrompt?: boolean; setup?: string | null; beforeStart?: () => void }): Promise<{ agentId: string; ident: Identity }> {
+export async function createAgent(ctx: Ctx, role: Role, o: { project: string; feature: string | null; task: string | null; placement: Placement; reviewCommit?: string | null; parent: string | null; title: string; prompt: string; model?: string; thinking?: string; deferPrompt?: boolean; setup?: string | null; beforeStart?: () => void }): Promise<{ agentId: string; ident: Identity }> {
   try { await ctx.refreshSetup(); } catch (error) { throw new ToolError(error instanceof Error ? error.message : String(error)); }
   if (ctx.setup().missing.includes(role)) throw new ToolError(missingProviderError(role));
   const profile = ctx.setup().profile[role] ?? {};
@@ -100,7 +101,7 @@ export async function createAgent(ctx: Ctx, role: Role, o: { project: string; fe
   if (!model) throw new ToolError(missingProfileError(role));
   const minted = ctx.identities.mint({ role, project: o.project, feature: o.feature, task: o.task, reviewCommit: o.reviewCommit ?? null, parentAgentId: o.parent });
   const opts: CreateOptions = {
-    config: { provider: providerString(role, model), ...(profile.thinkingOptionId ? { thinkingOptionId: profile.thinkingOptionId } : {}), ...(profile.featureValues ? { featureValues: profile.featureValues } : {}) },
+    config: { provider: providerString(role, model), ...((o.thinking ?? profile.thinkingOptionId) ? { thinkingOptionId: o.thinking ?? profile.thinkingOptionId } : {}), ...(profile.featureValues ? { featureValues: profile.featureValues } : {}) },
     ...(o.parent ? { parent: o.parent } : {}), title: o.title, env: { SLP_TOKEN: minted.token },
     ...(o.deferPrompt ? {} : { prompt: o.prompt, clientMessageId: ctx.router.issue() }),
   };
@@ -183,7 +184,12 @@ export function finalizeReview(ctx: Ctx, rev: Identity): boolean {
   appendPlugin(ctx, rev.project, rev.feature, { kind: "ops", data: { type: "review_checked", task: rev.task, commit: review.data.commit, agentId: rev.agentId, reviewSeq: review.seq } });
   const findings = (review.data.findings as Array<{ severity: string; file: string; line?: number; issue: string; command?: string }> | undefined) ?? [];
   const blocking = Number(review.data.blocking ?? 0);
-  notify(ctx, leadAddress(rev.project, rev.feature!), `Review of ${rev.task} @${String(review.data.commit).slice(0, 7)}: ${String(review.data.verdict)}, ${blocking} blocking, ${findings.length - blocking} non-blocking.\n${findings.map((f) => `- [${f.severity}] ${f.file}${f.line ? `:${f.line}` : ""} ${f.issue}${f.command ? ` (ran: ${f.command})` : ""}`).join("\n")}`);
+  const final = rev.task === FINAL;
+  // Rev 5.19: a final review ends in a step of the Lead's that no task review has.
+  const next = !final ? "" : review.data.verdict === "pass" && blocking === 0
+    ? "\nTell the Supervisor the feature is ready for QA (slp_send to \"supervisor\")."
+    : "\nFix it with new tasks (a new plan version), accept them, then run the final review again; or overrule it with slp_rule dismiss_review: [\"final\"] and your reason (it shows in the ship package).";
+  notify(ctx, leadAddress(rev.project, rev.feature!), `${final ? "Final review" : `Review of ${rev.task}`} @${String(review.data.commit).slice(0, 7)}: ${String(review.data.verdict)}, ${blocking} blocking, ${findings.length - blocking} non-blocking.\n${findings.map((f) => `- [${f.severity}] ${f.file}${f.line ? `:${f.line}` : ""} ${f.issue}${f.command ? ` (ran: ${f.command})` : ""}`).join("\n")}${next}`);
   refreshDigest(ctx, rev.project, rev.feature!);
   return true;
 }
@@ -210,12 +216,39 @@ function serial<T>(key: string, fn: () => Promise<T>): Promise<T> {
   return next;
 }
 
+/**
+ * Rev 5.19 (spec §6.7): one reviewer of the whole feature at the Lead's head, on the slp-peer-review profile. A final reviewer of an older
+ * head is retired: its review no longer counts. One without a checked review on this head is still at work.
+ */
+async function spawnFinalReview(ctx: Ctx, who: Identity, feature: string, st: FeatureState, leadBrief: string): Promise<string> {
+  const blockers = finalReviewBlockers(st);
+  if (blockers.length) throw new ToolError(`not ready for the final review:\n${blockers.map((b) => `- ${b}`).join("\n")}`);
+  if (!who.worktree) throw new ToolError("you have no worktree to review");
+  const head = headOf(who.worktree);
+  const repo = repoOf(ctx, who.project);
+  const events = ctx.stores.feature(who.project, feature).all();
+  for (const old of ctx.identities.active(who.project).filter((i) => i.feature === feature && i.role === "peer-review" && i.task === FINAL)) {
+    if (old.reviewCommit !== head) { await retireAgent(ctx, old, repo); continue; }
+    const counted = events.some((e) => e.kind === "ops" && e.data.type === "review_checked" && e.data.agentId === old.agentId);
+    if (!counted) throw new ToolError(`the final review of ${head.slice(0, 7)} is already running (agent ${old.agentId}); wait for it`);
+  }
+  const mergeBase = git(repo, ["merge-base", head, featureBase(ctx, who.project, feature)]).stdout.trim();
+  const previous = [...events].reverse().find((e) => e.kind === "review" && e.data.task === FINAL && e.data.commit !== head);
+  const prompt = finalReviewBrief({
+    feature, commit: head, mergeBase, previous: previous ? String(previous.data.commit) : null, specPath: st.spec!.path, planPath: st.plan!.path,
+    tasks: [...st.tasks.values()].map((t) => ({ id: t.id, title: t.title, status: t.status })), verify: st.approvedVerify ?? [], leadBrief, earlier: earlierReviews(events, FINAL, head),
+  });
+  const branch = `slp/${feature}/review-final-${head.slice(0, 7)}-${randomUUID().slice(0, 8)}`;
+  const { agentId } = await createAgent(ctx, "peer-review", { project: who.project, feature, task: FINAL, placement: { kind: "worktree", branch, base: head }, reviewCommit: head, parent: who.agentId, title: `[Review final] ${feature}`, prompt, setup: st.approvedSetup });
+  return `Final reviewer ${agentId} started on ${head.slice(0, 7)}: the whole feature since ${mergeBase.slice(0, 7)}. Its review comes to you; on a clean one, tell the Supervisor the feature is ready for QA.`;
+}
+
 export function workTools(ctx: Ctx): ToolDef[] {
   return [
     defineTool({
-      name: "slp_spawn", description: 'Create a Lead (Supervisor only) or a Peer for a task (Lead only). role: "lead" | "peer-impl" | "peer-review". merge_base: start a Peer-impl with the base branch merged in, to resolve conflicts.',
+      name: "slp_spawn", description: 'Create a Lead (Supervisor only) or a Peer for a task (Lead only). role: "lead" | "peer-impl" | "peer-review". merge_base: start a Peer-impl with the base branch merged in, to resolve conflicts. final: with role "peer-review" and no task, the final review of the whole feature at your branch head, once every task is accepted or dropped.',
       roles: ["supervisor", "lead"],
-      input: z.object({ role: z.enum(["lead", "peer-impl", "peer-review"]), feature: SLUG.optional(), task: z.string().optional(), model: z.string().optional(), prompt: z.string().min(1), merge_base: z.boolean().optional() }),
+      input: z.object({ role: z.enum(["lead", "peer-impl", "peer-review"]), feature: SLUG.optional(), task: z.string().optional(), model: z.string().optional(), prompt: z.string().min(1), merge_base: z.boolean().optional(), final: z.boolean().optional() }),
       run: (who, a) => serial(who.project, async () => {
         try { await ctx.refreshSetup(); } catch (error) { throw new ToolError(error instanceof Error ? error.message : String(error)); } // the Peer default and the allowlist check read the profile below
         const feature = requireFeature(who, a.feature);
@@ -264,6 +297,12 @@ export function workTools(ctx: Ctx): ToolDef[] {
         if (who.role !== "lead") throw new ToolError("only the Lead spawns Peers");
         if (!st.plan?.approved) throw new ToolError("the plan is not approved yet");
         if (!st.spec?.approved) throw new ToolError("the spec is not approved by the human yet");
+        if (a.final) {
+          if (a.role !== "peer-review") throw new ToolError('final is for role "peer-review": the final review of the whole feature');
+          if (a.task) throw new ToolError("a final review covers the whole feature; drop task");
+          if (!ctx.config.flags.finalReview) return "The final review is off (flags.finalReview is false in ~/.slp/config.json): tell the Supervisor the feature is ready for QA.";
+          return spawnFinalReview(ctx, who, feature, st, a.prompt);
+        }
         const task = st.tasks.get(a.task ?? "");
         if (!task) throw new ToolError(`unknown task ${a.task}`);
         if (a.role === "peer-impl") {
@@ -314,7 +353,9 @@ export function workTools(ctx: Ctx): ToolDef[] {
         if (!task.lastCommit || !task.branch) throw new ToolError(`${task.id} has no commit to review`);
         if (ctx.config.flags.evidenceCheck && !task.evidenceOk) throw new ToolError(`${task.id} has no green evidence on ${task.lastCommit.slice(0, 7)}`);
         const branch = `slp/${feature}/review-${task.id}-${task.lastCommit.slice(0, 7)}-${randomUUID().slice(0, 8)}`;
-        const { agentId } = await createAgent(ctx, "peer-review", { project: who.project, feature, task: task.id, placement: { kind: "worktree", branch, base: task.lastCommit }, reviewCommit: task.lastCommit, parent: who.agentId, title: `[Review ${task.id}] ${feature}`, prompt: reviewBrief(feature, task, task.lastCommit, a.prompt, earlierReviews(ctx.stores.feature(who.project, feature).all(), task.id, task.lastCommit)), setup: st.approvedSetup });
+        // Rev 5.19: review.task sets a lighter model or thinking for a task's reviewer; the final review keeps the profile's.
+        const light = ctx.config.review.task;
+        const { agentId } = await createAgent(ctx, "peer-review", { project: who.project, feature, task: task.id, placement: { kind: "worktree", branch, base: task.lastCommit }, reviewCommit: task.lastCommit, parent: who.agentId, title: `[Review ${task.id}] ${feature}`, prompt: reviewBrief(feature, task, task.lastCommit, a.prompt, earlierReviews(ctx.stores.feature(who.project, feature).all(), task.id, task.lastCommit)), setup: st.approvedSetup, ...(light.model ? { model: light.model } : {}), ...(light.thinkingOptionId ? { thinking: light.thinkingOptionId } : {}) });
         return `Reviewer ${agentId} started on ${task.lastCommit.slice(0, 7)}.`;
       }),
     }),
@@ -414,6 +455,15 @@ export function workTools(ctx: Ctx): ToolDef[] {
             ? `spec v${approved.spec.version} names no verify command; ask the Lead for a new spec version with a "## Verify" section and verify`
             : `not ready to ship:\n- ${approved.spec ? `spec v${approved.spec.version} is not approved` : "no spec"}`);
         }
+        // Rev 5.19 (spec §6.7): a clean final review of exactly this head, checked before QA's and before the suite runs.
+        let finalSection = "";
+        if (ctx.config.flags.finalReview) {
+          const head = headOf(lead.worktree);
+          const all = ctx.stores.feature(who.project, feature).all();
+          const missing = finalReviewMissing(all, head);
+          if (missing) throw new ToolError(missing);
+          finalSection = `## Final review\n${renderFinalReview(all, head)}\n\n`;
+        }
         // Rev 5.17 (spec §6.8): QA on exactly this head, checked before the suite runs; a commit after QA needs a new run.
         let qaSection = "";
         if (ctx.config.flags.qa) {
@@ -448,7 +498,7 @@ export function workTools(ctx: Ctx): ToolDef[] {
           ];
         });
         const host = hostCommits.length ? `## Supervisor on the host\n${hostCommits.join("\n")}\n\n` : "";
-        const text = `# Ship package: ${feature} @ ${v.commit.slice(0, 7)}\n\n${a.summary}\n\n## Diff\n${diffStat(lead.worktree, base, v.commit)}\n\n## Evidence\n- full suite green on ${v.commit}\n\n${qaSection}## Rulings\n${rulings.join("\n") || "- none"}\n\n## Open hypotheses\n${openH.join("\n") || "- none"}\n\n${host}## On approval\n${onApproval}\n`;
+        const text = `# Ship package: ${feature} @ ${v.commit.slice(0, 7)}\n\n${a.summary}\n\n## Diff\n${diffStat(lead.worktree, base, v.commit)}\n\n## Evidence\n- full suite green on ${v.commit}\n\n${finalSection}${qaSection}## Rulings\n${rulings.join("\n") || "- none"}\n\n## Open hypotheses\n${openH.join("\n") || "- none"}\n\n${host}## On approval\n${onApproval}\n`;
         await syncHumanMessages(ctx, who); // a message typed while the suite ran is older than the package; nothing else may be awaited before the append
         appendAs(ctx, who, feature, { kind: "ship_package", data: { commit: v.commit, text, plan } });
         return `${text}\nShow this to the human, including its "On approval" line. After they approve, call slp_ship with their exact words.`;

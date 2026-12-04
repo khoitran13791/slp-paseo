@@ -72,6 +72,8 @@ export interface Ctx {
   worktreeRoot: string;
   /** Permission requests left to the human, by agent (T20 records them; the watch pack, T19, shows them). */
   pendingPermissions: Map<string, { name: string; since: number }>;
+  /** A notification to the human through Paseo (0.18+); open is the agent whose tab it opens. A no-op on an older Paseo. */
+  notifyHuman(n: { title: string; body: string; key: string; open?: string }): void;
   log(message: string, error?: unknown): void;
 }
 

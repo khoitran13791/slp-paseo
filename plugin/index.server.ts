@@ -1,10 +1,13 @@
 import type { PluginServerContext } from "@getpaseo/plugin/server";
 import { onAgentArchived, onAgentClosed, onPermissionRequested, onPermissionResolved, onTurnEnded, onTurnStarted } from "./server/hooks";
-import { createRuntime } from "./server/runtime";
+import { createRuntime, type NotificationInput } from "./server/runtime";
 import { WAKE } from "./shared/rpc";
 
 export default function contribute(server: PluginServerContext) {
-  const rt = createRuntime();
+  // Paseo 0.18 adds server.notifications (not in the 0.12 SDK typings). An older Paseo has none: waits on the human then show only in the Supervisor's tab.
+  const notifications = (server as { notifications?: { send(input: NotificationInput): Promise<unknown> } }).notifications;
+  if (!notifications) console.error("[slp] this Paseo has no plugin notifications (0.18+); waits on the human show only in the Supervisor's tab");
+  const rt = createRuntime({ notify: notifications ? (input) => notifications.send(input) : undefined });
   const guard = (label: string, fn: () => Promise<void> | void) => Promise.resolve().then(fn).catch((e) => console.error(`[slp] ${label} failed`, e));
   // handle() returns no cleanup, so it stays out of offs; the plugin session ends its RPCs on stop.
   server.handle(WAKE, async (_input, { paseo }) => { await rt.wake(paseo); return { ok: true }; });

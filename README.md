@@ -109,7 +109,7 @@ All keys are optional; defaults are in [`plugin/server/config.ts`](plugin/server
 | `ship.openPr` | `"auto"` | `"auto"`: push `feat/<slug>`, and open a PR with `gh` only when the remote is on github.com and `gh auth status` passes; otherwise push only, and the ship package says why. `true`: always push and open a PR (a `gh` failure is an error; calling ship again only retries the PR, and if no PR can be opened you can tell the Supervisor to finish without one). `false`: push only. GitHub Enterprise needs `true` |
 | `ship.remote` | `origin` | Where `feat/<slug>` is pushed. A repo without it runs in local mode |
 | `watch.intervalMinutes` | `15` | How often the Supervisor gets a status pack |
-| `limits.humanReminderMinutes` | `30` | When the Supervisor reminds you of a decision still waiting on you |
+| `limits.humanReminderMinutes` | `30` | When the Supervisor reminds you of a decision still waiting on you (and, on Paseo 0.18 or later, when you get the second notification) |
 | `limits.verifyTimeoutSeconds` | `900` | Longest a single verify run may take |
 | `limits.maxWriters` | `2` | Peer-impls running at once in one project |
 | `models.allowed` | `[]` (any) | Models a plan may assign to a task |
@@ -283,6 +283,12 @@ From 0.14, Paseo closes an agent's runtime after an hour without activity and re
 ```json
 { "agents": { "providers": { "…": "unchanged" }, "idleRuntimeCleanup": false } }
 ```
+
+## Notifications (Paseo 0.18 and later)
+
+Paseo notifies a finished turn only once until you open the tab, and SLP's own messages keep the Supervisor's turns coming, so the turn that asks you something often goes by without a notification. On Paseo 0.18 or later the plugin sends its own notification for each thing waiting on you: spec approval, ship approval, a challenge only you can decide, and a permission an SLP agent is asking for. It sends one within 30 seconds of the wait starting, and a second one with the reminder after `limits.humanReminderMinutes`. Clicking it opens the Supervisor's tab, or the tab of the agent that asks for a permission. Brainstorm questions get no notification of their own yet.
+
+Paseo picks the channel. If you are looking at that tab, nothing is shown. If you have used the Mac in the last 3 minutes, the notification shows on the desktop, so let macOS show Paseo's notifications (System Settings → Notifications → Paseo). If you have been away longer, it goes as a push to a phone paired with the Paseo app; with no phone paired, it is lost. On Paseo older than 0.18 there is no plugin notification and only the reminder in the Supervisor's tab is left.
 
 ## 5. Turning it off
 

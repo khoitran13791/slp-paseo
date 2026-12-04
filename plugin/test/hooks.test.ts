@@ -239,14 +239,45 @@ describe("permissions, archive, tick", () => {
     expect(all.filter((t) => t.includes("approve spec v1"))).toHaveLength(1);
     expect(all.filter((t) => t.includes("permission Read"))).toHaveLength(1);
   });
+  it("notifies the human at once, once per wait, and opens the Supervisor for the spec and the agent that asks for a permission", async () => {
+    const w = world();
+    const got: Array<{ title: string; body: string; key: string; open?: string }> = [];
+    w.ctx.notifyHuman = (n) => { got.push(n); };
+    w.store.append({ feature: "cache", kind: "spec", by_role: "lead", by_agent: "lead-1", data: { version: 1, sha256: "s1", path: "p", premises: [] } });
+    w.ctx.pendingPermissions.set("peer-1", { name: "Read", since: Date.now() });
+    await tick(w.ctx);
+    await tick(w.ctx);
+    expect(got).toHaveLength(2);
+    const spec = got.find((n) => n.body.includes("approve spec v1"));
+    expect(spec?.open).toBe("sup-1");
+    expect(spec?.title).toContain("cache");
+    expect(got.find((n) => n.body.includes("permission Read"))?.open).toBe("peer-1");
+    expect(new Set(got.map((n) => n.key)).size).toBe(2);
+  });
+  it("notifies the human a second time when the reminder to the Supervisor goes out", async () => {
+    const w = world();
+    const got: Array<{ title: string; body: string; key: string; open?: string }> = [];
+    w.ctx.notifyHuman = (n) => { got.push(n); };
+    w.store.append({ feature: "cache", kind: "spec", by_role: "lead", by_agent: "lead-1", data: { version: 1, sha256: "s1", path: "p", premises: [] } });
+    await tick(w.ctx);
+    w.ctx.now = () => new Date(Date.now() + 31 * 60_000);
+    await tick(w.ctx);
+    await tick(w.ctx);
+    expect(got).toHaveLength(2);
+    expect(got[1]!.body).toContain("31 min");
+    expect(got[1]!.key).not.toBe(got[0]!.key);
+  });
   it("does not remind the human about a feature that was halted or shipped", async () => {
     const w = world();
+    const got: unknown[] = [];
+    w.ctx.notifyHuman = (n) => { got.push(n); };
     w.store.append({ feature: "cache", kind: "spec", by_role: "lead", by_agent: "lead-1", data: { version: 1, sha256: "s1", path: "p", premises: [] } });
     w.store.append({ feature: "cache", kind: "human_decision", by_role: "supervisor", by_agent: "sup-1", data: { decides: "change_goal", target: "", quote: "đổi hướng" } });
     w.ctx.now = () => new Date(Date.now() + 31 * 60_000);
     await tick(w.ctx);
     await w.ctx.router.flush();
     expect([...w.ctx.router.pending(), ...w.paseo.sent].some((m) => m.text.includes("waited on the human"))).toBe(false);
+    expect(got).toEqual([]);
   });
   it("finds a permission that was already pending when the plugin restarted (T21 row 24)", async () => {
     const w = world();

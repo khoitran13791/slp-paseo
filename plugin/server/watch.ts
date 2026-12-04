@@ -102,16 +102,19 @@ function activitySeq(events: readonly SlpEvent[]): number {
 const label = (i: Identity) => (i.role === "lead" ? "lead" : i.role === "qa" ? "qa" : i.role === "peer-review" ? `review ${i.task}` : String(i.task));
 const watchedAgents = (ctx: Ctx, project: string, feature: string) => ctx.identities.active(project).filter((i) => i.feature === feature && i.role !== "supervisor" && i.agentId);
 
-/** What has waited on the human longer than limits.humanReminderMinutes, keyed so each wait is reminded once. */
-export function humanWaits(ctx: Ctx, project: string, feature: string, now: Date): Array<{ key: string; what: string; minutes: number }> {
+/**
+ * What has waited on the human at least minMinutes (default limits.humanReminderMinutes), keyed so each wait is reminded once.
+ * agentId: the agent whose tab the human answers in, when it is not the Supervisor's (a permission).
+ */
+export function humanWaits(ctx: Ctx, project: string, feature: string, now: Date, minMinutes = ctx.config.limits.humanReminderMinutes): Array<{ key: string; what: string; minutes: number; agentId?: string }> {
   const events = ctx.stores.feature(project, feature).all();
   const st = deriveFeature(feature, events);
   // Same exclusion as the watch: a halted or shipped feature waits on nobody (review Codex 2026-10-23).
   if (st.halted || events.some((e) => e.kind === "shipped")) return [];
-  const out: Array<{ key: string; what: string; minutes: number }> = [];
-  const add = (key: string, what: string, sinceMs: number) => {
+  const out: Array<{ key: string; what: string; minutes: number; agentId?: string }> = [];
+  const add = (key: string, what: string, sinceMs: number, agentId?: string) => {
     const m = minutes(sinceMs, now);
-    if (m >= ctx.config.limits.humanReminderMinutes) out.push({ key: `${project}/${feature}/${key}`, what, minutes: m });
+    if (m >= minMinutes) out.push({ key: `${project}/${feature}/${key}`, what, minutes: m, ...(agentId ? { agentId } : {}) });
   };
   if (st.spec && !st.spec.approved) add(`spec:${st.spec.sha256}`, `approve spec v${st.spec.version}`, Date.parse(st.spec.ts));
   const pkg = [...events].reverse().find((e) => e.kind === "ship_package");
@@ -119,7 +122,7 @@ export function humanWaits(ctx: Ctx, project: string, feature: string, now: Date
   for (const c of st.challenges.values()) if (c.open && c.byRole === "supervisor") add(`c:${c.id}`, `decide ${c.id} on ${c.target}`, Date.parse(c.ts));
   for (const a of watchedAgents(ctx, project, feature)) {
     const perm = ctx.pendingPermissions.get(a.agentId!);
-    if (perm) add(`perm:${a.agentId}:${perm.since}`, `permission ${perm.name} for ${label(a)}`, perm.since);
+    if (perm) add(`perm:${a.agentId}:${perm.since}`, `permission ${perm.name} for ${label(a)}`, perm.since, a.agentId!);
   }
   return out;
 }

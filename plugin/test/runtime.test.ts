@@ -3,7 +3,7 @@ import { createServer, type AddressInfo } from "node:net";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { headOf } from "../server/git";
-import { createRuntime } from "../server/runtime";
+import { createRuntime, type NotificationInput } from "../server/runtime";
 import { FAKE_RUNNER, FakePaseo, initRepo, sh, tmpDir } from "./helpers";
 
 describe("runtime", () => {
@@ -17,6 +17,23 @@ describe("runtime", () => {
     expect(rt.ctx.projects.get("demo")).toEqual({ repo });
     expect(() => headOf(repo)).not.toThrow();
     await rt.close();
+  });
+  it("sends a notification in Paseo's shape: an agent open target and a key within its 128 characters (Paseo 0.18)", async () => {
+    const home = tmpDir(); process.env.SLP_HOME = home;
+    writeFileSync(join(home, "config.json"), JSON.stringify({ sandbox: { runner: FAKE_RUNNER }, mcp: { port: 0 }, runtime: { claudePluginDir: home } }));
+    const sent: NotificationInput[] = [];
+    const rt = createRuntime({ notify: async (input) => { sent.push(input); return { status: "sent" }; } });
+    const key = `demo/cache/spec:${"a".repeat(64)}/${"b".repeat(64)}`;
+    rt.ctx.notifyHuman({ title: "SLP cache: waiting on you", body: "approve spec v1", key, open: "sup-1" });
+    rt.ctx.notifyHuman({ title: "SLP cache: waiting on you", body: "approve spec v1", key: `${key}:reminder` });
+    expect(sent[0]).toMatchObject({ title: "SLP cache: waiting on you", body: "approve spec v1", open: { type: "agent", agentId: "sup-1" } });
+    expect(String(sent[0]!.key).length).toBeLessThanOrEqual(128);
+    expect(sent[1]!.key).not.toBe(sent[0]!.key);
+    expect(sent[1]).not.toHaveProperty("open");
+    await rt.close();
+    const old = createRuntime(); // an older Paseo: no notifications, and nothing breaks
+    expect(() => old.ctx.notifyHuman({ title: "t", body: "b", key: "k" })).not.toThrow();
+    await old.close();
   });
   it("closes cleanly when its MCP port was taken, so the plugin can still unload", async () => {
     const taken = createServer(); await new Promise<void>((ok) => taken.listen(0, "127.0.0.1", ok));

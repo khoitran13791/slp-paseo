@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { ensureCodexHome, ensureRunnerHome, findSuperpowersDir, sessionOpen, transformCreate, type CreateRequest, type SessionOpenRequest } from "./agentConfig";
@@ -19,7 +20,10 @@ import { NudgeTracker, ResumeQueue } from "./watchdog";
 
 export interface Runtime { ctx: Ctx; capture(paseo: unknown): Promise<void>; wake(paseo: unknown): Promise<void>; transformCreate(req: CreateRequest): Promise<CreateRequest>; openSession(req: SessionOpenRequest): Promise<SessionOpenRequest | undefined>; close(): Promise<void> }
 
-export function createRuntime(): Runtime {
+/** Paseo 0.18 server.notifications.send input (read from the 0.18.1 daemon; not in the 0.12 SDK typings). */
+export interface NotificationInput { title: string; body: string; key: string; open?: { type: "agent"; agentId: string } }
+
+export function createRuntime(opts: { notify?: (input: NotificationInput) => Promise<unknown> } = {}): Runtime {
   const home = slpHome();
   const config: SlpConfig = loadSlpConfig();
   const projects = new ProjectRegistry(join(home, "projects.json"), (m, e) => console.error(`[slp] ${m}`, e ?? ""));
@@ -52,6 +56,15 @@ export function createRuntime(): Runtime {
     run, now: () => new Date(), toolCalls: new Map(), turnStarts: new Map(), flags: { checkpointAsked: new Set(), challengeNudged: new Set(), humanReminded: new Set() }, worktreeRoot,
     pendingPermissions: new Map(), log: (message, error) => console.error(`[slp] ${message}`, error ?? ""),
     refreshSetup,
+    notifyHuman: ({ title, body, key, open }) => {
+      if (!opts.notify) return;
+      // Paseo refuses a key over 128 characters; a wait key holds a 64-character hash. Paseo dedups per key for a minute.
+      const input: NotificationInput = { title, body, key: createHash("sha256").update(key).digest("hex"), ...(open ? { open: { type: "agent", agentId: open } } : {}) };
+      void opts.notify(input).then((r) => {
+        const status = (r as { status?: string } | null)?.status;
+        if (status !== "sent" && status !== "deduplicated") console.error(`[slp] notification to the human not sent (${status ?? "no status"}): ${title}`);
+      }).catch((e) => console.error(`[slp] notification to the human failed: ${title}`, e));
+    },
   };
   const tools = buildTools(ctx);
   // No onCall: only the report tools mark ctx.toolCalls themselves (review m1).

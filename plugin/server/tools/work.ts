@@ -321,6 +321,92 @@ async function spawnFinalReview(ctx: Ctx, who: Identity, feature: string, st: Fe
   return `Final reviewer ${agentId} started on ${head.slice(0, 7)}: the whole feature since ${mergeBase.slice(0, 7)}. Its review comes to you; on a clean one, tell the Supervisor the feature is ready for QA.`;
 }
 
+/** Rev 5.21 (spec §6.9 "Sau ship"): Leads of other features whose home is a shipped repo, or that a shipped repo joined. */
+function notifyAfterShip(ctx: Ctx, project: string, feature: string, shippedRepos: readonly string[]): void {
+  for (const p of ctx.projects.names()) for (const other of ctx.stores.features(p)) {
+    if ((p === project && other === feature) || !ctx.identities.current("lead", p, other)) continue;
+    const ost = deriveFeature(other, ctx.stores.feature(p, other).all());
+    const touched = shippedRepos.filter((r) => r === p || ost.repos.has(r));
+    if (!touched.length) continue;
+    const how = touched.map((r) => `slp_merge_main${r === p ? "" : ` {repo: "${r}"}`}`).join(", ");
+    notify(ctx, leadAddress(p, other), `Feature ${feature} (${project}) shipped changes to ${touched.join(", ")}. Once they are merged (by the human, or by the Supervisor for a repo that stayed local), call ${how} and re-run acceptance.`);
+    if (ctx.identities.current("supervisor", p, other)) notify(ctx, supervisorAddress(p, other), `Feature ${feature} (${project}) shipped changes to ${touched.join(", ")}; your Lead merges them in once they are merged.`);
+  }
+}
+
+/**
+ * Rev 5.21 (spec §6.9 "Ship"): slp_ship for a package with several repos. Same order and rules as the one-repo path (§6.7): approval
+ * (checked again until something went out in any repo), blockers, push → pushed → PR, per repo in ship order; a retry does only what
+ * is missing; shipped once, when every repo is done.
+ */
+async function shipRepos(ctx: Ctx, who: Identity, feature: string, a: { quote: string; without_pr?: boolean }, events: readonly SlpEvent[], pkg: SlpEvent, head: string): Promise<string> {
+  const st = deriveFeature(feature, events);
+  const heads = headsOf(ctx, who.project, st)!;
+  const remote = ctx.config.ship.remote;
+  const lead = ctx.identities.current("lead", who.project, feature)!;
+  const homePlan = pkg.data.plan as ShipPlan;
+  const items = [
+    { repo: who.project, head, branch: lead.branch ?? `feat/${feature}`, changed: true, push: homePlan.push, pr: homePlan.pr, path: repoOf(ctx, who.project), base: featureBase(ctx, who.project, feature) },
+    ...(pkg.data.repos as RepoShip[]).map((r) => ({ ...r, path: st.repos.get(r.repo)!.path, base: st.repos.get(r.repo)!.baseBranch })),
+  ];
+  const current = pkg.data.commit === head && sameHeads(pkg.data.heads, heads);
+  const after = (kind: string, repo: string, commit: string) => (current ? [...events].reverse().find((e) => e.kind === kind && e.seq > pkg.seq && e.data.repo === repo && e.data.commit === commit) : undefined);
+  if (current && events.some((e) => e.kind === "shipped" && e.seq > pkg.seq && sameHeads(e.data.heads, heads))) return `Already shipped ${items.map((i) => `${i.repo}@${i.head.slice(0, 7)}`).join(", ")}; nothing to do.`;
+  const decided = current ? [...events].reverse().find((e) => e.kind === "human_decision" && e.data.decides === "approve_ship" && e.seq > pkg.seq && e.data.target === head) : undefined;
+  const pushers = items.filter((i) => i.changed && i.push);
+  const wentOut = decided !== undefined && (pushers.length === 0 || pushers.some((i) => after("pushed", i.repo, i.head) !== undefined));
+  let ok: { seq: number; messageId: string } | null = null;
+  if (!wentOut) {
+    const q = verifyShipApproval(events, humanMessagesFor(ctx, who), { agentId: who.agentId!, quote: a.quote, commit: head, heads, extraWords: [feature] });
+    if (!q.ok) throw new ToolError(`ship refused: ${q.reason}`);
+    ok = q;
+  }
+  const blockers = [...acceptanceBlockers(st, events, head), ...repoEvidenceBlockers(st, events, who.project, heads, items.filter((i) => i.repo !== who.project && i.changed).map((i) => i.repo))];
+  if (blockers.length) throw new ToolError(`ship refused, not ready any more:\n${blockers.map((b) => `- ${b}`).join("\n")}`);
+  let withoutPr = false;
+  if (a.without_pr) {
+    const pushed = items.filter((i) => i.pr).map((i) => after("pushed", i.repo, i.head)).filter((e): e is SlpEvent => e !== undefined);
+    if (!pushed.length) throw new ToolError("without_pr is only for a feature whose branch was pushed and whose PR could not be opened; call slp_ship without it");
+    const lastPush = pushed.reduce((x, y) => (x.seq > y.seq ? x : y));
+    const q = findHumanQuote(humanMessagesFor(ctx, who), { agentId: who.agentId!, quote: a.quote, after: lastPush.ts });
+    if (!q.ok) throw new ToolError(`ship without a PR refused: ${q.reason}`);
+    if (messageUsed(events, q.messageId, "ship_without_pr", head)) throw new ToolError("ship without a PR refused: that message already backs another decision; ask the human about the PR separately");
+    appendAs(ctx, who, feature, { kind: "human_decision", data: { decides: "ship_without_pr", target: head, quote: a.quote, messageSeq: q.seq, messageId: q.messageId } });
+    withoutPr = true;
+  }
+  if (ok && !decided) appendAs(ctx, who, feature, { kind: "human_decision", data: { decides: "approve_ship", target: head, quote: a.quote, messageSeq: ok.seq, messageId: ok.messageId } });
+  const title = String(events.find((e) => e.kind === "brief")?.data.title ?? feature);
+  const prs: Record<string, string | null> = {}; const pushedMap: Record<string, boolean> = {}; const prErrors: Record<string, string> = {};
+  for (const i of items) {
+    prs[i.repo] = null; pushedMap[i.repo] = i.changed && i.push;
+    if (!i.changed) continue;
+    if (i.push && !after("pushed", i.repo, i.head)) {
+      pushNoHooks(i.path, remote, i.branch);
+      appendPlugin(ctx, who.project, feature, { kind: "pushed", data: { repo: i.repo, commit: i.head, branch: i.branch, remote } });
+    }
+    if (!i.pr || withoutPr) {
+      const failed = [...events].reverse().find((e) => e.kind === "ops" && e.data.type === "pr_failed" && e.data.repo === i.repo && e.data.commit === i.head)?.data.error;
+      if (withoutPr && typeof failed === "string") prErrors[i.repo] = failed;
+      continue;
+    }
+    const existing = spawnSync("gh", ["pr", "view", i.branch, "--json", "url,state", "--jq", 'select(.state == "OPEN") | .url'], { cwd: i.path, encoding: "utf8", timeout: 120_000 });
+    if (existing.status === 0 && existing.stdout.trim()) { prs[i.repo] = existing.stdout.trim(); continue; }
+    const same = items.filter((x) => x.repo !== i.repo && x.changed).map((x) => `- ${x.repo}: ${x.branch}`).join("\n");
+    const r = spawnSync("gh", ["pr", "create", "--head", i.branch, "--base", stripRemote(i.base, remote), "--title", title, "--body", `${String(pkg.data.text)}\n\n## Same feature\n${same}`], { cwd: i.path, encoding: "utf8", timeout: 120_000 });
+    if (r.status === 0) { prs[i.repo] = r.stdout.trim(); continue; }
+    const error = (r.stderr ?? "").trim() || r.error?.message || `exit ${r.status}`;
+    if (ctx.config.ship.openPr !== "auto") {
+      appendPlugin(ctx, who.project, feature, { kind: "ops", data: { type: "pr_failed", repo: i.repo, commit: i.head, branch: i.branch, error, summary: `gh pr create failed for ${i.repo} ${i.branch}: ${error}` } });
+      throw new ToolError(`pushed ${i.repo} ${i.branch}, but gh pr create failed: ${error}. Fix gh and call slp_ship again: it does only what is still missing. If the PR cannot be opened here and the human decides to go on without one, call slp_ship with without_pr: true and their words.`);
+    }
+    prErrors[i.repo] = error;
+  }
+  appendPlugin(ctx, who.project, feature, { kind: "shipped", data: { commit: head, heads, prs, pushed: pushedMap, ...(Object.keys(prErrors).length ? { prErrors } : {}), ...(withoutPr ? { withoutPr: true } : {}) } });
+  releaseContracts(ctx, who.project, feature);
+  notifyAfterShip(ctx, who.project, feature, items.filter((i) => i.changed).map((i) => i.repo));
+  return `Shipped ${feature}:\n${items.map((i) => `- ${i.repo}: ${!i.changed ? "no changes, nothing pushed" : prs[i.repo] ? prs[i.repo] : i.push ? `pushed ${i.branch} @ ${i.head.slice(0, 7)}${prErrors[i.repo] ? `; no PR (${prErrors[i.repo]}): the human opens it by hand` : ""}` : `${i.branch} @ ${i.head.slice(0, 7)} stays in ${i.path} (local mode): after the human's approval the Supervisor merges it into the base there`}`).join("\n")}`;
+}
+
 export function workTools(ctx: Ctx): ToolDef[] {
   return [
     defineTool({
@@ -618,6 +704,8 @@ export function workTools(ctx: Ctx): ToolDef[] {
         const remote = ctx.config.ship.remote;
         const branch = lead.branch ?? `feat/${feature}`;
         const pkg = [...events].reverse().find((e) => e.kind === "ship_package");
+        // Rev 5.21 (spec §6.9): a package with several repos ships through shipRepos; the one-repo path below is unchanged.
+        if (pkg && Array.isArray(pkg.data.repos)) return shipRepos(ctx, who, feature, a, events, pkg, head);
         // Rev 5.14 (H-4): a retry does only what is missing. Each step counts only after the latest package, on its commit.
         const done = (kind: string, key = "commit") => (pkg && pkg.data.commit === head ? [...events].reverse().find((e) => e.kind === kind && e.seq > pkg.seq && e.data[key] === head) : undefined);
         const shipped = done("shipped");

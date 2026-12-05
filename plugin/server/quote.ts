@@ -1,3 +1,4 @@
+import { sameHeads } from "./repos";
 import type { SlpEvent } from "./store/events";
 
 export type QuoteResult = { ok: true; seq: number; messageId: string } | { ok: false; reason: string };
@@ -92,10 +93,11 @@ export function messageUsed(featureEvents: readonly SlpEvent[], messageId: strin
   return featureEvents.some((e) => e.kind === "human_decision" && e.data.messageId === messageId && !(e.data.decides === decides && e.data.target === target));
 }
 
-export function verifyShipApproval(featureEvents: readonly SlpEvent[], messages: readonly SlpEvent[], opts: { agentId: string; quote: string; commit: string; extraWords?: string[] }): QuoteResult {
+export function verifyShipApproval(featureEvents: readonly SlpEvent[], messages: readonly SlpEvent[], opts: { agentId: string; quote: string; commit: string; extraWords?: string[]; heads?: Record<string, string> | null }): QuoteResult {
   const pkg = [...featureEvents].reverse().find((e) => e.kind === "ship_package");
   if (!pkg) return { ok: false, reason: "no ship package" };
   if (pkg.data.commit !== opts.commit) return { ok: false, reason: `commit ${opts.commit} is not the latest ship package (${String(pkg.data.commit)})` };
+  if (opts.heads !== undefined && !sameHeads(pkg.data.heads, opts.heads)) return { ok: false, reason: "a repo of the feature has new commits since the latest ship package; build a new one" };
   const q = findHumanQuote(messages, { agentId: opts.agentId, quote: opts.quote, after: pkg.ts, affirm: true, extraWords: opts.extraWords });
   if (q.ok && messageUsed(featureEvents, q.messageId, "approve_ship", opts.commit)) return { ok: false, reason: "that message already backs another decision; ask the human about the ship separately" };
   return q;

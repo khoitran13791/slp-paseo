@@ -1,10 +1,10 @@
-import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { canWrite } from "../server/authority";
 import { featuresTouching, refreshDigest } from "../server/context";
 import { headOf } from "../server/git";
-import { agentWorktrees, repoOrder, sameHeads, setupFor, taskRepo, verifyFor } from "../server/repos";
+import { agentWorktrees, repoEvidenceBlockers, repoOrder, sameHeads, setupFor, taskRepo, verifyFor } from "../server/repos";
 import { deriveFeature, taskDef } from "../server/store/derive";
 import type { SlpEvent } from "../server/store/events";
 import { finalReviewMissing } from "../server/finalReview";
@@ -474,5 +474,109 @@ describe("the ship package across repos (rev 5.21)", () => {
     const r = await readyToShip({ flags: { qa: true } });
     commitIn(r.apiWt, "api.ts");
     expect((await r.call(r.sup, "slp_ship_package", { feature: "cache", summary: "s" })).text).toMatch(/no QA result on [0-9a-f]{7}/);
+  });
+});
+
+describe("repoEvidenceBlockers (rev 5.21)", () => {
+  const h = "a".repeat(40);
+  const evid = (command: string, over: Record<string, unknown> = {}) => ev("evidence", { scope: "feature", repo: "api", commit: h, command, exitCode: 0, ...over }, { by_role: "plugin" });
+  const state = (events: SlpEvent[]) => deriveFeature("f", [joinEv("api"), ...events]);
+  it("blocks a changed repo with no approved verify, with no green evidence on its head, or whose evidence ran another command", () => {
+    const none = state([]);
+    expect(repoEvidenceBlockers(none, [], "demo", { api: h }, ["api"])).toEqual(["api has changes but no approved verify; ask the Lead for a spec version that lists api under repos"]);
+    const events = [specEv(1, [{ repo: "api", verify: ["pytest"] }]), okEv(1)];
+    expect(repoEvidenceBlockers(state(events), events, "demo", { api: h }, ["api"])).toEqual([`no green full-suite evidence for api on ${h.slice(0, 7)}`]);
+    const wrong = [...events, evid("npm test")];
+    const out = repoEvidenceBlockers(state(wrong), wrong, "demo", { api: h }, ["api"]);
+    expect(out).toHaveLength(1);
+    expect(out[0]).toContain("ran `npm test`, not its approved verify `pytest`");
+  });
+});
+
+describe("slp_ship across repos (rev 5.21)", () => {
+  async function packaged(over: Record<string, unknown> = {}, opts: Parameters<typeof withApiPlan>[2] = {}) {
+    const r = await withApiPlan(API_TASKS, { flags: { qa: false }, ...over }, opts);
+    dropAll(r);
+    commitIn(r.lead.worktree!, "home.ts");
+    commitIn(r.apiWt, "api.ts");
+    r.ctx.config.ship.openPr = false;
+    const pkg = await r.call(r.sup, "slp_ship_package", { feature: "cache", summary: "both sides" });
+    expect(pkg.isError, pkg.text).toBeFalsy();
+    return r;
+  }
+  it("pushes every changed repo in order and records shipped once with the heads", async () => {
+    const r = await packaged();
+    await r.human("ok ship");
+    const out = await r.call(r.sup, "slp_ship", { feature: "cache", quote: "ok ship" });
+    expect(out.isError, out.text).toBeFalsy();
+    expect(sh(r.origin, "git", ["rev-parse", "feat/cache"])).toBe(headOf(r.lead.worktree!));
+    expect(sh(r.apiOrigin, "git", ["rev-parse", "feat/cache"])).toBe(headOf(r.apiWt));
+    expect(r.events().filter((e) => e.kind === "pushed").map((e) => e.data.repo)).toEqual(["demo", "api"]);
+    const shipped = r.events().filter((e) => e.kind === "shipped");
+    expect(shipped).toHaveLength(1);
+    expect(shipped[0]!.data).toMatchObject({ heads: { demo: headOf(r.lead.worktree!), api: headOf(r.apiWt) }, pushed: { demo: true, api: true } });
+    expect((await r.call(r.sup, "slp_ship", { feature: "cache", quote: "ok ship" })).text).toMatch(/^Already shipped/);
+  });
+  it("after a partial push, a retry pushes only what is missing, without asking again (Review Focus 5)", async () => {
+    const r = await packaged();
+    sh(r.api, "git", ["remote", "set-url", "origin", join(r.home, "missing.git")]);
+    await r.human("ok ship");
+    expect((await r.call(r.sup, "slp_ship", { feature: "cache", quote: "ok ship" })).isError).toBe(true);
+    expect(r.events().filter((e) => e.kind === "pushed").map((e) => e.data.repo)).toEqual(["demo"]);
+    sh(r.api, "git", ["remote", "set-url", "origin", r.apiOrigin]);
+    await r.human("khoan đã");
+    const again = await r.call(r.sup, "slp_ship", { feature: "cache", quote: "ok ship" });
+    expect(again.isError, again.text).toBeFalsy();
+    expect(r.events().filter((e) => e.kind === "pushed").map((e) => e.data.repo)).toEqual(["demo", "api"]);
+  });
+  it("checks the words again when nothing went out in any repo, so a retraction stops the retry (Review Focus 5)", async () => {
+    const r = await packaged();
+    for (const repo of [r.repo, r.api]) sh(repo, "git", ["remote", "set-url", "origin", join(r.home, "missing.git")]);
+    await r.human("ok ship");
+    expect((await r.call(r.sup, "slp_ship", { feature: "cache", quote: "ok ship" })).isError).toBe(true);
+    expect(r.events().some((e) => e.kind === "pushed")).toBe(false);
+    await r.human("khoan, đừng ship nữa");
+    expect((await r.call(r.sup, "slp_ship", { feature: "cache", quote: "ok ship" })).text).toMatch(/ship refused/);
+  });
+  it("refuses a package one of whose repos moved since", async () => {
+    const r = await packaged();
+    commitIn(r.apiWt, "later.ts");
+    await r.human("ok ship");
+    expect((await r.call(r.sup, "slp_ship", { feature: "cache", quote: "ok ship" })).text).toMatch(/new commits since the latest ship package/);
+  });
+  it("leaves a repo with no remote in place (local mode), pushing the other", async () => {
+    const r = await packaged({}, { remote: false });
+    await r.human("ok ship");
+    const out = await r.call(r.sup, "slp_ship", { feature: "cache", quote: "ok ship" });
+    expect(out.isError, out.text).toBeFalsy();
+    expect(out.text).toContain("- api: feat/cache @");
+    expect(out.text).toContain("stays in");
+    expect(r.events().find((e) => e.kind === "shipped")!.data.pushed).toEqual({ demo: true, api: false });
+  });
+  it("opens a PR per repo whose body names the other repo's branch", async () => {
+    const r = await packaged();
+    const dir = join(r.home, "fake-gh"); mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "gh"), `#!/bin/sh\nprintf '%s\\n---\\n' "$*" >> "${dir}/calls"\ncase "$1 $2" in\n  "pr view") exit 1;;\n  "pr create") echo "https://github.com/o/$(basename "$PWD")/pull/1";;\nesac\n`);
+    chmodSync(join(dir, "gh"), 0o755);
+    r.ctx.config.ship.openPr = true;
+    expect((await r.call(r.sup, "slp_ship_package", { feature: "cache", summary: "both" })).isError).toBeFalsy();
+    await r.human("ok ship");
+    const saved = process.env.PATH; process.env.PATH = `${dir}:${saved}`;
+    let out;
+    try { out = await r.call(r.sup, "slp_ship", { feature: "cache", quote: "ok ship" }); } finally { process.env.PATH = saved; }
+    expect(out.isError, out.text).toBeFalsy();
+    const calls = readFileSync(join(dir, "calls"), "utf8");
+    expect(calls).toContain("## Same feature\n- api: feat/cache");
+    expect(calls).toContain("## Same feature\n- demo: feat/cache");
+    expect(r.events().find((e) => e.kind === "shipped")!.data.prs).toEqual({ demo: "https://github.com/o/demo/pull/1", api: "https://github.com/o/api/pull/1" });
+  });
+  it("tells the Lead of a feature homed in a shipped repo to merge its base after the human merges", async () => {
+    const r = await packaged();
+    bound(r.ctx, { role: "lead", project: "api", feature: "other", task: null, reviewCommit: null, parentAgentId: null }, "lead-of-api");
+    r.ctx.stores.feature("api", "other").append({ feature: "other", kind: "brief", by_role: "supervisor", by_agent: "s", data: { version: 1, sha256: "b", path: "/b" } }, new Date());
+    await r.human("ok ship");
+    await r.call(r.sup, "slp_ship", { feature: "cache", quote: "ok ship" });
+    await r.ctx.router.flush();
+    expect(r.paseo.sent.some((s) => s.agentId === "lead-of-api" && s.text.includes("call slp_merge_main and re-run acceptance"))).toBe(true);
   });
 });

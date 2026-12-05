@@ -67,8 +67,8 @@ export interface Ctx {
   now(): Date;
   toolCalls: Map<string, number>;
   turnStarts: Map<string, number>;
-  /** humanReminded: waits on the human already reminded once (spec §6.6). */
-  flags: { checkpointAsked: Set<string>; challengeNudged: Set<string>; humanReminded: Set<string> };
+  /** humanReminded: waits on the human already reminded once (spec §6.6). closeNotified: agents whose parent heard of a close since their last turn (rev 5.22). */
+  flags: { checkpointAsked: Set<string>; challengeNudged: Set<string>; humanReminded: Set<string>; closeNotified: Set<string> };
   /** Where SLP creates its own worktrees: outside ~/.paseo/worktrees, so Paseo treats them as plain directories (T9). */
   worktreeRoot: string;
   /** Permission requests left to the human, by agent (T20 records them; the watch pack, T19, shows them). */

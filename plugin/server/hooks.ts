@@ -209,6 +209,7 @@ export function onTurnEnded(ctx: Ctx, ev: TurnEnded): Promise<void> {
 }
 
 async function turnEnded(ctx: Ctx, ev: TurnEnded): Promise<void> {
+  if (ev.replay !== true) ctx.flags.closeNotified.delete(ev.agent.id); // rev 5.22: it ran a turn, so its next close is news again
   const ident = ctx.identities.byAgent(ev.agent.id);
   if (!ident) return;
   await syncHumanMessages(ctx, ident).catch(() => undefined);
@@ -302,15 +303,18 @@ export async function onAgentClosed(ctx: Ctx, agentId: string): Promise<void> {
   if (presence === "live") return; // reopened already
   const resumable = presence === "gone" ? false : presence === "resumable" ? true : null;
   const what = resumable ? "runtime released; the next message reopens it" : resumable === false ? "gone" : "the daemon could not be asked; kept";
-  appendPlugin(ctx, ident.project, ident.feature, { kind: "ops", data: { type: "agent_closed", agentId, role: ident.role, task: ident.task, resumable, summary: `${ident.role}${ident.task ? ` ${ident.task}` : ""} closed: ${what}` } });
+  // Rev 5.22: the parent already heard of a close and the agent ran no turn since, so this close is not news. Each notice woke a
+  // Lead or Supervisor after its cache had expired (79 of 126 notices measured were such repeats).
+  const repeat = presence === "resumable" && ctx.flags.closeNotified.has(agentId);
+  appendPlugin(ctx, ident.project, ident.feature, { kind: "ops", data: { type: "agent_closed", agentId, role: ident.role, task: ident.task, resumable, ...(repeat ? { notified: false } : {}), summary: `${ident.role}${ident.task ? ` ${ident.task}` : ""} closed: ${what}` } });
   if (presence === "gone") { retireLost(ctx, ident); return; }
   // Rev 5.15 (smoke S2): unknown is what quitting Paseo gives every agent at once. The reconcile after the restart checks each one, so a
   // notice now would only cost each Supervisor a turn.
   if (presence === "unknown") return;
   // Kept: the parent hears it, because on Paseo 0.12 a crashed agent can look the same, and a human may have closed it to stop it.
-  if (!ident.feature) return;
-  if (ident.role === "peer-impl" || ident.role === "peer-review") notify(ctx, leadAddress(ident.project, ident.feature), `The runtime of ${ident.role} ${ident.task} closed (its session is saved). The next message should reopen it; if a message to it fails, the plugin retires it and tells you. If it does not answer, slp_release ${ident.task} and spawn a new Peer.`);
-  if (ident.role === "lead") notify(ctx, supervisorAddress(ident.project, ident.feature), `The runtime of the lead of ${ident.feature} closed (its session is saved). The next message should reopen it; if a message to it fails, the plugin retires it and tells you, and you start a new Lead with slp_spawn {role: "lead"}.`);
+  if (!ident.feature || repeat) return;
+  if (ident.role === "peer-impl" || ident.role === "peer-review") { notify(ctx, leadAddress(ident.project, ident.feature), `The runtime of ${ident.role} ${ident.task} closed (its session is saved). The next message should reopen it; if a message to it fails, the plugin retires it and tells you. If it does not answer, slp_release ${ident.task} and spawn a new Peer.`); ctx.flags.closeNotified.add(agentId); }
+  if (ident.role === "lead") { notify(ctx, supervisorAddress(ident.project, ident.feature), `The runtime of the lead of ${ident.feature} closed (its session is saved). The next message should reopen it; if a message to it fails, the plugin retires it and tells you, and you start a new Lead with slp_spawn {role: "lead"}.`); ctx.flags.closeNotified.add(agentId); }
 }
 
 /** The router could not deliver to an agent whose status is `closed` or `error`: its runtime did not restart, so it is gone (rev 5.14 review fix, rev 5.15). */

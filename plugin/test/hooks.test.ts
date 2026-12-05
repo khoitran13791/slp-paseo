@@ -349,6 +349,33 @@ describe("permissions, archive, tick", () => {
     expect(w.ctx.identities.byAgent("peer-1")).not.toBeNull();
     expect(w.paseo.sent.filter((s) => s.agentId === "lead-1" && /runtime of peer-impl T1 closed[\s\S]*slp_release T1/.test(s.text))).toHaveLength(1);
   });
+  it("tells the parent once while the closed agent runs no turn, records the repeat close, and still reports it gone (rev 5.22)", async () => {
+    const w = world();
+    w.paseo.statuses.set("lead-1", "closed");
+    w.paseo.persistenceOf.set("lead-1", { provider: "claude", sessionId: "s-1" });
+    await onAgentClosed(w.ctx, "lead-1");
+    await onAgentClosed(w.ctx, "lead-1");
+    await onTurnEnded(w.ctx, { agent: { id: "lead-1" }, outcome: done, replay: true }); // a reconcile replay is not a turn the agent ran
+    await onAgentClosed(w.ctx, "lead-1");
+    await w.ctx.router.flush();
+    expect(w.paseo.sent.filter((s) => s.agentId === "sup-1" && s.text.includes("runtime of the lead of cache closed"))).toHaveLength(1);
+    const closes = w.store.all().filter((e) => e.kind === "ops" && e.data.type === "agent_closed" && e.data.agentId === "lead-1");
+    expect(closes.map((e) => e.data.notified)).toEqual([undefined, false, false]);
+    w.paseo.persistenceOf.delete("lead-1");
+    await onAgentClosed(w.ctx, "lead-1");
+    await w.ctx.router.flush();
+    expect(w.paseo.sent.some((s) => s.agentId === "sup-1" && s.text.includes("lead of cache is gone"))).toBe(true);
+  });
+  it("tells the parent again after the closed agent ran a turn (rev 5.22)", async () => {
+    const w = world();
+    w.paseo.statuses.set("peer-1", "closed");
+    w.paseo.persistenceOf.set("peer-1", { provider: "claude", sessionId: "s-p" });
+    await onAgentClosed(w.ctx, "peer-1");
+    await onTurnEnded(w.ctx, { agent: { id: "peer-1" }, outcome: done });
+    await onAgentClosed(w.ctx, "peer-1");
+    await w.ctx.router.flush();
+    expect(w.paseo.sent.filter((s) => s.agentId === "lead-1" && s.text.includes("runtime of peer-impl T1 closed"))).toHaveLength(2);
+  });
   it("retires a closed agent when a message to it fails, tells its parent it is gone, and drops the message (review fix 2b)", async () => {
     const w = world();
     w.paseo.statuses.set("peer-1", "closed");

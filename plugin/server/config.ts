@@ -40,7 +40,7 @@ export const SlpConfigSchema = z.object({
     runner: z.array(z.string()).default([]),
   }).prefault({}),
   rotation: z.object({
-    contextRatio: z.number().gt(0).lte(1).default(0.6),
+    contextRatio: z.number().gt(0).lte(1).default(0.4),
     maxTurns: z.number().int().positive().default(200),
   }).prefault({}),
   watch: z.object({

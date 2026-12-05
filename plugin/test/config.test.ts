@@ -32,7 +32,7 @@ describe("parseSlpConfig", () => {
     expect(c.review).toEqual({ task: { model: null, thinkingOptionId: null } });
     expect(c.limits).toEqual({ resumeMaxAttempts: 6, challengeAnswerMinutes: 30, noReportNudges: 1, verifyTimeoutSeconds: 900, maxCommitFiles: 500, humanReminderMinutes: 30, maxWriters: 2, qaRounds: 2, shipWaitSeconds: 40 });
     expect(c.sandbox.runner).toEqual([]);
-    expect(c.rotation).toEqual({ contextRatio: 0.6, maxTurns: 200 });
+    expect(c.rotation).toEqual({ contextRatio: 0.4, maxTurns: 200 });
     expect(c.watch).toEqual({ intervalMinutes: 15, packToolCalls: 10 });
     expect(c.mcp.port).toBe(47320);
     expect(c.ship).toEqual({ remote: "origin", openPr: "auto" });

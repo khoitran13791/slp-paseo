@@ -100,6 +100,19 @@ Everything above is done once per machine. There is no per-project step: open th
 
 SLP adds no files to the repo. Its records live in `~/.slp/<project>/`, the list of repos it has taken on in `~/.slp/projects.json`, its worktrees in `~/.slp-worktrees/<project>/`, and only the feature's code reaches the repo, on `feat/<slug>`.
 
+### Features across several repos (rev 5.21)
+
+A feature may change more than one repo, for example a desktop app and the web app it ships. Start the Supervisor in one of them (the home repo) and tell it about the other; it passes the other repo's main checkout path in `slp_brief`. Each extra repo must pass the same checks as the home repo (a main checkout, no git drivers, at least one commit) and must not have a `feat/<slug>` branch yet.
+
+- The Lead gets a worktree on `feat/<slug>` in every repo of the feature, cut from that repo's own base (local mode when it has no remote).
+- The spec lists the repos in `## Repos`, has a `### <repo>` subsection of `## Verify` for each repo (the home repo included), and a `## Run` that says how to run them together. You approve it once.
+- Each plan task works in one repo. Its Peer, review and merge run there, with that repo's setup. `limits.maxWriters` counts per repo.
+- The final review and QA get a worktree of every repo at its head, and count only while no repo moves.
+- One ship package verifies every changed repo. `slp_ship` pushes and opens a PR per repo (each PR names the other branches under "Same feature"); a repo without changes is skipped. Called again, it does only what is missing.
+- Features homed in a shipped repo are told to run `slp_merge_main` after you merge.
+
+SLP's records stay in the home repo's `~/.slp/<project>/`; worktrees of an extra repo live in `~/.slp-worktrees/<its project name>/`.
+
 ### Settings you may want to change
 
 All keys are optional; defaults are in [`plugin/server/config.ts`](plugin/server/config.ts).

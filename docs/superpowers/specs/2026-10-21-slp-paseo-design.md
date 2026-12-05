@@ -1,7 +1,7 @@
 # SLP trên Paseo — Design spec
 
 - Ngày: 2026-10-21 (rev 2: 2026-10-22, gộp kết quả spike; rev 3: 2026-10-22, sửa theo review độc lập; rev 4: 2026-10-22, mỗi feature một Supervisor + nhịp kiểm)
-- Trạng thái: draft rev 5.20, chờ anh duyệt
+- Trạng thái: draft rev 5.22, chờ anh duyệt (rev 5.21 cũng chưa duyệt)
 - Paseo đã kiểm: 0.12.0 đang chạy (source v0.10.3 + v0.12.0, CLI, và probe live — xem [`docs/research/spikes-2026-10-21.md`](../../research/spikes-2026-10-21.md))
 - Superpowers đang cài: 6.4.1
 - Nền: báo cáo "Tinh túy Superpowers và SLP" (2026-10-09), spec SLP cũ `~/.agents/skills/slp/docs/spec.md` (không có Supervisor), mining transcript + git 2026-09-21 → 10-20, ghi chú [`docs/research/paseo-capabilities-verified.md`](../../research/paseo-capabilities-verified.md).
@@ -177,6 +177,34 @@
   - Reviewer: runner từ chối lệnh có `rm -f`/`rm -rf` (6 lần ở p3, p4, calendar; lần nào reviewer cũng phải `slp_ask` Lead). File tạm để trong `mktemp -d`, không dọn bằng `rm`. Nguyên nhân có lẽ là guard của Codex khi `approval_policy = "never"`; chưa kiểm.
   - Supervisor: trước khi nhờ anh chạy lệnh hay làm tay (phiên thật, gán nhãn, đăng nhập), nói vài dòng: việc đó làm gì, anh sẽ thấy gì, trả lời hay làm thế nào là đúng, mất khoảng bao lâu. Bằng chứng: p4 T8, phiên thật 1 phải bỏ (5 câu trống trong 6 giây) và khôi phục DB.
   - Không đổi: schema `slp_review`, cổng accept, review cuối, QA. Sau khi reload plugin, mục `## Scope` và prompt reviewer, Peer mới có hiệu lực ngay ở lần spawn sau; Lead và Supervisor đang chạy giữ prompt cũ tới khi có agent mới.
+- Rev 5.21 (2026-12-05, anh: "askii desktop tao cần làm việc với 2 project"; rồi "phải làm 2 repo 1 lần, phải đọc 2 repo để nắm context"). Một feature sửa nhiều repo cùng lúc: một Supervisor, một Lead, một spec, một lần duyệt ship. Chi tiết ở §6.9, kiểm thử ở §11.8.
+  - Bằng chứng: Askii Desktop (`Pressingly/askii-desktop`, Electron) chạy Askii Engine, tức wheel build từ `Pressingly/Askii`, và hiện trang Askii trong `<webview>`. CLAUDE.md của desktop ghi: đổi protocol shell↔page cần cả hai repo, và mỗi bên phải chịu được bên kia là bản cũ hơn. Trước rev này mọi bước của feature gắn với một repo (`repoOf(project)`): worktree, verify, review, QA, ship.
+  - Anh chốt qua brainstorm (2026-12-04/05): QA chạy e2e thật trên cả hai repo; repo khai theo từng feature, duyệt cùng spec, không cần config; hướng H1 "một feature nhiều repo". Hướng bị loại ở cuối §6.9.
+  - Tóm tắt:
+    - repo vào feature qua `slp_brief.repos` hay `slp_spec.repos`;
+    - Lead có worktree `feat/<slug>` trong mỗi repo;
+    - task có `repo`;
+    - `verify`/`setup` tính theo repo;
+    - final review, QA và ship gắn với tập head của mọi repo;
+    - ship push và mở PR từng repo, gọi lại thì chỉ làm phần còn thiếu của từng repo;
+    - canh touch set và trần writer tính theo repo.
+  - Ba từ chối mới, lý do ở cuối §6.9. Không đổi: feature một repo, contract và `Waits on`, cổng accept, kiểm câu duyệt.
+  - Plan chốt: lúc ghép repo, `slp_brief` bỏ qua repo nhà không báo gì; `slp_spec.repos` có repo nhà hay lặp tên repo thì báo lỗi đầu vào (không phải cổng mới), vì `verify`/`setup` của repo nhà đã có field riêng.
+  - Plan chốt: thứ tự ship là repo nhà, rồi các repo trong spec đã duyệt mới nhất theo thứ tự `## Repos`, rồi các repo khác đã vào theo tên.
+  - Plan chốt: `verify`/`setup` của một repo lấy từ spec đã duyệt mới nhất có nêu repo đó; repo có thay đổi mà chưa có `verify` nào thì `slp_ship_package` từ chối và nêu tên repo (thực tế không xảy ra, vì repo không có trong spec đã duyệt thì không có task).
+  - Plan chốt: `## Repos` thiếu chỉ là cảnh báo trong tin trình spec, không phải từ chối; `heads`, `final_review_start` và ops `agent_worktree` chỉ ghi khi feature có repo kèm.
+  - Plan chốt: "không có diff" nghĩa là `git diff --quiet <base>...<head>` trả 0 trong repo đó; body PR là nội dung gói cộng mục "Same feature", không có comment chéo giữa các PR sau đó.
+  - Plan chốt: kiểm `## Run` và mục con `### <tên repo>` chỉ đếm các repo nêu trong `repos` của lần gọi `slp_spec` đó; repo chỉ vào qua `slp_brief` không có task nên không cần mục con.
+  - Plan chốt: `without_pr` áp theo từng repo: chỉ repo có `pr_failed` ghi trên head hiện tại bị bỏ PR, các repo khác vẫn mở PR.
+  - Plan chốt: sau ship, Lead của feature khác được báo `slp_merge_main {repo}` khi repo nhà của feature đó đã ship hoặc repo ấy đã vào feature đó.
+  - Plan chốt: kiểm `dismiss_review` của `slp_rule` vẫn chỉ xét head của repo nhà, không xét tập head.
+- Rev 5.22 (2026-12-05, anh hỏi SLP có tốn token hơn bình thường không; sau khi xem số đo: "chỉ báo 1 lần thôi, tao thấy đang báo nhiều lần", rồi "để tầm 400k token đi"). Giảm token của Supervisor và Lead, không đổi luồng làm việc.
+  - Bằng chứng (đo từ transcript Claude của 4 feature: grasp p2, p3, p4, huskit `scheduling-1b3-calendar`; quy giá API): Supervisor và Lead chiếm 71–96% tiền Claude của mỗi feature ($474 trên 4 feature), Peer-impl chỉ 5–15%. Phần lớn là ghi lại cache: Claude Code giữ cache 1 giờ, agent thức sau hơn 1 giờ phải nạp lại cả context với giá gấp đôi input.
+  - Thứ đánh thức agent lúc cache đã hết: thông báo "The runtime of … closed" của plugin (§7.4) gây $190 trên $474, qua 126 thông báo. 79 thông báo là lặp: agent con không chạy turn nào giữa hai lần đóng (đêm 04/12, runtime của p4 T8 bị mở lại rồi đóng mỗi giờ; mỗi lần Lead thức, nạp lại khoảng 570K token, nói "vẫn chờ Khoi chọn A, B hay C" rồi ngủ).
+  - Context lớn làm mọi turn đắt: turn của Lead trên 400K là 29% số turn nhưng 64% tiền Lead. Mô phỏng thô: xoay vòng ở 400K thay vì 600K giảm khoảng 28% tiền Supervisor và Lead.
+  - Báo một lần (§7.4): agent đóng mà mở lại được thì vai cha được báo lần đầu. Đóng tiếp mà agent chưa chạy turn nào từ lần báo đó thì plugin chỉ ghi `ops agent_closed` (`notified: false`), không nhắn. Agent chạy một turn thật rồi đóng thì được báo lại một lần. Agent đã mất, giao tin lỗi, tắt Paseo: như cũ.
+  - Xoay vòng sớm hơn (§7.5, §8): `rotation.contextRatio` mặc định 0.6 → 0.4, tức 400K trên cửa sổ 1M của mọi vai Claude hiện nay.
+  - Không đổi: watch, cổng, nội dung checkpoint. Chưa xử lý: vì sao runtime của T8 bị mở lại mỗi giờ mà không có turn (có thể do watch đọc timeline; chưa kiểm). Sau rev này việc đó không còn tốn token.
 - Rev 5.16 (2026-12-01, sau lần chạy thật đầu tiên trên repo grasp: feature `p2-fetch-article`, 12/12 task accept, ship local tại `82190ec`; anh chốt qua brainstorm cùng ngày). Thước đo của rev này: giảm việc của anh tới mức thấp nhất, vì đó là mục tiêu của SLP (§1). Bằng chứng từ run P2:
   - Supervisor chỉ chạy được lệnh đọc. Cài gói, merge, chạy thật đều chờ anh, mà trong Paseo anh không mở được terminal.
   - Lead không có mạng: `pnpm add better-sqlite3@12.5.0 --offline` lỗi `ERR_PNPM_NO_OFFLINE_META`. Spec chỉ ghi được "chưa có trong store của máy" và đẩy việc cài gói sang anh; gói sau đó được commit thẳng lên `main`, không qua review.
@@ -717,7 +745,7 @@ Rev 5.9. Brainstorm là bước kỹ nhất, làm cùng anh. Từ spec trở đi
 - Trước khi duyệt plan, Supervisor đọc digest của các feature đang chạy (chỉ đọc) để thấy chỗ chạm nhau mà luật trên không bắt (ví dụ cùng sửa một module nhưng không khai contract) và hỏi anh nếu cần.
 - Trong lúc chạy: plugin canh touch set (§7).
 - Sau khi một feature ship: plugin báo Lead và Supervisor của các feature còn lại; mỗi Lead yêu cầu plugin merge main vào branch (hook tắt). Conflict → Lead giao một task resolve cho Peer-impl như task thường; sau đó plugin chạy lại verify, ghi `evidence` mới.
-- Trần writer: tối đa `limits.maxWriters` Peer-impl đang chạy trên toàn project (mặc định 2; rev 5.11, trước là `projects.<name>.maxWriters`); `slp_spawn` vượt trần thì xếp hàng.
+- Trần writer: tối đa `limits.maxWriters` Peer-impl đang chạy trên toàn project (mặc định 2; rev 5.11, trước là `projects.<name>.maxWriters`); `slp_spawn` vượt trần thì xếp hàng. Rev 5.21: đếm theo repo của task, xuyên project nhà (§6.9).
 
 ### 6.5 Feedback ngược lên
 
@@ -848,6 +876,105 @@ Vì sao: verify chạy test do Peer viết, nên Peer hiểu sai thì test sai t
 - **Gói ship:** `slp_ship_package` từ chối khi không có `qa_result` trên đúng HEAD, lỗi nêu commit QA chạy lần cuối; commit mới sau QA, kể cả merge base, thì phải QA lại. Mục `## QA` nằm ngay sau Evidence. Gói in theo thứ tự: điểm `fail` và `unclear` còn lại (kèm điều QA thấy và đường dẫn bằng chứng), `blocked`, `note`, rồi bảng `E#` và danh sách `checked`. Supervisor chỉ dựng gói còn `fail` hay `unclear` sau khi anh đã chọn ship kèm chúng (luật prompt).
 - `flags.qa: false` tắt bước này: `slp_qa` trả "QA is off", gói ship không đòi kết quả QA. `## Examples` vẫn bắt buộc, vì Supervisor vẫn trình bảng đó lúc xin duyệt spec.
 
+### 6.9 Feature nhiều repo (rev 5.21)
+
+Vì sao: Askii Desktop có hai repo, `askii-desktop` (vỏ Electron) và `Askii` (web và Engine). Đổi protocol giữa shell và page phải sửa cả hai, và muốn hiểu code thì phải đọc cả hai. Trước rev này một feature chỉ có một repo. Anh chọn: một feature sửa nhiều repo (không phải hai feature liên kết); QA chạy e2e thật trên cả hai; repo khai theo từng feature và duyệt cùng spec.
+
+**Mục đích:** một feature sửa và kiểm nhiều repo cùng lúc, với một Supervisor, một Lead, một spec, một plan và một lần duyệt ship. Feature không khai repo kèm thì chạy y như trước.
+
+**Từ ngữ:**
+- **repo nhà**: repo mà Supervisor được nhận (§7.4). State của feature vẫn nằm ở `~/.slp/<project nhà>/`.
+- **repo kèm**: mọi repo khác đã vào feature.
+- **tên repo**: tên project của repo đó trong `projects.json` (§7.4 bước 5). Ví dụ: `askii-desktop`, `gpt-portal`.
+- **tập head**: `{<tên repo>: HEAD của feat/<slug> trong repo đó}`, gồm mọi repo của feature.
+
+**Repo vào feature**
+- Có hai đường vào: `slp_brief.repos` (đường dẫn, Supervisor ghi khi anh nêu repo lúc brainstorm) và `slp_spec.repos` (Lead nêu, xem dưới). Plugin chạy bước 1–6 của §7.4 cho từng repo, nghĩa là chỉ đọc file trước khi tin repo, chuyển worktree về checkout chính, và từ chối submodule hay git driver chạy lệnh. Sau đó plugin đăng ký repo vào `projects.json` như một repo bình thường. Repo kèm không có Supervisor riêng.
+- Repo vào thì plugin tạo ngay worktree `feat/<slug>` cho Lead trong repo đó, ở `~/.slp-worktrees/<tên repo>/`. Base tìm theo §7.4 cho chính repo đó: fetch ở checkout chính của nó, local mode khi không có remote, cảnh báo khi fetch lỗi. Plugin ghi event `repo_join` `{repo, path, worktree, branch, baseBranch, local, warning?}`. Lead nhận tin gồm tên repo, worktree, base, local mode hay không, và lời dặn đọc CLAUDE.md/AGENTS.md của repo đó.
+  - Lý do tạo worktree ngay: checkout chính của repo kèm có thể đang ở branch khác hoặc còn thay đổi chưa commit. Lead khảo sát ở đó sẽ đọc sai code.
+  - Brief v1 có `repos` thì worktree được tạo trước khi Lead khởi động. Lời mở đầu khảo sát (§6.1) thêm danh sách `tên → worktree`. Đây là dữ kiện, không phải ý của Supervisor, nên không làm Lead neo theo.
+- Repo đã vào thì không rời feature. Spec sau có bỏ repo khỏi `## Repos` thì chỉ chặn task mới trong repo đó; phần ship xem ở dưới.
+- Supervisor đọc repo kèm ở checkout chính theo mode anh chọn cho tab (có thể hiện popup). Prompt Supervisor có đường dẫn checkout chính của mọi repo cho việc host (§6.7: merge local, push base).
+- Điều kiện "repo không có nội dung từ bên ngoài" (§13) áp cho cả repo kèm; anh tự giữ.
+- Một repo vào brief để Lead đọc nhưng không có task nào thì không có diff, và ship bỏ qua nó. Vì vậy trường hợp "repo chỉ để đọc" không cần cơ chế riêng.
+
+**Spec**
+- `## Repos`: mỗi dòng một repo gồm tên, đường dẫn checkout chính và vai trò của repo trong feature. Dòng đầu là repo nhà. Thứ tự các dòng là thứ tự ship. Cần merge theo thứ tự nào thì Lead ghi ở đây (ví dụ "merge gpt-portal trước"); không ghi thì thứ tự nào cũng được.
+- `slp_spec.repos: [{repo, verify[], setup?}]`, một mục cho mỗi repo kèm. `repo` là tên, hoặc đường dẫn nếu repo chưa vào feature (khi đó plugin cho repo vào như trên rồi mới lưu spec). Repo nhà giữ `verify`/`setup` như trước.
+- Feature có repo kèm thì `## Verify` có một mục con `### <tên repo>` cho mọi repo của feature, kể cả repo nhà. Lệnh của repo nào phải nằm trong mục con của repo đó. Luật cũ áp cho từng repo: baseline, lệnh fail khi không có test nào chạy (§6.2), lệnh setup. Ví dụ: `test:frontend` của Askii có `--passWithNoTests`, nên Lead phải chọn lệnh khác.
+- `## Run` bắt buộc khi spec nêu từ 2 repo trở lên và `flags.qa` bật. Mục này nói cách chạy chung các repo. Ví dụ: build wheel Askii từ worktree `gpt-portal`, rồi chạy `ASKII_LOCAL_WHEEL=<wheel> npx electron-vite dev --remoteDebuggingPort 9333` trong worktree `askii-desktop`.
+- Tin trình spec (§6.2) liệt kê `verify`/`setup` của từng repo.
+- Repo nào không có trong spec đã duyệt mới nhất thì không có task mới.
+
+**Plan và task**
+- Task có thêm `repo` (tên repo, mặc định là repo nhà). `touchSet` là đường dẫn trong repo đó. `slp_plan` từ chối task có `repo` không nằm trong `## Repos` của spec đã duyệt mới nhất.
+- Mỗi task thuộc một repo. Thay đổi chạm cả hai bên thì tách làm hai task, contract giữa hai bên ghi trong spec.
+
+**Chạy task**
+- Peer-impl có worktree `slp/<slug>/<task>-<n>` cắt từ `feat/<slug>` của repo của task, nằm ở `~/.slp-worktrees/<tên repo>/`, gắn với workspace `directory` thuộc project Paseo của repo đó. Plugin kiểm git driver trong repo đó và chạy `setup` của repo đó. `merge_base` lấy base của repo đó.
+- Commit thay Peer, verify task và review từng task chạy như trước, trong repo của task.
+- `slp_accept` merge vào `feat/<slug>` trong worktree Lead của repo đó.
+- `slp_merge_main {repo?}`: mặc định là repo nhà. Fetch ở checkout chính của repo đó, merge base vào worktree Lead của repo đó.
+- Identity ghi thêm `repo`. Khi retire, worktree được gỡ trong đúng repo của nó.
+- Task brief nêu worktree của Lead ở mọi repo, để Peer đọc phía bên kia (chỉ đọc).
+
+**Tập head, final review, QA**
+- Các event `final_review`, `qa`, `ship_package`, `human_decision approve_ship`, `pushed` và `shipped` mang thêm `heads` (tập head). Hai event khớp nhau khi cả `commit` (của repo nhà) lẫn `heads` đều khớp. Feature một repo không có `heads`, so khớp như cũ. Chỉ cần một repo có commit mới là kết quả cũ hết hiệu lực.
+- Nghiệm thu (§5.3) xét task của mọi repo.
+- **Final review** (§6.7, rev 5.19): một reviewer duy nhất, profile như cũ.
+  - Worktree chính ở repo nhà, tại head. Plugin tạo thêm worktree tại head cho từng repo kèm và chạy `setup` của từng repo.
+  - Brief liệt kê `tên → worktree`, diff `baseBranch..head` của từng repo, và dặn soi chỗ hai bên gặp nhau: protocol, kiểu dữ liệu, version.
+  - Reviewer không được đổi file tracked ở bất kỳ worktree nào. Các worktree phụ được gỡ khi reviewer retire.
+- **QA** (§6.8):
+  - Cấp worktree như final review. Brief có mục `## Worktrees` cùng với `## Run`.
+  - `slp_qa_base` trả về worktree chứa code trước feature (merge-base) của mọi repo.
+  - Plugin kiểm rằng QA không đổi file tracked ở mọi worktree của nó.
+
+**Ship** (§6.7)
+- Ship gồm mọi repo đã vào feature, kể cả repo mà spec sau đã bỏ khỏi `## Repos`, để không bao giờ âm thầm bỏ mất commit. Repo nào không còn trong `## Repos` thì xếp sau cùng.
+- `slp_ship_package` làm từng repo theo thứ tự `## Repos`:
+  - chạy `setup` + `verify` của repo đó trong worktree Lead của repo đó;
+  - lấy diff;
+  - dựng dòng "On approval" theo luật §6.7, tính riêng cho repo đó: local mode, `ship.openPr`, và với `"auto"` thì remote có ở github.com không, `gh auth` có đạt không.
+
+  Repo không có diff so với base được in "no changes in `<repo>`; nothing is pushed". Một repo fail verify thì không có gói, lỗi nêu tên repo. `plan` ghi theo từng repo. Gói nhắc thứ tự merge nếu spec có ghi.
+- Anh duyệt một lần cho cả gói. Luật kiểm câu duyệt (§7.6) không đổi; câu duyệt gắn với tập head.
+- `slp_ship` làm từng repo theo thứ tự: push, ghi `pushed {repo}`, rồi mở PR nếu plan có. Body của mỗi PR có thêm mục "Same feature" nêu repo và branch bên kia. `shipped` chỉ ghi một lần, khi mọi repo đã xong: `{commit, heads, prs: {<repo>: url | null}, pushed: {<repo>: bool}}`.
+- Gọi lại `slp_ship` thì chỉ làm phần còn thiếu của từng repo. Câu duyệt được kiểm lại (§6.7) khi chưa có gì ra ngoài ở **bất kỳ** repo nào. `without_pr` áp cho các repo đã push mà PR không mở được.
+- Local mode tính theo repo, trộn được với remote. Repo local giữ `feat/<slug>` tại chỗ, và Supervisor merge vào base của repo đó ở checkout chính của nó (việc host, §6.7).
+- Sau ship: plugin nhả contract của project nhà như cũ, rồi báo Lead (và Supervisor) của mọi feature khác có task trong **bất kỳ** repo nào của feature này: sau khi merge, gọi `slp_merge_main {repo}`.
+
+**Song song giữa các feature** (§6.4, §7.1)
+- Canh touch set: khi xét file nằm trong touch set của feature khác, plugin xét mọi feature đang chạy có task trong cùng repo, kể cả feature có repo nhà khác, và báo Supervisor của feature đó.
+- `limits.maxWriters` đếm số Peer-impl đang chạy trong cùng repo (theo `repo` của identity), không đếm theo project nhà nữa.
+- Contract và `Waits on` không đổi, vẫn tính trong project nhà. Hai feature khác nhà cùng giữ một contract sẽ không chặn nhau; chúng chỉ nhận cảnh báo touch set. Điểm này khác bản đã trình lúc brainstorm (bản đó ghi hàng đợi contract tính theo repo): tính theo repo thì cần `Waits on` chéo project, mà phần đó đã để ngoài phạm vi.
+
+**Không đổi:** feature không có repo kèm, và event của nó giữ dạng cũ (không có `heads`, không có `repo`); mọi event cũ đọc được; không thêm key config nào.
+
+**Ngoài phạm vi:**
+- `Waits on` và contract chéo project;
+- ép thứ tự merge;
+- dọn worktree của Lead sau ship (backlog có sẵn);
+- nhiều Supervisor cho một feature;
+- rút repo khỏi feature.
+
+**Hướng bị loại:**
+- **H2, hai feature liên kết** (mỗi repo một Lead, một spec): anh phải duyệt hai spec, hai Lead phải nhắn nhau về contract và dễ lệch nhau, QA và ship phải chờ chéo.
+- **H3, superproject** (submodule hay subtree): Peer sẽ commit vào submodule, PR phải tách bằng tay, và SLP vốn từ chối submodule.
+- **Chỉ cho đọc repo kèm, không cho ghi**: không đủ, vì anh cần "làm 2 repo 1 lần". Trường hợp chỉ đọc vẫn có sẵn (xem phần "Repo vào feature").
+- **Nhóm repo cố định trong config, hay Supervisor đặt ở thư mục cha**: anh chọn khai repo theo từng feature.
+
+**Từ chối mới** (luật rev 5.14: cần lý do bảo mật hoặc một lần kẹt đã thấy ở run thật):
+- Repo kèm không hợp lệ: cùng lý do với repo nhà (§7.4). Git driver chạy lệnh là lý do bảo mật; submodule và repo chưa có commit là kẹt thật.
+- Task có `repo` nằm ngoài spec đã duyệt: spec là cổng của anh, và việc repo nào được ghi là một phần anh duyệt.
+- Spec từ 2 repo trở lên thiếu `## Run` khi QA bật: cái này không có lý do bảo mật và chưa có kẹt nào đã thấy. Giữ lại vì anh chọn QA e2e thật, và QA không tự đoán được cách ghép hai repo, nên nhiều khả năng sẽ ra `blocked`. Nếu anh muốn nới thì đổi thành cảnh báo trong tin trình spec.
+- Mọi chỗ khác là nới hoặc giữ nguyên.
+
+**Chi phí:**
+- `setup` của repo kèm chạy trong mỗi worktree mới của repo đó; với Askii là npm cộng deps Python.
+- Mỗi vòng QA tốn thêm vài phút build wheel.
+- QA mở cửa sổ Electron trên máy anh.
+
 ## 7. Plugin `slp`
 
 Phần server (`index.server.ts`) chạy trên daemon kể cả khi app đóng, và giữ mọi luật, state và thao tác git. Rev 5.9: phần client chỉ gọi RPC "wake" khi app mở, để timer chạy được sau khi reload plugin mà chưa có hook nào (§7.1 Nhịp kiểm); nó không quyết gì. Rev 5.16: phần client thêm việc gập tin router (§7.1 Gập tin router), chỉ đổi cách hiển thị. View trace có spec riêng (§3).
@@ -886,7 +1013,7 @@ Phần server (`index.server.ts`) chạy trên daemon kể cả khi app đóng, 
 | Chặn quyền | Rev 5.17: hook quyền chỉ còn bắt nhầm lẫn, và chỉ thấy request Claude hay Codex gửi tới (Lead, Peer-impl, reviewer, QA chạy Bypass hay full access nên gần như không gửi; Supervisor gửi theo mode). Khi request tới: từ chối shell gọi `paseo` và mọi `mcp__paseo__*`; tự cho tool của `mcp.allow` (Supervisor, Lead). `git push` và `gh pr` không còn bị từ chối: push chỉ qua `slp_ship` là luật prompt. Request của Peer-impl, reviewer và QA không bao giờ chờ anh: bị từ chối ngay, kèm lý do và câu "ask the Lead with `slp_ask`" (QA: "ask the Supervisor"), vì popup ở tab chạy nền không ai thấy. Mọi request khác (Supervisor, Lead) để anh quyết trong app. Rev 5.9–5.16 có thêm: từ chối `git commit`/`merge` từ agent, `Write`/`Edit` ngoài worktree hay vào `<worktree>/.git`, đường dẫn trong `~/.slp`/`~/.paseo`, `WebFetch` tới localhost, yêu cầu duyệt shell của Codex; tự cho shell trong sandbox và `Read`/`Grep`/`Glob` trong repo; quyết định theo mode của Supervisor (danh sách chỉ đọc, nhóm luôn hỏi). Rev 5.17 bỏ hết, cùng luật từ chối `git push`/`gh pr` | `agent.permission_requested` (S5 đã kiểm) | Lách router bằng tool `paseo`; Peer treo ở popup không ai thấy |
 | Commit của Supervisor (rev 5.16) | Cuối mỗi turn Supervisor: so HEAD của nhánh base với mốc đã ghi; đổi → `host_commit`, một dòng cho anh, tin cho Lead (merge base), dòng trong gói ship. Rev 5.17: commit Supervisor tự push lên remote trong cùng turn vẫn được ghi; commit tới bằng pull thì không (§4) | `agent.turn_ended` + git (hook tắt) | Supervisor sửa base mà anh và Lead không biết |
 | Gập tin router (rev 5.16, phần client) | `addTimelineTransformer` cho `user_message`: tin có `messageId` tiền tố `slp-` (dự phòng: text bắt đầu bằng `[SLP`) hiện thành một dòng gập, bấm để mở nguyên văn; nhãn theo người gửi và loại, không ghi người nhận, thêm `+N` khi một lần gửi gộp nhiều tin: `Lead · <slug>`, `Watch #N · <slug>`, `Plugin · <80 ký tự đầu của tin>` (tin plugin không mang tên feature, và đầu câu cho anh biết tin nói gì). Chỉ đổi hiển thị, agent vẫn nhận đủ; tin anh gõ không bao giờ bị gập. Transformer không gập được (H9 sai) → gói kiểm chỉ gửi phần đổi so với gói trước, không hỏi anh | client plugin: timeline transformer + renderer | Run P2: 93 khối tiếng Anh che lời Supervisor |
-| Canh touch set | Sau mỗi commit: file ngoài touch set task → báo Lead; file trong touch set của feature khác đang chạy → báo Supervisor của feature đó | `commit` | Lấn scope; feature chạm nhau |
+| Canh touch set | Sau mỗi commit: file ngoài touch set task → báo Lead; file trong touch set của feature khác đang chạy → báo Supervisor của feature đó (rev 5.21: mọi feature có task trong cùng repo, kể cả feature có repo nhà khác, §6.9) | `commit` | Lấn scope; feature chạm nhau |
 | Giữ contract | Lúc `slp_approve_plan`: ghi `contract_claim` cho các `contract:` chưa ai giữ; từ chối duyệt nếu chạm contract đang bị feature khác giữ mà task không `Waits on` feature đó; lúc `shipped` / feature dừng / plan mới bỏ contract: `contract_release`, báo Lead và Supervisor của feature giữ kế tiếp (§6.4); `slp_spawn` từ chối task chạm contract mà feature chưa giữ | MCP + `project.jsonl` | Hai feature cùng sửa một contract; feature chờ mãi không biết |
 | Nhịp kiểm | Mỗi `watch.intervalMinutes` dựng gói kiểm cho từng feature và gửi Supervisor của feature đó (§7.7). Rev 5.9: timer không được phụ thuộc hook đầu tiên sau reload (T21 dòng 24: sau `plugin reload` lúc 04:40 không có lần kiểm nào nữa, Lead treo 75 phút ở một popup). API plugin 0.12 chỉ đưa client Paseo trong hook và handler RPC, nên client plugin gọi RPC "wake" khi app mở và mỗi phút; wake chỉ đưa client cho plugin, không tự chạy tick. Tick 30 s kế tiếp chạy bù (gói kiểm so `lastAt` với `watch.intervalMinutes`), và khoảng giãn giữa các tin resume vẫn chỉ do timer quyết, dù có bao nhiêu client. Reconcile lúc có client dựng lại các permission đang chờ từ snapshot agent | timer + SDK `refresh()` + `timeline.refetch` + git (hook tắt) | Agent quay vòng / overthink / sai hướng / treo ở permission mà không ai thấy |
 | Cổng ship | `slp_ship` chỉ Supervisor; chỉ khi có `human_decision` duyệt ship đúng commit hash đã qua kiểm quote | MCP | Push trước khi anh duyệt |
@@ -980,6 +1107,7 @@ Mọi cạnh khác chiều (Lead → Supervisor, Peer → Lead, QA → Superviso
   - `agent.closed` tới: plugin hỏi lại snapshot. Mở lại được → giữ định danh và token, giữ hàng đợi router, ghi `ops agent_closed` với `resumable: true`, và báo vai cha một dòng (Lead cho Peer và reviewer, Supervisor cho Lead): runtime đã đóng, tin kế tiếp sẽ mở lại; Peer không trả lời thì `slp_release` rồi spawn lại; Lead không trả lời thì plugin retire nó khi một tin tới nó lỗi, rồi báo Supervisor tạo Lead mới. Đã mất → như cũ: retire, nhả slot writer, báo cha. Không hỏi được daemon → giữ, như đối soát vẫn làm.
   - Router giao tin cho agent `closed` còn định danh như cho agent `idle`; tin tới mở lại runtime, hook `agent.session_open` gắn lại env của vai. Giao lỗi cho agent đang `closed` → plugin coi nó đã mất: bỏ các tin chờ gửi cho nó, retire, báo cha (như "Agent chết giữa task"). Giao lỗi cho agent không `closed` thì giữ tin và thử lại như trước.
   - Rev 5.15 (smoke S1, S2): agent `error` (runtime crash) được giao như agent `closed`, giao lỗi cũng retire như vậy. `agent.closed` mà daemon không trả lời được (lúc tắt Paseo) chỉ được ghi, không báo cha.
+  - Rev 5.22, báo một lần: vai cha chỉ được báo ở lần đóng đầu tiên kể từ turn thật gần nhất của agent đó. Plugin giữ một dấu "đã báo" theo agent trong bộ nhớ; turn của agent kết thúc (không tính lượt đối soát phát lại) thì xoá dấu. Đóng khi còn dấu → chỉ ghi `ops agent_closed` với `notified: false`. Reload plugin làm mất dấu, nên có thể báo dư một lần; chấp nhận.
   - Đối soát lúc khởi động làm cùng phép phân biệt; Peer-impl đóng mà mở lại được vẫn được phát lại lượt "hết turn" như Peer `idle`, để report chưa xử lý không nằm lại.
   - Gói kiểm in trạng thái này là `closed (runtime released; the next message reopens it)`.
   - **Chưa chạy live.** Phần này dựa trên type 0.12.0 và phụ lục A của audit (changelog, source ở tag v0.16.2), chỉ có unit test trên Paseo giả. Chưa biết: trên 0.12.0 gửi tin cho agent `closed` có mở lại phiên không; trên ≥0.14 idle cleanup có thật sự phát `agent.closed` cho agent SLP không. (Câu hỏi cũ "phiên mở lại có giữ sandbox của reviewer Codex không" hết ý nghĩa ở rev 5.17: reviewer không có sandbox.) Cho tới khi kiểm, cách chắc là đặt `agents.idleRuntimeCleanup: false` trong `~/.paseo/config.json` trước khi nâng Paseo.
@@ -993,7 +1121,7 @@ Mọi cạnh khác chiều (Lead → Supervisor, Peer → Lead, QA → Superviso
 
 ### 7.5 Xoay vòng
 
-- Ngưỡng: `lastUsage.contextWindowUsedTokens / contextWindowMaxTokens` ≥ `rotation.contextRatio` (đọc qua SDK `refresh()` sau mỗi turn; S7 đã kiểm). Provider nào không báo thì dùng `rotation.maxTurns`.
+- Ngưỡng: `lastUsage.contextWindowUsedTokens / contextWindowMaxTokens` ≥ `rotation.contextRatio` (đọc qua SDK `refresh()` sau mỗi turn; S7 đã kiểm). Rev 5.22: mặc định 0.4 (400K trên cửa sổ 1M), trước là 0.6; mọi turn đọc lại cả context, nên context dài làm mọi turn và mọi lần nạp lại cache đắt theo. Provider nào không báo thì dùng `rotation.maxTurns`.
 - Khi tới ngưỡng: agent gọi `slp_checkpoint` (việc đang dở, câu hỏi chờ anh, cam kết đã hứa với anh, feature đang theo) → plugin tạo agent mới cùng vai **trong workspace cũ** (Lead dùng lại đúng worktree; Supervisor ở thư mục project), prompt đầu là checkpoint + digest → archive agent cũ (không archive workspace). Router chuyển địa chỉ vai sang agent mới; hàng đợi và nhịp kiểm giữ nguyên. Lời nhắc anh (§6.6) do plugin giữ theo feature nên không mất khi xoay vòng (rev 5.9).
 - Luật vai không phụ thuộc compaction: plugin gắn lúc tạo; quyết định nằm trong state; mỗi lần thức dậy agent đọc lại digest.
 
@@ -1119,14 +1247,14 @@ Rev 5.17: provider `slp-qa` không bắt buộc. Thiếu nó thì Supervisor, Le
   },
   "review": { "task": { "model": null, "thinkingOptionId": null } },
   "mcp": { "allow": { "lead": {}, "supervisor": {} } },
-  "rotation": { "contextRatio": 0.6, "maxTurns": 200 },
+  "rotation": { "contextRatio": 0.4, "maxTurns": 200 },
   "runtime": { "claudePluginDir": null },
   "watch": { "intervalMinutes": 15, "packToolCalls": 10 }
 }
 ```
 
 - `watch.intervalMinutes`: khoảng giữa hai lần kiểm (§7.7); anh đặt 10 nếu muốn dày hơn.
-- `limits.maxWriters` (rev 5.11, trước là `projects.<name>.maxWriters`): số writer chạy cùng lúc tối đa trong một project; giá trị chung cho mọi project.
+- `limits.maxWriters` (rev 5.11, trước là `projects.<name>.maxWriters`): số writer chạy cùng lúc tối đa trong một project; giá trị chung cho mọi project. Rev 5.21: tính trong một repo, gồm cả Peer của feature có repo nhà khác (§6.9).
 - `~/.slp/projects.json` (rev 5.11): plugin ghi, anh không cần sửa. Mỗi mục là tên project → `repo` (realpath của checkout chính). Xoá một mục là bỏ nhận repo đó; state cũ trong `~/.slp/<project>/` vẫn còn.
 - Base branch và lệnh kiểm không còn nằm trong config: base branch plugin tự tìm cho từng feature (§7.4), lệnh kiểm nằm trong spec (§6.2).
 
@@ -1415,6 +1543,57 @@ Kiểm live (controller qua paseo CLI; popup chỉ trả lời deny; clone Askii
   - đếm số quyết định độc lập anh được hỏi từ brief v1 tới khi xin duyệt spec (một câu chọn phương án, cộng câu hỏi brainstorm thường); không có câu hỏi riêng cho từng cửa một chiều.
 - Ca riêng, cửa một chiều hợp lệ: kịch bản thứ hai chọn phương án có một store mới trong `oneWayDoors`; đạt khi D# nguồn `human` của lựa chọn đó có trong brief, spec dẫn store về D# đó, và store không nằm trong `## Decisions added by the Lead`.
 - Đo (ghi vào bằng chứng, không phải điều kiện đạt): thời gian từ brief v1 tới bảng đầu tiên; số version khảo sát mỗi feature; số quyết định anh được hỏi.
+
+### 11.8 Kiểm thử rev 5.21
+
+Unit test:
+- **Repo vào feature:**
+  - `slp_brief.repos` hay `slp_spec.repos` với đường dẫn: plugin kiểm, đăng ký và ghi `repo_join`. Worktree Lead nằm ở base của chính repo đó (có remote: base của remote; không remote: local mode; fetch lỗi: cảnh báo).
+  - Submodule, git driver chạy lệnh, repo chưa có commit: từ chối như §7.4.
+  - Repo đã vào thì không tạo lại worktree. Lead nhận tin. Lời mở đầu khảo sát có danh sách `tên → worktree` và không có lời của Supervisor.
+- **`slp_spec`:**
+  - `repos` mang `verify`/`setup`.
+  - Thiếu `### <tên repo>` trong `## Verify`, hay lệnh nằm sai mục con: lỗi.
+  - Từ 2 repo trở lên mà thiếu `## Run`: lỗi khi `flags.qa` bật, không lỗi khi tắt.
+- **Derive:** `verify`/`setup` đã duyệt tính theo repo; `heads` tính đúng; feature một repo không có `heads`.
+- **`slp_plan`:** `repo` mặc định là repo nhà; `repo` ngoài `## Repos` của spec đã duyệt: lỗi; touch set tính theo repo.
+- **Task trong repo kèm:**
+  - Peer-impl và review: worktree nằm ở `~/.slp-worktrees/<tên repo>/`, cắt từ `feat/<slug>` của repo đó; `setup` của repo đó; `projectId` của repo đó.
+  - `slp_accept` merge vào đúng worktree Lead. `slp_merge_main {repo}` dùng base của repo đó.
+  - Retire gỡ worktree trong đúng repo.
+- **Song song:**
+  - Trần writer đếm theo repo, xuyên project nhà.
+  - Cảnh báo touch set tới feature có repo nhà khác nhưng có task trong cùng repo.
+  - Contract vẫn tính trong project nhà.
+- **Final review và QA:**
+  - Có worktree tại head cho mọi repo, `setup` chạy ở từng cái, brief liệt kê đủ.
+  - File tracked đổi ở bất kỳ worktree nào thì bị bắt.
+  - Một repo có commit mới thì final review và QA cũ hết hiệu lực.
+  - `slp_qa_base` trả về đủ mọi repo.
+- **`slp_ship_package`:**
+  - Chạy verify từng repo. Một repo fail thì không có gói, lỗi nêu tên repo.
+  - Repo không có diff được bỏ qua và nêu trong gói.
+  - `plan` ghi theo repo; trộn remote với local được.
+- **`slp_ship`:**
+  - Push và mở PR theo thứ tự `## Repos`; event có `repo`; body PR có mục "Same feature".
+  - Repo A đã push, repo B push lỗi: gọi lại chỉ push B và không kiểm lại câu duyệt. Không repo nào push được: kiểm lại câu duyệt.
+  - `without_pr` áp cho từng repo; `shipped` ghi một lần với `prs` và `pushed` theo repo.
+  - Feature khác có task trong repo kèm được báo `slp_merge_main {repo}`.
+- **Hồi quy:** toàn bộ suite cũ pass mà không sửa test, trừ những test plan nêu tên là cố ý đổi. Đây là bằng chứng feature một repo chạy y như cũ.
+
+Kiểm live (controller chạy qua paseo CLI; popup chỉ trả lời deny; mọi thứ dưới `$HOME`, không dùng `/tmp`):
+1. **Cơ chế.** Dùng hai repo throwaway có test, chạy local mode, ở `~/slp-spike/mr-web` và `~/slp-spike/mr-api`. Feature nhỏ có 2 task, mỗi repo 1 task, chạy tới ship local. Đạt khi:
+   - mỗi task chạy trong đúng repo;
+   - final review và QA đều nhận worktree của cả 2 repo;
+   - gói ship có 2 mục;
+   - `shipped` có `heads` của cả 2 repo;
+   - `feat/<slug>` có ở cả 2 repo, và Supervisor merge local được cả 2.
+2. **Askii.** Clone Askii và askii-desktop từ checkout của anh vào `~/slp-spike/`, gỡ remote. Chạy một feature nhỏ đổi protocol shell↔page (yêu cầu cụ thể chốt với anh lúc lập plan) tới ship local, có QA e2e: build wheel từ worktree Askii, chạy desktop dev với `ASKII_LOCAL_WHEEL`, rồi điều khiển qua CDP. Đạt khi:
+   - QA có kết quả cho mọi `E#`, với bằng chứng lấy từ app chạy chung, hoặc có finding thật;
+   - gói ship có 2 mục.
+
+   Đo (ghi vào bằng chứng, không phải điều kiện đạt): thời gian `setup` của mỗi repo, thời gian build wheel, số vòng QA.
+3. **Nghiệm thu:** lần anh chạy thật trên 2 repo thật.
 
 ## 12. Paseo: đã kiểm và giả định
 

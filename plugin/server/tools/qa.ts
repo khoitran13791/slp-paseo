@@ -14,7 +14,9 @@ import { sectionOf } from "../specSections";
 import { deriveFeature } from "../store/derive";
 import type { SlpEvent } from "../store/events";
 import { defineTool, ToolError } from "./define";
-import { createAgent, featureBase, identRepo, pipelineDeps, retireAgent, worktreePath } from "./work";
+import { headsOf } from "./repoWork";
+import { agentWorktrees, type AgentWorktree } from "../repos";
+import { createAgent, featureBase, identRepo, makeRepoWorktrees, pipelineDeps, recordRepoWorktrees, removeRepoWorktrees, retireAgent, worktreePath } from "./work";
 
 const SLUG = z.string().regex(/^[a-z0-9][a-z0-9-]*$/);
 const Evidence = z.array(z.string().min(1)).default([]);
@@ -59,24 +61,28 @@ export function qaTools(ctx: Ctx): ToolDef[] {
         const blockers = qaBlockers(st);
         if (blockers.length) throw new ToolError(`not ready for QA:\n${blockers.map((b) => `- ${b}`).join("\n")}`);
         const head = headOf(lead.worktree);
+        const heads = headsOf(ctx, who.project, st);
         // Rev 5.19 (spec §6.7): the final review comes first; QA runs on a head that it found clean.
-        const unreviewed = ctx.config.flags.finalReview ? finalReviewMissing(events, head) : null;
+        const unreviewed = ctx.config.flags.finalReview ? finalReviewMissing(events, head, heads) : null;
         if (unreviewed) throw new ToolError(unreviewed);
         const round = events.filter((e) => e.kind === "qa").length + 1;
         const evidenceDir = join(ctx.stores.featureDir(who.project, feature), "qa", String(round));
         const md = ctx.stores.readDoc(st.spec!.path);
-        const prompt = qaBrief({ feature, round, commit: head, specPath: st.spec!.path, examples: sectionOf(md, "Examples") ?? "", run: sectionOf(md, "Run"), evidenceDir, recheck: recheckList(events) });
+        const extras = heads ? await makeRepoWorktrees(ctx, who.project, feature, st, heads, `qa-${round}`) : [];
+        const prompt = qaBrief({ feature, round, commit: head, specPath: st.spec!.path, examples: sectionOf(md, "Examples") ?? "", run: sectionOf(md, "Run"), evidenceDir, recheck: recheckList(events), worktrees: extras.map((x) => ({ repo: x.repo, path: x.worktree, commit: x.commit })), home: who.project });
         const branch = `slp/${feature}/qa-${round}-${randomUUID().slice(0, 8)}`;
         let recorded = false;
         // Spec §6.8 order: worktree, setup, evidence folder, the qa event, then the agent. A refusal before the event leaves nothing behind.
         const beforeStart = () => {
           mkdirSync(evidenceDir, { recursive: true });
-          appendAs(ctx, who, feature, { kind: "qa", data: { round, commit: head, worktree: worktreePath(ctx, who.project, branch), branch, evidenceDir } });
+          appendAs(ctx, who, feature, { kind: "qa", data: { round, commit: head, worktree: worktreePath(ctx, who.project, branch), branch, evidenceDir, ...(heads ? { heads } : {}) } });
           recorded = true;
         };
         try {
-          await createAgent(ctx, "qa", { project: who.project, feature, task: null, placement: { kind: "worktree", branch, base: head }, reviewCommit: head, parent: who.agentId, title: `[QA ${round}] ${feature}`, prompt, setup: st.approvedSetup, beforeStart });
+          const { agentId } = await createAgent(ctx, "qa", { project: who.project, feature, task: null, placement: { kind: "worktree", branch, base: head }, reviewCommit: head, parent: who.agentId, title: `[QA ${round}] ${feature}`, prompt, setup: st.approvedSetup, beforeStart });
+          if (extras.length) recordRepoWorktrees(ctx, who.project, feature, agentId, extras);
         } catch (error) {
+          removeRepoWorktrees(ctx, extras);
           if (recorded) {
             // The run is recorded but has no agent: close the round, so the next slp_qa starts the next one.
             const reason = `QA could not start: ${error instanceof Error ? error.message : String(error)}`;
@@ -124,8 +130,8 @@ export function qaTools(ctx: Ctx): ToolDef[] {
       async run(who) {
         const feature = who.feature!;
         const events = ctx.stores.feature(who.project, feature).all();
-        const have = who.agentId ? qaBases(events, who.agentId).at(-1) : undefined;
-        if (have) return `Base worktree: ${have.worktree} at ${have.commit.slice(0, 7)}.`;
+        const have = who.agentId ? qaBases(events, who.agentId) : [];
+        if (have.length) return have.map((b) => `Base worktree${b.repo ? ` (${b.repo})` : ""}: ${b.worktree} at ${b.commit.slice(0, 7)}.`).join("\n");
         const run = runOf(events, who);
         if (!run) throw new ToolError("no QA run is recorded for you");
         const repo = repoOf(ctx, who.project);
@@ -138,7 +144,16 @@ export function qaTools(ctx: Ctx): ToolDef[] {
           const problem = await runSetup(pipelineDeps(ctx, who.project, feature), feature, path, setup, { role: "qa", base: true });
           if (problem) { if (removeWorktree(repo, path)) deleteBranch(repo, branch); throw new ToolError(problem); }
         }
+        // Rev 5.21 (spec §6.9): a base worktree for every extra repo too, each at its merge-base with that repo's base.
+        const st = deriveFeature(feature, events);
+        let extraBases: AgentWorktree[] = [];
+        if (st.repos.size) {
+          try { extraBases = await makeRepoWorktrees(ctx, who.project, feature, st, run.data.heads as Record<string, string>, `qa-base-${String(run.data.round)}`, true); }
+          catch (error) { if (removeWorktree(repo, path)) deleteBranch(repo, branch); throw error; }
+        }
         appendPlugin(ctx, who.project, feature, { kind: "ops", data: { type: "qa_base", round: run.data.round, agentId: who.agentId, worktree: path, branch, commit, summary: `QA base worktree at ${commit.slice(0, 7)}` } });
+        for (const x of extraBases) appendPlugin(ctx, who.project, feature, { kind: "ops", data: { type: "qa_base", round: run.data.round, agentId: who.agentId, repo: x.repo, worktree: x.worktree, branch: x.branch, commit: x.commit, summary: `QA base worktree in ${x.repo} at ${x.commit.slice(0, 7)}` } });
+        if (extraBases.length) return [`Base worktree: ${path} at ${commit.slice(0, 7)}.`, ...extraBases.map((x) => `Base worktree (${x.repo}): ${x.worktree} at ${x.commit.slice(0, 7)}.`)].join("\n") + " Run the same steps there; do not change tracked files in them either.";
         return `Base worktree: ${path} at ${commit.slice(0, 7)} (setup ${setup ? "done" : "not needed"}). Run the same steps there; do not change tracked files in it either.`;
       },
     }),
@@ -177,8 +192,13 @@ export async function afterQaTurn(ctx: Ctx, ident: Identity, calledTool: boolean
       appendPlugin(ctx, ident.project, feature, { kind: "ops", data: { type: "qa_turn_canceled", round, agentId, summary: `QA round ${round}: turn canceled; waits for a message` } });
       return;
     }
-    const bases = qaBases(events, agentId).map((b) => b.worktree);
-    const dirty = [ident.worktree, ...bases].filter((w): w is string => !!w && existsSync(w)).flatMap((w) => trackedChanges(w).map((f) => (w === ident.worktree ? f : `base ${f}`)));
+    const bases = qaBases(events, agentId);
+    const extra = agentWorktrees(events, agentId);
+    const dirty = [
+      ...(ident.worktree && existsSync(ident.worktree) ? trackedChanges(ident.worktree) : []),
+      ...bases.filter((b) => existsSync(b.worktree)).flatMap((b) => trackedChanges(b.worktree).map((f) => `base ${b.repo ? `${b.repo}:` : ""}${f}`)),
+      ...extra.filter((x) => existsSync(x.worktree)).flatMap((x) => trackedChanges(x.worktree).map((f) => `${x.repo}:${f}`)),
+    ];
     if (dirty.length) { await invalid(`it changed tracked files (${dirty.slice(0, 5).join(", ")})`); return; }
     const sub = [...events].reverse().find((e) => e.kind === "ops" && e.data.type === "qa_submitted" && e.data.agentId === agentId && e.data.round === round);
     if (!sub) {
@@ -191,7 +211,7 @@ export async function afterQaTurn(ctx: Ctx, ident: Identity, calledTool: boolean
       return;
     }
     const result = sub.data.result as unknown as QaResult;
-    appendPlugin(ctx, ident.project, feature, { kind: "qa_result", data: { ...result, summary: `QA round ${round} on ${result.commit.slice(0, 7)}` } as unknown as Record<string, unknown> });
+    appendPlugin(ctx, ident.project, feature, { kind: "qa_result", data: { ...result, ...(run.data.heads ? { heads: run.data.heads } : {}), summary: `QA round ${round} on ${result.commit.slice(0, 7)}` } as unknown as Record<string, unknown> });
     counted = true;
     ctx.router.dropKey(qaNudgeKey(agentId));
     const has = (k: string) => result.examples.some((x) => x.verdict === k) || result.findings.some((f) => f.kind === k);

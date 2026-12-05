@@ -8,6 +8,7 @@ import { agentWorktrees, repoOrder, sameHeads, setupFor, taskRepo, verifyFor } f
 import { deriveFeature, taskDef } from "../server/store/derive";
 import type { SlpEvent } from "../server/store/events";
 import { finalReviewMissing } from "../server/finalReview";
+import { latestQaResult } from "../server/qa";
 import { onTurnEnded } from "../server/hooks";
 import { qualify } from "../server/touch";
 import { headsOf } from "../server/tools/repoWork";
@@ -380,5 +381,55 @@ describe("the final review across repos (rev 5.21)", () => {
     writeFileSync(join(wt, "README.md"), "changed\n");
     await onTurnEnded(r.ctx, { agent: { id: rev.agentId! }, outcome: { kind: "completed" } });
     expect(r.events().some((e) => e.kind === "ops" && e.data.type === "review_invalidated")).toBe(true);
+  });
+});
+
+describe("QA across repos (rev 5.21)", () => {
+  async function qaStarted() {
+    const r = await withApiPlan(); dropAll(r);
+    const out = await r.call(r.sup, "slp_qa", { feature: "cache" });
+    expect(out.isError, out.text).toBeFalsy();
+    const qa = r.ctx.identities.byAgent(r.paseo.created.at(-1)!.id)!;
+    return { ...r, qa };
+  }
+  it("records the heads, gives QA a worktree per repo, and names them with ## Run in its brief", async () => {
+    const r = await qaStarted();
+    expect(r.events().find((e) => e.kind === "qa")!.data.heads).toEqual({ demo: headOf(r.lead.worktree!), api: headOf(r.apiWt) });
+    const extra = r.events().filter((e) => e.kind === "ops" && e.data.type === "agent_worktree" && e.data.agentId === r.qa.agentId);
+    expect(extra.map((e) => e.data.repo)).toEqual(["api"]);
+    const prompt = String(r.paseo.created.at(-1)!.prompt);
+    expect(prompt).toContain(`## Worktrees\n- ${"demo"} (home): your own worktree, at ${headOf(r.lead.worktree!)}\n- api: ${String(extra[0]!.data.worktree)} at ${headOf(r.apiWt)}`);
+    expect(prompt).toContain("## Run (from the approved spec)\nstart api, then demo against it");
+  });
+  it("gives a base worktree for every repo, and the same ones when asked again", async () => {
+    const r = await qaStarted();
+    const first = await r.call(r.qa, "slp_qa_base", {});
+    expect(first.isError, first.text).toBeFalsy();
+    const bases = r.events().filter((e) => e.kind === "ops" && e.data.type === "qa_base");
+    expect(bases.map((e) => e.data.repo ?? "demo")).toEqual(["demo", "api"]);
+    expect(String(bases[1]!.data.commit)).toBe(sh(r.api, "git", ["merge-base", headOf(r.apiWt), "origin/main"]));
+    const again = await r.call(r.qa, "slp_qa_base", {});
+    expect(again.text).toBe(`Base worktree: ${String(bases[0]!.data.worktree)} at ${String(bases[0]!.data.commit).slice(0, 7)}.\nBase worktree (api): ${String(bases[1]!.data.worktree)} at ${String(bases[1]!.data.commit).slice(0, 7)}.`);
+    expect(r.events().filter((e) => e.kind === "ops" && e.data.type === "qa_base")).toHaveLength(2);
+  });
+  it("invalidates a run that changed a tracked file in an extra repo's worktree", async () => {
+    const r = await qaStarted();
+    const wt = String(r.events().find((e) => e.kind === "ops" && e.data.type === "agent_worktree")!.data.worktree);
+    writeFileSync(join(wt, "README.md"), "changed\n");
+    await r.call(r.qa, "slp_qa_result", { commit: r.qa.reviewCommit, examples: [{ id: "E1", verdict: "pass", did: "ran it", saw: "it worked", evidence: [] }] });
+    await onTurnEnded(r.ctx, { agent: { id: r.qa.agentId! }, outcome: { kind: "completed" } });
+    const bad = r.events().find((e) => e.kind === "ops" && e.data.type === "qa_invalid")!;
+    expect(String(bad.data.reason)).toContain("api:README.md");
+  });
+  it("counts a result only on the heads it ran on, and retires QA with its worktrees", async () => {
+    const r = await qaStarted();
+    const wt = String(r.events().find((e) => e.kind === "ops" && e.data.type === "agent_worktree")!.data.worktree);
+    await r.call(r.qa, "slp_qa_result", { commit: r.qa.reviewCommit, examples: [{ id: "E1", verdict: "pass", did: "ran it", saw: "it worked", evidence: [] }] });
+    await onTurnEnded(r.ctx, { agent: { id: r.qa.agentId! }, outcome: { kind: "completed" } });
+    const heads = headsOf(r.ctx, "demo", deriveFeature("cache", r.events()));
+    expect(latestQaResult(r.events(), headOf(r.lead.worktree!), heads)).toBeDefined();
+    expect(existsSync(wt)).toBe(false);
+    commitIn(r.apiWt, "late.ts");
+    expect(latestQaResult(r.events(), headOf(r.lead.worktree!), headsOf(r.ctx, "demo", deriveFeature("cache", r.events())))).toBeUndefined();
   });
 });

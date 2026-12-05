@@ -1,4 +1,5 @@
 import { finalReviewBlockers } from "./finalReview";
+import { sameHeads } from "./repos";
 import type { FeatureState } from "./store/derive";
 import type { SlpEvent } from "./store/events";
 
@@ -19,8 +20,8 @@ export function qaBlockers(st: FeatureState): string[] {
   return out;
 }
 
-export const latestQaResult = (events: readonly SlpEvent[], commit?: string): SlpEvent | undefined =>
-  [...events].reverse().find((e) => e.kind === "qa_result" && (commit === undefined || e.data.commit === commit));
+export const latestQaResult = (events: readonly SlpEvent[], commit?: string, heads?: Record<string, string> | null): SlpEvent | undefined =>
+  [...events].reverse().find((e) => e.kind === "qa_result" && (commit === undefined || e.data.commit === commit) && (heads === undefined || sameHeads(e.data.heads, heads)));
 
 /** The fail points of the latest result, for the next round to run first (spec §6.8). */
 export function recheckList(events: readonly SlpEvent[]): string[] {
@@ -44,9 +45,9 @@ export function failRounds(events: readonly SlpEvent[]): number {
 }
 
 /** The base worktrees (slp_qa_base) one QA agent was given, oldest first. */
-export function qaBases(events: readonly SlpEvent[], agentId: string): Array<{ worktree: string; branch: string; commit: string }> {
+export function qaBases(events: readonly SlpEvent[], agentId: string): Array<{ worktree: string; branch: string; commit: string; repo?: string }> {
   return events.filter((e) => e.kind === "ops" && e.data.type === "qa_base" && e.data.agentId === agentId)
-    .map((e) => ({ worktree: String(e.data.worktree), branch: String(e.data.branch), commit: String(e.data.commit) }));
+    .map((e) => ({ worktree: String(e.data.worktree), branch: String(e.data.branch), commit: String(e.data.commit), ...(typeof e.data.repo === "string" ? { repo: e.data.repo } : {}) }));
 }
 
 const ORDER = ["fail", "unclear", "blocked", "note"] as const;

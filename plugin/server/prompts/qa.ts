@@ -43,7 +43,7 @@ Before the human approves the ship, you check that the feature works end to end 
 ${COMMON}`;
 }
 
-export function qaBrief(o: { feature: string; round: number; commit: string; specPath: string; examples: string; run: string | null; evidenceDir: string; recheck: string[] }): string {
+export function qaBrief(o: { feature: string; round: number; commit: string; specPath: string; examples: string; run: string | null; evidenceDir: string; recheck: string[]; worktrees?: ReadonlyArray<{ repo: string; path: string; commit: string }>; home?: string }): string {
   return `[SLP] QA round ${o.round} for feature ${o.feature} at commit ${o.commit}
 Spec: ${o.specPath}
 Evidence folder: ${o.evidenceDir}
@@ -51,6 +51,6 @@ ${o.recheck.length ? `\n## Failed last round: run these first\n${o.recheck.map((
 ## Examples (from the approved spec)
 ${o.examples}
 
-## Run (from the approved spec)
+${o.worktrees?.length ? `## Worktrees\n- ${o.home} (home): your own worktree, at ${o.commit}\n${o.worktrees.map((w) => `- ${w.repo}: ${w.path} at ${w.commit}`).join("\n")}\n"## Run" names the repos: run each part in its worktree here, never in a main checkout, and change no tracked file in any of them.\n\n` : ""}## Run (from the approved spec)
 ${o.run ?? "Not given: the feature is a library or a command. Write a short script, or run the commands yourself."}`;
 }

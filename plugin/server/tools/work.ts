@@ -208,7 +208,7 @@ export async function retireAgent(ctx: Ctx, i: Identity, repo: string): Promise<
   if ((i.role === "peer-review" || i.role === "qa") && i.branch) deleteBranch(repo, i.branch);
   // QA's base worktrees (slp_qa_base) go with it (spec §6.8), under the same condition as its own worktree.
   if (i.role === "qa" && i.feature && i.agentId && stopped) {
-    for (const b of qaBases(ctx.stores.feature(i.project, i.feature).all(), i.agentId)) if (removeWorktree(repo, b.worktree)) deleteBranch(repo, b.branch);
+    for (const b of qaBases(ctx.stores.feature(i.project, i.feature).all(), i.agentId)) { const r = b.repo ? repoOf(ctx, b.repo) : repo; if (removeWorktree(r, b.worktree)) deleteBranch(r, b.branch); }
   }
   // Rev 5.21: a final reviewer's or QA's worktrees in extra repos go with it, under the same condition as its own worktree.
   if ((i.role === "peer-review" || i.role === "qa") && i.feature && i.agentId && stopped) removeRepoWorktrees(ctx, agentWorktrees(ctx.stores.feature(i.project, i.feature).all(), i.agentId));

@@ -433,3 +433,46 @@ describe("QA across repos (rev 5.21)", () => {
     expect(latestQaResult(r.events(), headOf(r.lead.worktree!), headsOf(r.ctx, "demo", deriveFeature("cache", r.events())))).toBeUndefined();
   });
 });
+
+describe("the ship package across repos (rev 5.21)", () => {
+  async function readyToShip(over: Record<string, unknown> = {}, opts: Parameters<typeof withApiPlan>[2] = {}) {
+    const r = await withApiPlan(API_TASKS, { flags: { qa: false }, ...over }, opts);
+    dropAll(r);
+    return r;
+  }
+  it("verifies every changed repo and gives each a section and an On approval line", async () => {
+    const r = await readyToShip();
+    commitIn(r.apiWt, "api.ts");
+    r.ctx.config.ship.openPr = false;
+    const pkg = await r.call(r.sup, "slp_ship_package", { feature: "cache", summary: "both sides" });
+    expect(pkg.isError, pkg.text).toBeFalsy();
+    expect(pkg.text).toContain(`### api @ ${headOf(r.apiWt).slice(0, 7)}`);
+    expect(pkg.text).toContain(`- full suite green on ${headOf(r.apiWt)}`);
+    expect(pkg.text).toContain("- api: slp_ship pushes feat/cache to origin. No PR is opened (ship.openPr is false).");
+    expect(pkg.text).toContain("## Repos (from the approved spec)\n- demo: home\n- api: backend");
+    const ev = r.events().filter((e) => e.kind === "ship_package").at(-1)!;
+    expect(ev.data.heads).toEqual({ demo: headOf(r.lead.worktree!), api: headOf(r.apiWt) });
+    expect(ev.data.repos).toEqual([{ repo: "api", head: headOf(r.apiWt), branch: "feat/cache", changed: true, push: true, pr: false }]);
+    expect(r.events().some((e) => e.kind === "evidence" && e.data.scope === "feature" && e.data.repo === "api" && e.data.commit === headOf(r.apiWt))).toBe(true);
+  });
+  it("skips a repo with no changes and says so", async () => {
+    const r = await readyToShip();
+    const pkg = await r.call(r.sup, "slp_ship_package", { feature: "cache", summary: "home only" });
+    expect(pkg.isError, pkg.text).toBeFalsy();
+    expect(pkg.text).toContain("- api: no changes in api; nothing is pushed");
+    expect(r.events().some((e) => e.kind === "evidence" && e.data.repo === "api")).toBe(false);
+  });
+  it("builds no package when an extra repo's full suite fails, and names the repo", async () => {
+    const r = await readyToShip({}, { spec: { repos: [{ repo: "api", verify: ["test -f nope"] }], markdown: multiSpec().replace("`test -f README.md`", "`test -f nope`") } });
+    commitIn(r.apiWt, "api.ts");
+    const pkg = await r.call(r.sup, "slp_ship_package", { feature: "cache", summary: "s" });
+    expect(pkg.isError).toBe(true);
+    expect(pkg.text).toMatch(/the full suite of api failed on [0-9a-f]{7}/);
+    expect(r.events().some((e) => e.kind === "ship_package")).toBe(false);
+  });
+  it("wants QA on the current heads of every repo", async () => {
+    const r = await readyToShip({ flags: { qa: true } });
+    commitIn(r.apiWt, "api.ts");
+    expect((await r.call(r.sup, "slp_ship_package", { feature: "cache", summary: "s" })).text).toMatch(/no QA result on [0-9a-f]{7}/);
+  });
+});

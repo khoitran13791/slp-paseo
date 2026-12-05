@@ -220,14 +220,14 @@ export async function runSetup(deps: PipelineDeps, feature: string, worktree: st
   return `setup \`${command}\` failed (${problem})${tailText ? `:\n${tailText}` : ""}`;
 }
 
-export async function verifyFeature(deps: PipelineDeps, feature: string, leadWorktree: string, commands: readonly string[], setup?: string | null): Promise<{ commit: string; ok: boolean; stderrTail: string; reason?: string; runnerError?: string; setupError?: string }> {
+export async function verifyFeature(deps: PipelineDeps, feature: string, leadWorktree: string, commands: readonly string[], setup?: string | null, tag: Record<string, unknown> = {}): Promise<{ commit: string; ok: boolean; stderrTail: string; reason?: string; runnerError?: string; setupError?: string }> {
   const commit = headOf(leadWorktree);
   // Merged tasks may have changed the lockfile, and nobody ever installed into the Lead worktree (spec §6.7 rev 5.13).
   if (setup) {
-    const setupError = await runSetup(deps, feature, leadWorktree, setup, { scope: "feature", commit });
+    const setupError = await runSetup(deps, feature, leadWorktree, setup, { scope: "feature", commit, ...tag });
     if (setupError) return { commit, ok: false, stderrTail: "", setupError };
   }
-  const r = await runEvidence(deps, feature, leadWorktree, fullSuiteCommand(commands), { scope: "feature", commit });
+  const r = await runEvidence(deps, feature, leadWorktree, fullSuiteCommand(commands), { scope: "feature", commit, ...tag });
   if ("runnerError" in r) return { commit, ok: false, stderrTail: "", runnerError: r.runnerError };
   const ok = r.exitCode === 0 && !r.timedOut && r.dirty.length === 0;
   return { commit, ok, stderrTail: r.dirty.length ? `verify changed tracked files: ${r.dirty.join(", ")}\n${r.stderrTail}` : r.stderrTail, ...(ok ? {} : { reason: verifyFailReason({ exitCode: r.exitCode, timedOut: r.timedOut, dirty: r.dirty }, deps.config.limits.verifyTimeoutSeconds) }) };

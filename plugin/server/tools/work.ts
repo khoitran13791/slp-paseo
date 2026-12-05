@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { z } from "zod";
-import { agentWorktrees, repoOrder, sameHeads, setupFor, taskRepo, worktreePath, type AgentWorktree } from "../repos";
+import { agentWorktrees, repoEvidenceBlockers, repoOrder, sameHeads, setupFor, taskRepo, verifyFor, worktreePath, type AgentWorktree } from "../repos";
 import { appendAs, appendPlugin, claimContracts, humanMessagesFor, leadAddress, notify, refreshDigest, releaseContracts, repoOf, requireFeature, routeFrom, supervisorAddress, syncHumanMessages, type CreateOptions, type Ctx } from "../context";
 import { processReport, runSetup, verifyFeature, type PipelineDeps, type ReportOutcome } from "../evidence";
 import { addWorktree, type BaseBranch, changedFiles, deleteBranch, diffStat, git, hasRemote, headOf, hooksDir, isProtectedPath, isSensitivePath, mergeNoHooks, pushNoHooks, removeWorktree, resolveBaseBranch, startMerge, unsafeGitDrivers } from "../git";
@@ -15,12 +15,36 @@ import { finalReviewBrief, leadKickoff, reviewBrief, surveyKickoff, taskBrief, t
 import { latestQaResult, qaBases, renderQa, type QaResult } from "../qa";
 import type { SlpEvent } from "../store/events";
 import { findHumanQuote, messageUsed, verifyShipApproval } from "../quote";
+import { sectionOf } from "../specSections";
 import { missingProfileError, missingProviderError, normalizeModel, providerString, type Role } from "../roles";
 import { acceptanceBlockers, deriveFeature, surveyPending, taskDef, type FeatureState } from "../store/derive";
 import { defineTool, ToolError } from "./define";
 import { headsOf } from "./repoWork";
 
 const SLUG = z.string().regex(/^[a-z0-9][a-z0-9-]*$/);
+
+/** What slp_ship does in one extra repo, fixed with the package (rev 5.21, spec §6.9). */
+export interface RepoShip { repo: string; head: string; branch: string; changed: boolean; push: boolean; pr: boolean }
+
+/** Rev 5.21: every extra repo in ship order: no diff → skipped; else its setup and verify on its head, its diff and its On approval line. */
+async function packageRepos(ctx: Ctx, project: string, feature: string, st: FeatureState, heads: Record<string, string>): Promise<Array<RepoShip & { onApproval: string; diff: string }>> {
+  const out: Array<RepoShip & { onApproval: string; diff: string }> = [];
+  for (const name of repoOrder(st)) {
+    const rj = st.repos.get(name)!;
+    const head = heads[name]!;
+    const changed = git(rj.path, ["diff", "--quiet", `${rj.baseBranch}...${head}`], true).code !== 0;
+    if (!changed) { out.push({ repo: name, head, branch: rj.branch, changed, push: false, pr: false, onApproval: `no changes in ${name}; nothing is pushed`, diff: "" }); continue; }
+    const verify = verifyFor(st, project, name);
+    if (!verify?.length) throw new ToolError(`${name} has changes but no approved verify; ask the Lead for a spec version that lists ${name} under repos`);
+    const v = await verifyFeature(pipelineDeps(ctx, project, feature), feature, rj.worktree, verify, setupFor(st, project, name), { repo: name });
+    if (v.setupError) throw new ToolError(`cannot verify ${name}: ${v.setupError}`);
+    if (v.runnerError) throw new ToolError(`cannot verify ${name}: ${v.runnerError}`);
+    if (!v.ok) throw new ToolError(`not ready to ship: the full suite of ${name} failed on ${v.commit.slice(0, 7)} (${v.reason ?? "red"}). stderr:\n${v.stderrTail.slice(-800)}`);
+    const { onApproval, ...plan } = shipPlan(ctx, rj.path, rj.branch, () => rj.baseBranch);
+    out.push({ repo: name, head, branch: rj.branch, changed, ...plan, onApproval, diff: diffStat(rj.worktree, rj.baseBranch, head) });
+  }
+  return out;
+}
 
 export function pipelineDeps(ctx: Ctx, project: string, feature: string): PipelineDeps {
   return { store: ctx.stores.feature(project, feature), config: ctx.config, run: ctx.run, now: () => ctx.now() };
@@ -524,21 +548,22 @@ export function workTools(ctx: Ctx): ToolDef[] {
             ? `spec v${approved.spec.version} names no verify command; ask the Lead for a new spec version with a "## Verify" section and verify`
             : `not ready to ship:\n- ${approved.spec ? `spec v${approved.spec.version} is not approved` : "no spec"}`);
         }
+        const heads = headsOf(ctx, who.project, approved);
         // Rev 5.19 (spec §6.7): a clean final review of exactly this head, checked before QA's and before the suite runs.
         let finalSection = "";
         if (ctx.config.flags.finalReview) {
           const head = headOf(lead.worktree);
           const all = ctx.stores.feature(who.project, feature).all();
-          const missing = finalReviewMissing(all, head);
+          const missing = finalReviewMissing(all, head, heads);
           if (missing) throw new ToolError(missing);
-          finalSection = `## Final review\n${renderFinalReview(all, head)}\n\n`;
+          finalSection = `## Final review\n${renderFinalReview(all, head, heads)}\n\n`;
         }
         // Rev 5.17 (spec §6.8): QA on exactly this head, checked before the suite runs; a commit after QA needs a new run.
         let qaSection = "";
         if (ctx.config.flags.qa) {
           const head = headOf(lead.worktree);
           const all = ctx.stores.feature(who.project, feature).all();
-          const qa = latestQaResult(all, head);
+          const qa = latestQaResult(all, head, heads);
           if (!qa) {
             const last = latestQaResult(all);
             throw new ToolError(`no QA result on ${head.slice(0, 7)}: call slp_qa first${last ? ` (the last QA ran on ${String(last.data.commit).slice(0, 7)}; the commits since need a new run)` : ""}`);
@@ -552,6 +577,8 @@ export function workTools(ctx: Ctx): ToolDef[] {
         const st = deriveFeature(feature, events);
         const blockers = acceptanceBlockers(st, events, v.commit);
         if (blockers.length) throw new ToolError(`not ready to ship:\n${blockers.map((b) => `- ${b}`).join("\n")}${v.ok ? "" : `\nFull suite failed (${v.reason ?? "red"}). stderr:\n${v.stderrTail.slice(-800)}`}`);
+        // Rev 5.21 (spec §6.9 "Ship"): every extra repo, after the home repo, in ship order.
+        const others = heads ? await packageRepos(ctx, who.project, feature, approved, heads) : [];
         const base = featureBase(ctx, who.project, feature);
         const branch = lead.branch ?? `feat/${feature}`;
         const { onApproval, ...plan } = shipPlan(ctx, repoOf(ctx, who.project), branch, () => base);
@@ -567,9 +594,11 @@ export function workTools(ctx: Ctx): ToolDef[] {
           ];
         });
         const host = hostCommits.length ? `## Supervisor on the host\n${hostCommits.join("\n")}\n\n` : "";
-        const text = `# Ship package: ${feature} @ ${v.commit.slice(0, 7)}\n\n${a.summary}\n\n## Diff\n${diffStat(lead.worktree, base, v.commit)}\n\n## Evidence\n- full suite green on ${v.commit}\n\n${finalSection}${qaSection}## Rulings\n${rulings.join("\n") || "- none"}\n\n## Open hypotheses\n${openH.join("\n") || "- none"}\n\n${host}## On approval\n${onApproval}\n`;
+        const repoSection = others.length ? `## Repos (from the approved spec)\n${sectionOf(ctx.stores.readDoc(approved.spec!.path), "Repos") ?? "(the spec has no \"## Repos\" section)"}\n\n${others.map((o) => `### ${o.repo} @ ${o.head.slice(0, 7)}\n${o.changed ? `${o.diff}\n- full suite green on ${o.head}\n` : ""}- On approval: ${o.onApproval}`).join("\n\n")}\n\n` : "";
+        const approvalLines = others.length ? `${onApproval}\n${others.map((o) => `- ${o.repo}: ${o.onApproval}`).join("\n")}` : onApproval;
+        const text = `# Ship package: ${feature} @ ${v.commit.slice(0, 7)}\n\n${a.summary}\n\n## Diff\n${diffStat(lead.worktree, base, v.commit)}\n\n## Evidence\n- full suite green on ${v.commit}\n\n${finalSection}${qaSection}## Rulings\n${rulings.join("\n") || "- none"}\n\n## Open hypotheses\n${openH.join("\n") || "- none"}\n\n${host}${repoSection}## On approval\n${approvalLines}\n`;
         await syncHumanMessages(ctx, who); // a message typed while the suite ran is older than the package; nothing else may be awaited before the append
-        appendAs(ctx, who, feature, { kind: "ship_package", data: { commit: v.commit, text, plan } });
+        appendAs(ctx, who, feature, { kind: "ship_package", data: { commit: v.commit, text, plan, ...(heads ? { heads, repos: others.map(({ onApproval: _o, diff: _d, ...rest }) => rest) } : {}) } });
         return `${text}\nShow this to the human, including its "On approval" line. After they approve, call slp_ship with their exact words.`;
       },
     }),

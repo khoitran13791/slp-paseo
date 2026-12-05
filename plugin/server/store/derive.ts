@@ -2,7 +2,7 @@ import type { SurveyOptionSummary } from "../survey";
 import type { SlpEvent } from "./events";
 
 /** `outcome`: what the human or the next task can do once the task is done (descriptive; not part of taskDef). */
-export interface PlanTask { id: string; title: string; outcome?: string; dependsOn: string[]; verifies: string[]; touchSet: string[]; verify: string; model?: string; waitsOn?: string[] }
+export interface PlanTask { id: string; title: string; outcome?: string; dependsOn: string[]; verifies: string[]; touchSet: string[]; verify: string; model?: string; waitsOn?: string[]; repo?: string }
 export interface WatchResult { tick: number; ts: string; verdicts: Array<{ agent: string; verdict: string; note?: string }> }
 export type PremiseStatus = "active" | "open" | "confirmed" | "superseded" | "proposed";
 export interface PremiseState { id: string; kind: "decision" | "hypothesis"; title: string; status: PremiseStatus; supersededBy: string | null; supersededAtSeq: number | null; seq: number; byRole: string; source?: "human" | "supervisor" | "lead"; fromBrief?: boolean }
@@ -16,7 +16,11 @@ export interface TaskState extends PlanTask {
   reportStatus?: "done" | "done_with_concerns" | "blocked";
 }
 export interface ChallengeState { id: string; target: string; level: "plan" | "spec"; byRole: string; byAgent: string | null; open: boolean; seq: number; ts: string; outcome: "accepted" | "rejected" | null }
-export interface DocState { version: number; sha256: string; path: string; seq: number; ts: string; approved: boolean; verify?: string[]; setup?: string; examples?: string[]; request?: string; goal?: string }
+export interface DocState { version: number; sha256: string; path: string; seq: number; ts: string; approved: boolean; verify?: string[]; setup?: string; examples?: string[]; request?: string; goal?: string; repos?: SpecRepo[] }
+/** Rev 5.21 (spec §6.9): an extra repo of a spec version, with its full-suite verify and its setup. */
+export interface SpecRepo { repo: string; verify: string[]; setup?: string }
+/** Rev 5.21 (spec §6.9): an extra repo that joined the feature, and the Lead's worktree on feat/<slug> in it. */
+export interface RepoJoin { repo: string; path: string; worktree: string; branch: string; baseBranch: string; local: boolean; warning: string | null; seq: number }
 /** A survey version as its event records it (spec §5.2 rev 5.18). */
 export interface SurveyState { version: number; sha256: string; path: string; seq: number; options: SurveyOptionSummary[]; recommend: { option: string; reason: string } | null; onlyOption?: string }
 export interface FeatureState {
@@ -45,12 +49,18 @@ export interface FeatureState {
   pushedNotShipped: { commit: string; remote: string; branch: string; ts: string } | null;
   /** How the feature's first Lead was started (spec §5.2 rev 5.18); an assign without kickoff reads "consult"; null before any Lead. */
   leadKickoff: "survey" | "consult" | null;
+  /** Rev 5.21 (spec §6.9): the extra repos that joined, by name, in join order; empty for a one-repo feature. */
+  repos: Map<string, RepoJoin>;
+  /** Rev 5.21: verify and setup of each extra repo, from the latest approved spec that listed it. */
+  repoVerify: Map<string, { verify: string[]; setup: string | null }>;
+  /** Rev 5.21: the extra repos the latest approved spec lists, in its order; null before any approved spec. */
+  approvedRepos: string[] | null;
 }
 
 const TASK_KINDS = new Set(["assign", "report", "commit", "evidence", "review", "release", "ops"]);
 
 /** What a task promises; accepted work goes stale when a later plan changes it, and evidence counts only for the definition it ran under. */
-export const taskDef = (t: PlanTask) => ({ verify: t.verify, touchSet: [...t.touchSet].sort(), dependsOn: [...t.dependsOn].sort(), verifies: [...t.verifies].sort() });
+export const taskDef = (t: PlanTask) => ({ verify: t.verify, touchSet: [...t.touchSet].sort(), dependsOn: [...t.dependsOn].sort(), verifies: [...t.verifies].sort(), ...(t.repo ? { repo: t.repo } : {}) });
 
 /**
  * Green evidence: exit 0, no timeout, the run left the commit's tracked files and HEAD as they were, and (with `def`) it ran under that
@@ -74,7 +84,7 @@ export function surveyPending(st: FeatureState, on: boolean): boolean {
 }
 
 export function deriveFeature(slug: string, events: readonly SlpEvent[]): FeatureState {
-  const st: FeatureState = { slug, brief: null, spec: null, plan: null, survey: null, surveys: new Map(), surveySkipped: null, chosen: null, premises: new Map(), tasks: new Map(), challenges: new Map(), halted: false, waitingOnHuman: [], lastWatch: null, approvedVerify: null, approvedExamples: null, approvedSetup: null, baseBranch: null, baseWarning: null, pushedNotShipped: null, leadKickoff: null };
+  const st: FeatureState = { slug, brief: null, spec: null, plan: null, survey: null, surveys: new Map(), surveySkipped: null, chosen: null, premises: new Map(), tasks: new Map(), challenges: new Map(), halted: false, waitingOnHuman: [], lastWatch: null, approvedVerify: null, approvedExamples: null, approvedSetup: null, baseBranch: null, baseWarning: null, pushedNotShipped: null, leadKickoff: null, repos: new Map(), repoVerify: new Map(), approvedRepos: null };
   let planTasks: PlanTask[] = [];
   const specPremises = new Map<string, string[]>(); // spec sha256 → Lead premises that version relies on
   const dropped = new Set<string>();
@@ -82,7 +92,7 @@ export function deriveFeature(slug: string, events: readonly SlpEvent[]): Featur
   for (const e of events) {
     switch (e.kind) {
       case "brief": case "spec": case "plan":
-        st[e.kind] = { version: Number(e.data.version), sha256: String(e.data.sha256), path: String(e.data.path), seq: e.seq, ts: e.ts, approved: false, ...(e.kind === "spec" && Array.isArray(e.data.verify) ? { verify: e.data.verify as string[] } : {}), ...(e.kind === "spec" && typeof e.data.setup === "string" ? { setup: e.data.setup } : {}), ...(e.kind === "spec" && Array.isArray(e.data.examples) ? { examples: e.data.examples as string[] } : {}) };
+        st[e.kind] = { version: Number(e.data.version), sha256: String(e.data.sha256), path: String(e.data.path), seq: e.seq, ts: e.ts, approved: false, ...(e.kind === "spec" && Array.isArray(e.data.verify) ? { verify: e.data.verify as string[] } : {}), ...(e.kind === "spec" && typeof e.data.setup === "string" ? { setup: e.data.setup } : {}), ...(e.kind === "spec" && Array.isArray(e.data.examples) ? { examples: e.data.examples as string[] } : {}), ...(e.kind === "spec" && Array.isArray(e.data.repos) ? { repos: e.data.repos as SpecRepo[] } : {}) };
         if (e.kind === "plan") planTasks = (e.data.tasks as PlanTask[] | undefined) ?? [];
         if (e.kind === "spec") specPremises.set(String(e.data.sha256), (e.data.premises as string[] | undefined) ?? []);
         // Rev 5.10: a brief lists every premise the record still holds; a pending one it created that a newer brief leaves out is dropped (spec §5.3).
@@ -119,6 +129,8 @@ export function deriveFeature(slug: string, events: readonly SlpEvent[]): Featur
           st.approvedVerify = st.spec.verify ?? null;
           st.approvedSetup = st.spec.setup ?? null;
           st.approvedExamples = st.spec.examples ?? null;
+          st.approvedRepos = (st.spec.repos ?? []).map((r) => r.repo);
+          for (const r of st.spec.repos ?? []) st.repoVerify.set(r.repo, { verify: r.verify, setup: r.setup ?? null });
           // Only the premises this spec version lists; a premise proposed with an abandoned version stays proposed (review Codex 2026-10-22).
           const listed = specPremises.get(String(e.data.target)) ?? [];
           for (const p of st.premises.values()) if (p.status === "proposed" && listed.includes(p.id)) p.status = p.kind === "hypothesis" ? "open" : "active";
@@ -155,6 +167,11 @@ export function deriveFeature(slug: string, events: readonly SlpEvent[]): Featur
       case "watch_result":
         st.lastWatch = { tick: Number(e.data.tick), ts: e.ts, verdicts: (e.data.verdicts as WatchResult["verdicts"] | undefined) ?? [] };
         break;
+      case "repo_join": {
+        const name = String(e.data.repo);
+        if (!st.repos.has(name)) st.repos.set(name, { repo: name, path: String(e.data.path), worktree: String(e.data.worktree), branch: String(e.data.branch), baseBranch: String(e.data.baseBranch), local: e.data.local === true, warning: typeof e.data.warning === "string" ? e.data.warning : null, seq: e.seq });
+        break;
+      }
       case "assign":
         // The feature's base branch, recorded by its first Lead (rev 5.11); a later Lead keeps it.
         if (e.data.role === "lead" && typeof e.data.baseBranch === "string" && st.baseBranch === null) {

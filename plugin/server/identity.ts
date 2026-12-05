@@ -8,8 +8,10 @@ export interface Identity {
   worktree: string | null; workspaceId: string | null; branch: string | null;
   reviewCommit: string | null; agentId: string | null; parentAgentId: string | null;
   createdAt: string; retiredAt: string | null;
+  /** Rev 5.21 (spec §6.9): the project name of the repo its worktree is in, when that is not `project`. */
+  repo?: string | null;
 }
-export type IdentityMeta = Pick<Identity, "role" | "project" | "feature" | "task" | "reviewCommit" | "parentAgentId">;
+export type IdentityMeta = Pick<Identity, "role" | "project" | "feature" | "task" | "reviewCommit" | "parentAgentId"> & { repo?: string | null };
 export type Placement = Pick<Identity, "worktree" | "workspaceId" | "branch">;
 
 export const hashToken = (token: string): string => createHash("sha256").update(token).digest("hex");

@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { z } from "zod";
+import { worktreePath } from "../repos";
 import { appendAs, appendPlugin, claimContracts, humanMessagesFor, leadAddress, notify, refreshDigest, releaseContracts, repoOf, requireFeature, routeFrom, supervisorAddress, syncHumanMessages, type CreateOptions, type Ctx } from "../context";
 import { processReport, runSetup, verifyFeature, type PipelineDeps, type ReportOutcome } from "../evidence";
 import { addWorktree, type BaseBranch, changedFiles, deleteBranch, diffStat, git, hasRemote, headOf, hooksDir, isProtectedPath, isSensitivePath, mergeNoHooks, pushNoHooks, removeWorktree, resolveBaseBranch, startMerge, unsafeGitDrivers } from "../git";
@@ -70,8 +71,7 @@ type Placement =
   | { kind: "workspace"; workspaceId: string; worktree?: string | null } // reuse a workspace (rotation, takeover)
   | { kind: "dir"; cwd: string };                        // the Supervisor's project directory
 
-/** Where an SLP worktree for `branch` lives: outside ~/.paseo/worktrees, so Paseo never runs setup or teardown for it (T9). */
-export const worktreePath = (ctx: Ctx, project: string, branch: string): string => join(ctx.worktreeRoot, project, branch.replaceAll("/", "-"));
+export { worktreePath }; // moved to repos.ts (rev 5.21); importers of ./work keep working
 
 /** The Paseo project of the repo, so SLP workspaces sit under it instead of becoming projects of their own (T21 B-9). */
 async function projectIdOf(ctx: Ctx, repo: string): Promise<string | null> {

@@ -36,6 +36,7 @@ const WRITERS: Record<EventKind, readonly Actor[]> = {
   qa: ["supervisor"],
   qa_result: ["plugin"],
   survey: ["lead"],
+  repo_join: ["plugin"],
 };
 
 export class AuthorityError extends Error {}

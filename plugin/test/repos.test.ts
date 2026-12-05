@@ -570,6 +570,49 @@ describe("slp_ship across repos (rev 5.21)", () => {
     expect(calls).toContain("## Same feature\n- demo: feat/cache");
     expect(r.events().find((e) => e.kind === "shipped")!.data.prs).toEqual({ demo: "https://github.com/o/demo/pull/1", api: "https://github.com/o/api/pull/1" });
   });
+  async function withFailingGh(r: Awaited<ReturnType<typeof packaged>>, run: () => Promise<void>) {
+    const dir = join(r.home, "fake-gh-fail"); mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "gh"), `#!/bin/sh\ncase "$1 $2" in\n  "pr view") exit 1;;\n  "pr create") if [ "$(basename "$PWD")" = demo ]; then echo "boom" >&2; exit 1; fi; echo "https://github.com/o/$(basename "$PWD")/pull/1";;\nesac\n`);
+    chmodSync(join(dir, "gh"), 0o755);
+    const saved = process.env.PATH; process.env.PATH = `${dir}:${saved}`;
+    try { await run(); } finally { process.env.PATH = saved; }
+  }
+  it("without_pr skips only the repo whose PR failed; the others still get theirs", async () => {
+    const r = await packaged();
+    r.ctx.config.ship.openPr = true;
+    expect((await r.call(r.sup, "slp_ship_package", { feature: "cache", summary: "both" })).isError).toBeFalsy();
+    await r.human("ok ship");
+    await withFailingGh(r, async () => {
+      const first = await r.call(r.sup, "slp_ship", { feature: "cache", quote: "ok ship" });
+      expect(first.isError).toBe(true);
+      expect(r.events().some((e) => e.kind === "ops" && e.data.type === "pr_failed" && e.data.repo === "demo")).toBe(true);
+      expect(r.events().filter((e) => e.kind === "pushed").map((e) => e.data.repo)).toEqual(["demo"]);
+      await r.human("fine, go on without a PR for it");
+      const out = await r.call(r.sup, "slp_ship", { feature: "cache", quote: "fine, go on without a PR for it", without_pr: true });
+      expect(out.isError, out.text).toBeFalsy();
+      expect(out.text).toContain("no PR, as the human decided (boom)");
+    });
+    expect(r.events().filter((e) => e.kind === "pushed").map((e) => e.data.repo)).toEqual(["demo", "api"]);
+    const shipped = r.events().filter((e) => e.kind === "shipped");
+    expect(shipped).toHaveLength(1);
+    expect(shipped[0]!.data).toMatchObject({ prs: { demo: null, api: "https://github.com/o/api/pull/1" }, prErrors: { demo: "boom" }, withoutPr: true });
+  });
+  it("with ship.openPr auto, a failed PR in one repo does not stop the ship", async () => {
+    const r = await packaged();
+    r.ctx.config.ship.openPr = true; // the package plans the PRs (auto needs a GitHub remote); the setting at ship time decides whether a failure stops it
+    expect((await r.call(r.sup, "slp_ship_package", { feature: "cache", summary: "both" })).isError).toBeFalsy();
+    r.ctx.config.ship.openPr = "auto";
+    await r.human("ok ship");
+    await withFailingGh(r, async () => {
+      const out = await r.call(r.sup, "slp_ship", { feature: "cache", quote: "ok ship" });
+      expect(out.isError, out.text).toBeFalsy();
+      expect(out.text).toContain("no PR (boom)");
+    });
+    const shipped = r.events().filter((e) => e.kind === "shipped");
+    expect(shipped).toHaveLength(1);
+    expect(shipped[0]!.data).toMatchObject({ prs: { demo: null, api: "https://github.com/o/api/pull/1" }, prErrors: { demo: "boom" } });
+    expect(shipped[0]!.data.withoutPr).toBeUndefined();
+  });
   it("tells the Lead of a feature homed in a shipped repo to merge its base after the human merges", async () => {
     const r = await packaged();
     bound(r.ctx, { role: "lead", project: "api", feature: "other", task: null, reviewCommit: null, parentAgentId: null }, "lead-of-api");

@@ -376,7 +376,7 @@ async function shipRepos(ctx: Ctx, who: Identity, feature: string, a: { quote: s
   }
   if (ok && !decided) appendAs(ctx, who, feature, { kind: "human_decision", data: { decides: "approve_ship", target: head, quote: a.quote, messageSeq: ok.seq, messageId: ok.messageId } });
   const title = String(events.find((e) => e.kind === "brief")?.data.title ?? feature);
-  const prs: Record<string, string | null> = {}; const pushedMap: Record<string, boolean> = {}; const prErrors: Record<string, string> = {};
+  const prs: Record<string, string | null> = {}; const pushedMap: Record<string, boolean> = {}; const prErrors: Record<string, string> = {}; const declined = new Set<string>();
   for (const i of items) {
     prs[i.repo] = null; pushedMap[i.repo] = i.changed && i.push;
     if (!i.changed) continue;
@@ -384,11 +384,10 @@ async function shipRepos(ctx: Ctx, who: Identity, feature: string, a: { quote: s
       pushNoHooks(i.path, remote, i.branch);
       appendPlugin(ctx, who.project, feature, { kind: "pushed", data: { repo: i.repo, commit: i.head, branch: i.branch, remote } });
     }
-    if (!i.pr || withoutPr) {
-      const failed = [...events].reverse().find((e) => e.kind === "ops" && e.data.type === "pr_failed" && e.data.repo === i.repo && e.data.commit === i.head)?.data.error;
-      if (withoutPr && typeof failed === "string") prErrors[i.repo] = failed;
-      continue;
-    }
+    if (!i.pr) continue;
+    // without_pr covers only the repos whose PR failed before (spec §6.9); the others still get their PR.
+    const failedEv = withoutPr ? [...events].reverse().find((e) => e.kind === "ops" && e.data.type === "pr_failed" && e.data.repo === i.repo && e.data.commit === i.head) : undefined;
+    if (failedEv) { declined.add(i.repo); prErrors[i.repo] = String(failedEv.data.error ?? "gh pr create failed"); continue; }
     const existing = spawnSync("gh", ["pr", "view", i.branch, "--json", "url,state", "--jq", 'select(.state == "OPEN") | .url'], { cwd: i.path, encoding: "utf8", timeout: 120_000 });
     if (existing.status === 0 && existing.stdout.trim()) { prs[i.repo] = existing.stdout.trim(); continue; }
     const same = items.filter((x) => x.repo !== i.repo && x.changed).map((x) => `- ${x.repo}: ${x.branch}`).join("\n");
@@ -404,7 +403,7 @@ async function shipRepos(ctx: Ctx, who: Identity, feature: string, a: { quote: s
   appendPlugin(ctx, who.project, feature, { kind: "shipped", data: { commit: head, heads, prs, pushed: pushedMap, ...(Object.keys(prErrors).length ? { prErrors } : {}), ...(withoutPr ? { withoutPr: true } : {}) } });
   releaseContracts(ctx, who.project, feature);
   notifyAfterShip(ctx, who.project, feature, items.filter((i) => i.changed).map((i) => i.repo));
-  return `Shipped ${feature}:\n${items.map((i) => `- ${i.repo}: ${!i.changed ? "no changes, nothing pushed" : prs[i.repo] ? prs[i.repo] : i.push ? `pushed ${i.branch} @ ${i.head.slice(0, 7)}${prErrors[i.repo] ? `; no PR (${prErrors[i.repo]}): the human opens it by hand` : ""}` : `${i.branch} @ ${i.head.slice(0, 7)} stays in ${i.path} (local mode): after the human's approval the Supervisor merges it into the base there`}`).join("\n")}`;
+  return `Shipped ${feature}:\n${items.map((i) => `- ${i.repo}: ${!i.changed ? "no changes, nothing pushed" : prs[i.repo] ? prs[i.repo] : i.push ? `pushed ${i.branch} @ ${i.head.slice(0, 7)}${declined.has(i.repo) ? `; no PR, as the human decided (${prErrors[i.repo]}): the human opens it by hand` : prErrors[i.repo] ? `; no PR (${prErrors[i.repo]}): the human opens it by hand` : ""}` : `${i.branch} @ ${i.head.slice(0, 7)} stays in ${i.path} (local mode): after the human's approval the Supervisor merges it into the base there`}`).join("\n")}`;
 }
 
 export function workTools(ctx: Ctx): ToolDef[] {

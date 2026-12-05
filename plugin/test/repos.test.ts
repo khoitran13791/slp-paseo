@@ -678,6 +678,11 @@ describe("final review fixes (rev 5.21)", () => {
     const one = ev("ship_package", { commit: "h", plan: { push: true, pr: true } });
     expect(deriveFeature("f", [one, ev("pushed", { commit: "h", remote: "origin", branch: "feat/f" })]).pushedNotShipped).toMatchObject({ commit: "h" });
   });
+  it("does not wait on the human's ship approval after a partial push of several repos: they approved, the retry needs no new word", () => {
+    const pkg = ev("ship_package", { commit: "h", plan: { push: true, pr: true }, heads: { home: "h", api: "a" }, repos: [{ repo: "api", head: "a", changed: true, push: true, pr: true }] });
+    expect(deriveFeature("f", [pkg]).waitingOnHuman).toContain("approve ship h");
+    expect(deriveFeature("f", [pkg, ev("pushed", { repo: "home", commit: "h", branch: "feat/f", remote: "origin" })]).waitingOnHuman).not.toContain("approve ship h");
+  });
   it("refuses a QA base worktree for a run that started before a repo joined, and leaves no base worktree", async () => {
     const r = await withApiPlan(); dropAll(r);
     expect((await r.call(r.sup, "slp_qa", { feature: "cache" })).isError).toBeFalsy();

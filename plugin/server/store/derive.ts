@@ -265,7 +265,8 @@ export function deriveFeature(slug: string, events: readonly SlpEvent[]): Featur
     const homePending = (lastPkg.data.plan as { push?: boolean } | undefined)?.push === true && ![...pushedRepos].some((r) => !extras?.some((x) => x.repo === r));
     const partial = extras !== null && (homePending || extras.some((x) => x.changed && x.push && !pushedRepos.has(x.repo)));
     if (pushed && !partial) st.pushedNotShipped = { commit: String(pushed.data.commit), remote: String(pushed.data.remote), branch: String(pushed.data.branch), ts: pushed.ts };
-    else st.waitingOnHuman.push(`approve ship ${String(lastPkg.data.commit).slice(0, 7)}`);
+    // A partial push already went out on the human's approval: the retry needs no new word from them.
+    else if (!pushed) st.waitingOnHuman.push(`approve ship ${String(lastPkg.data.commit).slice(0, 7)}`);
   }
   return st;
 }

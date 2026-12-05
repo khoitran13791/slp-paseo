@@ -23,3 +23,14 @@ export function exampleIds(markdown: string): string[] {
   const s = sectionOf(markdown, "Examples");
   return s ? [...new Set([...s.matchAll(/^\s*\|\s*(E\d+)\s*\|/gm)].map((m) => m[1]!))] : [];
 }
+
+/** Rev 5.21 (spec §6.9): the body of "### <name>" (the name may sit in backticks) inside a section's body, up to the next "### "; null when absent. */
+export function subsectionOf(section: string, name: string): string | null {
+  const all = section.split("\n");
+  const esc = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const start = all.findIndex((l) => new RegExp(`^###\\s+\`?${esc}\`?\\s*$`).test(l));
+  if (start < 0) return null;
+  const rest = all.slice(start + 1);
+  const end = rest.findIndex((l) => /^###\s/.test(l));
+  return (end < 0 ? rest : rest.slice(0, end)).join("\n").trim();
+}

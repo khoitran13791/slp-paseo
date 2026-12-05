@@ -8,7 +8,7 @@ import { agentWorktrees, repoOrder, sameHeads, setupFor, taskRepo, verifyFor } f
 import { deriveFeature, taskDef } from "../server/store/derive";
 import type { SlpEvent } from "../server/store/events";
 import { qualify } from "../server/touch";
-import { initRepo, ready, sh, tmpDir } from "./helpers";
+import { EXAMPLES, initRepo, ready, sh, tmpDir } from "./helpers";
 
 let seq = 0;
 const ev = (kind: SlpEvent["kind"], data: Record<string, unknown> = {}, extra: Partial<SlpEvent> = {}): SlpEvent =>
@@ -156,5 +156,61 @@ describe("a repo joins the feature (rev 5.21)", () => {
     const digest = refreshDigest(r.ctx, "demo", "cache");
     expect(digest).toContain(`Repos: api → ${join(r.ctx.worktreeRoot, "api", "feat-cache")} (feat/cache from origin/main; main checkout ${r.api})`);
     expect(readFileSync(join(r.ctx.stores.featureDir("demo", "cache"), "digest.md"), "utf8")).toContain("Repos: api");
+  });
+});
+
+const multiSpec = (extra = "", run = "## Run\nstart api, then demo against it\n") =>
+  `# Spec\n## Repos\n- demo: home\n- api: backend\n## Decisions added by the Lead\nNone.\n${EXAMPLES}${run}## Verify\n### demo\n\`true\`\n### api\n\`test -f README.md\`\n${extra}`;
+const multiArgs = (over: Record<string, unknown> = {}) => ({ markdown: multiSpec(), verify: ["true"], repos: [{ repo: "api", verify: ["test -f README.md"] }], ...over });
+
+describe("spec rules for several repos (rev 5.21)", () => {
+  async function withLead(over: Record<string, unknown> = {}) {
+    const r = await withApi(over);
+    await r.brief([r.api]);
+    expect((await r.call(r.sup, "slp_spawn", { role: "lead", feature: "cache", prompt: "go" })).isError).toBeFalsy();
+    const lead = r.ctx.identities.byAgent(r.paseo.created[0]!.id)!;
+    return { ...r, lead };
+  }
+  it("records each extra repo's verify and setup; once approved they are the repo's", async () => {
+    const r = await withLead();
+    const out = await r.call(r.lead, "slp_spec", multiArgs({ markdown: multiSpec("`npm ci`\n"), repos: [{ repo: "api", verify: ["test -f README.md"], setup: "npm ci" }] }));
+    expect(out.isError, out.text).toBeFalsy();
+    expect(r.events().filter((e) => e.kind === "spec").at(-1)!.data.repos).toEqual([{ repo: "api", verify: ["test -f README.md"], setup: "npm ci" }]);
+    await r.human("duyệt spec");
+    expect((await r.call(r.sup, "slp_human_decision", { feature: "cache", decides: "approve_spec", quote: "duyệt spec" })).isError).toBeFalsy();
+    const st = deriveFeature("cache", r.events());
+    expect(st.approvedRepos).toEqual(["api"]);
+    expect(st.repoVerify.get("api")).toEqual({ verify: ["test -f README.md"], setup: "npm ci" });
+  });
+  it("wants every repo's commands, the home repo's included, under its own ### subsection", async () => {
+    const r = await withLead();
+    const noHome = multiSpec().replace("### demo\n", "");
+    expect((await r.call(r.lead, "slp_spec", multiArgs({ markdown: noHome }))).text).toMatch(/"### demo" subsection/);
+    const swapped = multiSpec().replace("### demo\n`true`\n### api\n`test -f README.md`", "### demo\n`test -f README.md`\n### api\n`true`");
+    expect((await r.call(r.lead, "slp_spec", multiArgs({ markdown: swapped }))).text).toMatch(/"### demo" subsection: true/);
+  });
+  it("needs a ## Run with more than one repo while QA is on, and not while it is off", async () => {
+    const r = await withLead();
+    expect((await r.call(r.lead, "slp_spec", multiArgs({ markdown: multiSpec("", "") }))).text).toMatch(/needs a "## Run" section/);
+    r.ctx.config.flags.qa = false;
+    expect((await r.call(r.lead, "slp_spec", multiArgs({ markdown: multiSpec("", "") }))).isError).toBeFalsy();
+  });
+  it("takes on a repo the spec names by path, and refuses the home repo or a repo twice", async () => {
+    const r = await withLead();
+    const web = initRepo("web");
+    const md = multiSpec().replace("### api", "### web\n`true`\n### api");
+    const out = await r.call(r.lead, "slp_spec", multiArgs({ markdown: md, repos: [{ repo: web, verify: ["true"] }, { repo: "api", verify: ["test -f README.md"] }] }));
+    expect(out.isError, out.text).toBeFalsy();
+    expect(r.joins().map((e) => e.data.repo)).toEqual(["api", "web"]);
+    expect((await r.call(r.lead, "slp_spec", multiArgs({ repos: [{ repo: "demo", verify: ["true"] }] }))).text).toMatch(/home repo demo/);
+    expect((await r.call(r.lead, "slp_spec", multiArgs({ repos: [{ repo: "api", verify: ["true"] }, { repo: r.api, verify: ["true"] }] }))).text).toMatch(/names api twice/);
+  });
+  it("tells the Supervisor each repo's commands and the ship order, and warns when ## Repos is missing", async () => {
+    const r = await withLead();
+    await r.call(r.lead, "slp_spec", multiArgs({ markdown: multiSpec().replace("## Repos\n- demo: home\n- api: backend\n", "") }));
+    await r.ctx.router.flush();
+    const msg = r.paseo.sent.filter((s) => s.agentId === "sup-1").map((s) => s.text).join("\n");
+    expect(msg).toContain("Repos: api — verify `test -f README.md` (ship order: demo, api).");
+    expect(msg).toContain('Warning: the spec has no "## Repos" section');
   });
 });

@@ -7,7 +7,7 @@ import type { ToolDef } from "../mcp/server";
 import { checkPlan, contractsOf } from "../planCheck";
 import { findHumanQuote, messageUsed, versionsIn } from "../quote";
 import { optionSummaries, renderSurvey, SurveyInput, surveyProblem } from "../survey";
-import { exampleIds, sectionOf } from "../specSections";
+import { exampleIds, sectionOf, subsectionOf } from "../specSections";
 import type { Address } from "../router";
 import type { Role } from "../roles";
 import { chosenOption, deriveFeature, surveyPending, taskDef, type FeatureState, type PlanTask, type PremiseState, type SurveyState } from "../store/derive";
@@ -46,14 +46,17 @@ function chosenProblem(surveys: ReadonlyMap<number, SurveyState>, chosen: { surv
 /**
  * The spec's "## Verify" section must show every full-suite command slp_spec records (spec §6.2 rev 5.11), each as a line of its own
  * (a leading "$ " is fine) or a whole `code` span, so the command the human approves is the one ship runs (final review I1).
+ * Rev 5.21 (spec §6.9): with `sub`, inside that repo's "### <sub>" subsection.
  */
-function verifySectionProblem(markdown: string, verify: readonly string[], what = "these verify commands are"): string | null {
-  const section = sectionOf(markdown, "Verify");
-  if (section === null) return 'the spec needs a "## Verify" section: the command(s) that run the whole test suite, and the result of running them once before the spec (rev 5.11)';
+function verifySectionProblem(markdown: string, verify: readonly string[], what = "these verify commands are", sub?: string): string | null {
+  const whole = sectionOf(markdown, "Verify");
+  if (whole === null) return 'the spec needs a "## Verify" section: the command(s) that run the whole test suite, and the result of running them once before the spec (rev 5.11)';
+  const section = sub === undefined ? whole : subsectionOf(whole, sub);
+  if (section === null) return `the "## Verify" section needs a "### ${sub}" subsection with ${sub}'s command(s) and baseline (rev 5.21: one subsection per repo, the home repo included)`;
   const lines = section.split("\n").map((l) => l.trim().replace(/^\$\s+/, ""));
   const spans = [...section.matchAll(/`([^`\n]+)`/g)].map((m) => m[1]!.trim());
   const absent = verify.filter((c) => !lines.includes(c) && !spans.includes(c));
-  return absent.length ? `${what} not in the "## Verify" section: ${absent.join("; ")} (write each as a line of its own or a \`code\` span)` : null;
+  return absent.length ? `${what} not in the "## Verify" section${sub === undefined ? "" : `'s "### ${sub}" subsection`}: ${absent.join("; ")} (write each as a line of its own or a \`code\` span)` : null;
 }
 
 /** A brief lists every premise the record holds: a resent one keeps its id, matched by id, else by kind and title (the Supervisor's labels can drift, smoke rerun F1). */
@@ -247,9 +250,9 @@ export function decisionTools(ctx: Ctx): ToolDef[] {
       },
     }),
     defineTool({
-      name: "slp_spec", description: 'Save a new spec version (contracts only) with any new premises, and verify: the command(s) that run the repo\'s whole test suite, also written in its "## Verify" section (each as a line of its own or a `code` span) with their baseline result. setup (optional): one command that installs the repo\'s dependencies; also written in "## Verify". A "## Examples" table (E1, E2…) is required; "## Run" (how to start the app) is optional.',
+      name: "slp_spec", description: 'Save a new spec version (contracts only) with any new premises, and verify: the command(s) that run the repo\'s whole test suite, also written in its "## Verify" section (each as a line of its own or a `code` span) with their baseline result. setup (optional): one command that installs the repo\'s dependencies; also written in "## Verify". A "## Examples" table (E1, E2…) is required; "## Run" (how to start the app) is optional. Rev 5.21: repos: [{repo, verify, setup?}] for every other repo the feature changes (a name, or a main checkout path); then "## Verify" has a "### <repo>" subsection per repo, the home repo included, and "## Run" says how to run them together.',
       roles: ["lead"],
-      input: z.object({ markdown: z.string().min(1), premises: z.array(SpecPremise).default([]), verify: z.array(z.string().trim().min(1)).min(1), setup: z.string().trim().min(1).optional() }),
+      input: z.object({ markdown: z.string().min(1), premises: z.array(SpecPremise).default([]), verify: z.array(z.string().trim().min(1)).min(1), setup: z.string().trim().min(1).optional(), repos: z.array(z.object({ repo: z.string().min(1), verify: z.array(z.string().trim().min(1)).min(1), setup: z.string().trim().min(1).optional() })).default([]) }),
       async run(who, a) {
         const feature = who.feature!;
         // Rev 5.14 (H-1): a message the human already sent belongs before this version, so an earlier "ok" cannot approve it. A failed
@@ -260,15 +263,26 @@ export function decisionTools(ctx: Ctx): ToolDef[] {
         const before = deriveFeature(feature, ctx.stores.feature(who.project, feature).all());
         if (before.halted) throw new ToolError(haltedMessage(feature));
         if (!/^##\s+Decisions added by the Lead\b/m.test(a.markdown)) throw new ToolError('the spec needs a "## Decisions added by the Lead" section listing every decision that is not in the brainstorm record (write "None." if there are none)');
-        const verifyProblem = verifySectionProblem(a.markdown, a.verify) ?? (a.setup ? verifySectionProblem(a.markdown, [a.setup], "the setup command is") : null);
+        // Rev 5.21 (spec §6.9): check the extra repos before anything is written.
+        const regs = a.repos.map((r) => checkRepo(ctx, who.project, feature, r.repo));
+        const names = regs.map((g) => g.name);
+        if (names.includes(who.project)) throw new ToolError(`repos lists the home repo ${who.project}; its verify and setup are slp_spec's own verify and setup`);
+        const twice = names.find((n, i) => names.indexOf(n) !== i);
+        if (twice) throw new ToolError(`repos names ${twice} twice`);
+        const sub = names.length ? who.project : undefined;
+        const verifyProblem = verifySectionProblem(a.markdown, a.verify, undefined, sub) ?? (a.setup ? verifySectionProblem(a.markdown, [a.setup], "the setup command is", sub) : null)
+          ?? a.repos.map((r, i) => verifySectionProblem(a.markdown, r.verify, `${names[i]}'s verify command(s) are`, names[i]) ?? (r.setup ? verifySectionProblem(a.markdown, [r.setup], `${names[i]}'s setup command is`, names[i]) : null)).find((p) => p !== null) ?? null;
         if (verifyProblem) throw new ToolError(verifyProblem);
+        if (names.length && ctx.config.flags.qa && sectionOf(a.markdown, "Run") === null) throw new ToolError(`a spec with more than one repo needs a "## Run" section: how to run ${[who.project, ...names].join(" and ")} together, so QA can run the feature end to end (rev 5.21)`);
         const examples = exampleIds(a.markdown);
         if (!examples.length) throw new ToolError('the spec needs a "## Examples" section: a table with one row per example, ids E1, E2… in the first column, then what the user does and what they see, concrete enough to check; normal, edge and error cases (rev 5.17). Before ship a QA agent runs every row on the real app.');
         const doc = ctx.stores.writeDoc(who.project, feature, "spec", a.markdown);
+        for (const g of regs) joinRepo(ctx, who.project, feature, g.input);
         const ids = addPremises(ctx, who, feature, a.premises, doc.sha256);
         const carried = [...before.premises.values()].filter((p) => p.status === "proposed" && new RegExp(`\\b${p.id}\\b`).test(a.markdown)).map((p) => p.id);
-        appendAs(ctx, who, feature, { kind: "spec", data: { ...doc, premises: [...carried, ...ids], verify: a.verify, examples, ...(a.setup ? { setup: a.setup } : {}) } });
-        routeFrom(ctx, who, supervisorAddress(who.project, feature), `Spec v${doc.version} for ${feature} is ready at ${doc.path}${ids.length ? ` (new premises ${ids.join(", ")}, active once the human approves)` : ""}. The verify command(s) it recorded, which ship runs: ${a.verify.map((c) => `\`${c}\``).join("; ")}.${a.setup ? ` The setup command, which the plugin runs in every new Peer, reviewer and QA worktree and before the ship verify: \`${a.setup}\`.` : ""} Check it against the brainstorm record, walk the human through it in their language (what it does, its \"## Examples\" table (${examples.join(", ")}), translated as it is, not a table of your own: QA runs exactly these rows, the Lead's added decisions, the verify command and its baseline, what makes it fail when no test runs, the setup command (if any), the path), then ask them to approve the spec.${before.baseWarning ? `\nBase warning: ${before.baseWarning} Tell the human.` : ""}`);
+        appendAs(ctx, who, feature, { kind: "spec", data: { ...doc, premises: [...carried, ...ids], verify: a.verify, examples, ...(a.setup ? { setup: a.setup } : {}), ...(names.length ? { repos: a.repos.map((r, i) => ({ repo: names[i]!, verify: r.verify, ...(r.setup ? { setup: r.setup } : {}) })) } : {}) } });
+        const repoNote = names.length ? ` Repos: ${a.repos.map((r, i) => `${names[i]} — verify ${r.verify.map((c) => `\`${c}\``).join("; ")}${r.setup ? `, setup \`${r.setup}\`` : ""}`).join("; ")} (ship order: ${[who.project, ...names].join(", ")}).${sectionOf(a.markdown, "Repos") === null ? ' Warning: the spec has no "## Repos" section; ask the Lead for one (one line per repo: name, main checkout, role; the merge order if it matters).' : ""}` : "";
+        routeFrom(ctx, who, supervisorAddress(who.project, feature), `Spec v${doc.version} for ${feature} is ready at ${doc.path}${ids.length ? ` (new premises ${ids.join(", ")}, active once the human approves)` : ""}. The verify command(s) it recorded, which ship runs: ${a.verify.map((c) => `\`${c}\``).join("; ")}.${a.setup ? ` The setup command, which the plugin runs in every new Peer, reviewer and QA worktree and before the ship verify: \`${a.setup}\`.` : ""}${repoNote} Check it against the brainstorm record, walk the human through it in their language (what it does, its \"## Examples\" table (${examples.join(", ")}), translated as it is, not a table of your own: QA runs exactly these rows, the Lead's added decisions, the verify command and its baseline, what makes it fail when no test runs, the setup command (if any), the path), then ask them to approve the spec.${before.baseWarning ? `\nBase warning: ${before.baseWarning} Tell the human.` : ""}`);
         return `Saved spec v${doc.version} (examples ${examples.join(", ")}). Wait for the human's approval before planning.`;
       },
     }),

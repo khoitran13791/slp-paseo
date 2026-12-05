@@ -7,9 +7,12 @@ import { headOf } from "../server/git";
 import { agentWorktrees, repoOrder, sameHeads, setupFor, taskRepo, verifyFor } from "../server/repos";
 import { deriveFeature, taskDef } from "../server/store/derive";
 import type { SlpEvent } from "../server/store/events";
+import { finalReviewMissing } from "../server/finalReview";
+import { onTurnEnded } from "../server/hooks";
 import { qualify } from "../server/touch";
+import { headsOf } from "../server/tools/repoWork";
 import { finalizeReview, processReportFor } from "../server/tools/work";
-import { EXAMPLES, bound, initRepo, ready, sh, tmpDir } from "./helpers";
+import { EXAMPLES, bound, dropAll, initRepo, ready, sh, tmpDir } from "./helpers";
 
 let seq = 0;
 const ev = (kind: SlpEvent["kind"], data: Record<string, unknown> = {}, extra: Partial<SlpEvent> = {}): SlpEvent =>
@@ -322,5 +325,60 @@ describe("tasks in an extra repo (rev 5.21)", () => {
     bound(r.ctx, { role: "peer-impl", project: "api", feature: "other", task: "T1", reviewCommit: null, parentAgentId: null }, "peer-of-api");
     expect((await r.call(r.lead, "slp_spawn", { role: "peer-impl", task: "T2", prompt: "x" })).text).toMatch(/writer cap of repo api reached \(1\)/);
     expect((await r.call(r.lead, "slp_spawn", { role: "peer-impl", task: "T1", prompt: "x" })).isError).toBeFalsy();
+  });
+});
+
+const commitIn = (wt: string, file: string) => { writeFileSync(join(wt, file), `${file}\n`); sh(wt, "git", ["add", file]); sh(wt, "git", ["-c", "core.hooksPath=/dev/null", "commit", "-q", "-m", `change ${file}`]); };
+
+describe("the final review across repos (rev 5.21)", () => {
+  async function started(over: Record<string, unknown> = {}, opts: Parameters<typeof withApiPlan>[2] = {}) {
+    const r = await withApiPlan(API_TASKS, { flags: { finalReview: true }, ...over }, opts);
+    dropAll(r);
+    const out = await r.call(r.lead, "slp_spawn", { role: "peer-review", final: true, prompt: "look at the protocol" });
+    return { ...r, out };
+  }
+  it("gives the reviewer a worktree per extra repo at its head, records the heads, and lists the repos in its brief", async () => {
+    const r = await started();
+    expect(r.out.isError, r.out.text).toBeFalsy();
+    const rev = r.ctx.identities.byAgent(r.paseo.created.at(-1)!.id)!;
+    const extra = r.events().filter((e) => e.kind === "ops" && e.data.type === "agent_worktree");
+    expect(extra).toHaveLength(1);
+    expect(extra[0]!.data).toMatchObject({ agentId: rev.agentId, repo: "api", commit: headOf(r.apiWt) });
+    expect(headOf(String(extra[0]!.data.worktree))).toBe(headOf(r.apiWt));
+    const start = r.events().find((e) => e.kind === "ops" && e.data.type === "final_review_start")!;
+    expect(start.data.heads).toEqual({ demo: headOf(r.lead.worktree!), api: headOf(r.apiWt) });
+    const prompt = String(r.paseo.created.at(-1)!.prompt);
+    expect(prompt).toContain("## Other repos of this feature");
+    expect(prompt).toContain(`- api: ${String(extra[0]!.data.worktree)}`);
+  });
+  it("counts the review only while every repo's head holds, and retires a reviewer of older heads with its worktrees", async () => {
+    const r = await started();
+    const rev = r.ctx.identities.byAgent(r.paseo.created.at(-1)!.id)!;
+    await r.call(rev, "slp_review", { commit: rev.reviewCommit, verdict: "pass", findings: [] });
+    finalizeReview(r.ctx, rev);
+    const st = () => deriveFeature("cache", r.events());
+    expect(finalReviewMissing(r.events(), headOf(r.lead.worktree!), headsOf(r.ctx, "demo", st()))).toBeNull();
+    const oldApiWt = String(r.events().find((e) => e.kind === "ops" && e.data.type === "agent_worktree")!.data.worktree);
+    commitIn(r.apiWt, "late.ts");
+    expect(finalReviewMissing(r.events(), headOf(r.lead.worktree!), headsOf(r.ctx, "demo", st()))).toMatch(/no clean final review/);
+    expect((await r.call(r.lead, "slp_spawn", { role: "peer-review", final: true, prompt: "again" })).isError).toBeFalsy();
+    expect(r.ctx.identities.byAgent(rev.agentId!)).toBeNull();
+    expect(existsSync(oldApiWt)).toBe(false);
+  });
+  it("leaves no worktree or branch behind and starts no reviewer when an extra repo's setup fails (Review Focus 4)", async () => {
+    const r = await started({}, { spec: { markdown: multiSpec("`false`\n"), repos: [{ repo: "api", verify: ["test -f README.md"], setup: "false" }] } });
+    expect(r.out.isError).toBe(true);
+    expect(r.out.text).toMatch(/^api: setup `false` failed/);
+    expect(r.paseo.created.filter((c) => String((c.config as { provider: string }).provider).startsWith("slp-peer-review"))).toHaveLength(0);
+    expect(sh(r.api, "git", ["branch", "--list", "slp/cache/review-final-*"])).toBe("");
+    expect(sh(r.api, "git", ["worktree", "list"]).split("\n")).toHaveLength(2); // the main checkout and the Lead's feat/cache
+  });
+  it("invalidates the review when the reviewer changes a tracked file in an extra repo's worktree", async () => {
+    const r = await started();
+    const rev = r.ctx.identities.byAgent(r.paseo.created.at(-1)!.id)!;
+    const wt = String(r.events().find((e) => e.kind === "ops" && e.data.type === "agent_worktree")!.data.worktree);
+    writeFileSync(join(wt, "README.md"), "changed\n");
+    await onTurnEnded(r.ctx, { agent: { id: rev.agentId! }, outcome: { kind: "completed" } });
+    expect(r.events().some((e) => e.kind === "ops" && e.data.type === "review_invalidated")).toBe(true);
   });
 });

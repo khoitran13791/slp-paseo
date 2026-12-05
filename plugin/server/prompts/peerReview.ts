@@ -70,7 +70,7 @@ You review exactly commit ${commit}, the head of the feature branch, in a throwa
 ${COMMON}`;
 }
 
-export function finalReviewBrief(o: { feature: string; commit: string; mergeBase: string; previous: string | null; specPath: string; planPath: string; tasks: ReadonlyArray<{ id: string; title: string; status: string }>; verify: readonly string[]; leadBrief: string; earlier: readonly EarlierReview[] }): string {
+export function finalReviewBrief(o: { feature: string; commit: string; mergeBase: string; previous: string | null; specPath: string; planPath: string; tasks: ReadonlyArray<{ id: string; title: string; status: string }>; verify: readonly string[]; leadBrief: string; earlier: readonly EarlierReview[]; repos?: ReadonlyArray<{ repo: string; worktree: string; commit: string; mergeBase: string; verify: readonly string[] }> }): string {
   const listed = o.earlier.flatMap((r) => r.findings.map((f) => `- ${r.commit.slice(0, 7)} ${f.file ?? "?"}${f.line ? `:${f.line}` : ""}: ${f.issue ?? ""}`.trimEnd()));
   const earlierSection = listed.length ? `\n## Earlier final reviews (blocking findings, oldest first)\n${listed.slice(0, 20).join("\n")}${listed.length > 20 ? `\n- +${listed.length - 20} more` : ""}\n` : "";
   return `[SLP] Final review of feature ${o.feature} at commit ${o.commit}
@@ -92,5 +92,5 @@ ${o.tasks.map((t) => `- ${t.id} (${t.status}): ${t.title}`).join("\n") || "- non
 
 ## Verify command (full suite)
 ${o.verify.join("\n") || "(none)"}
-${earlierSection}`;
+${o.repos?.length ? `\n## Other repos of this feature (worktrees at their heads)\n${o.repos.map((r) => `- ${r.repo}: ${r.worktree} — git -C ${r.worktree} diff ${r.mergeBase}..${r.commit}${r.verify.length ? `; verify: ${r.verify.join(" && ")}` : ""}`).join("\n")}\nReview where the repos meet: messages between them, shared data shapes, versions, and what happens when one side runs against the other side's older release. Do not change tracked files in any of these worktrees.\n` : ""}${earlierSection}`;
 }

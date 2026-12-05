@@ -5,6 +5,7 @@ import { changedFiles, trackedChanges } from "./git";
 import type { TimelineItemLike } from "./human";
 import { checkHostCommits } from "./hostCommits";
 import type { Identity } from "./identity";
+import { agentWorktrees } from "./repos";
 import { decidePermission, type PermissionLike } from "./permissions";
 import type { Address } from "./router";
 import { deriveFeature } from "./store/derive";
@@ -170,7 +171,8 @@ async function nudgeOrEscalate(ctx: Ctx, ident: Identity): Promise<void> {
 }
 
 async function afterReviewTurn(ctx: Ctx, ident: Identity, calledTool: boolean): Promise<void> {
-  if (ident.worktree && trackedChanges(ident.worktree).length > 0) {
+  const extra = ident.feature && ident.agentId ? agentWorktrees(ctx.stores.feature(ident.project, ident.feature).all(), ident.agentId) : [];
+  if ((ident.worktree && trackedChanges(ident.worktree).length > 0) || extra.some((x) => existsSync(x.worktree) && trackedChanges(x.worktree).length > 0)) {
     appendPlugin(ctx, ident.project, ident.feature, { kind: "ops", data: { type: "review_invalidated", task: ident.task, commit: ident.reviewCommit, summary: `review of ${ident.task} changed tracked files` } });
     await retireAgent(ctx, ident, identRepo(ctx, ident));
     notify(ctx, leadAddress(ident.project, ident.feature!), `The reviewer of ${ident.task} changed tracked files; its review is invalid and it was stopped. Spawn a new reviewer.`);

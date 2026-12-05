@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { z } from "zod";
-import { setupFor, taskRepo, worktreePath } from "../repos";
+import { agentWorktrees, repoOrder, sameHeads, setupFor, taskRepo, worktreePath, type AgentWorktree } from "../repos";
 import { appendAs, appendPlugin, claimContracts, humanMessagesFor, leadAddress, notify, refreshDigest, releaseContracts, repoOf, requireFeature, routeFrom, supervisorAddress, syncHumanMessages, type CreateOptions, type Ctx } from "../context";
 import { processReport, runSetup, verifyFeature, type PipelineDeps, type ReportOutcome } from "../evidence";
 import { addWorktree, type BaseBranch, changedFiles, deleteBranch, diffStat, git, hasRemote, headOf, hooksDir, isProtectedPath, isSensitivePath, mergeNoHooks, pushNoHooks, removeWorktree, resolveBaseBranch, startMerge, unsafeGitDrivers } from "../git";
@@ -18,6 +18,7 @@ import { findHumanQuote, messageUsed, verifyShipApproval } from "../quote";
 import { missingProfileError, missingProviderError, normalizeModel, providerString, type Role } from "../roles";
 import { acceptanceBlockers, deriveFeature, surveyPending, taskDef, type FeatureState } from "../store/derive";
 import { defineTool, ToolError } from "./define";
+import { headsOf } from "./repoWork";
 
 const SLUG = z.string().regex(/^[a-z0-9][a-z0-9-]*$/);
 
@@ -151,6 +152,42 @@ export async function createAgent(ctx: Ctx, role: Role, o: { project: string; fe
 /** The main checkout of the repo an identity works in (rev 5.21): its `repo`, else its project's. */
 export const identRepo = (ctx: Ctx, i: Identity): string => repoOf(ctx, i.repo ?? i.project);
 
+/**
+ * Rev 5.21 (spec §6.9): one worktree per extra repo for a final reviewer or QA: at that repo's head, or with `atBase` at its merge-base
+ * with the repo's base, with the repo's setup run. All or nothing: a failure removes what this call made (Review Focus 4).
+ */
+export async function makeRepoWorktrees(ctx: Ctx, project: string, feature: string, st: FeatureState, heads: Record<string, string>, label: string, atBase = false): Promise<AgentWorktree[]> {
+  const made: AgentWorktree[] = [];
+  try {
+    for (const name of repoOrder(st)) {
+      const rj = st.repos.get(name)!;
+      const commit = atBase ? git(rj.path, ["merge-base", heads[name]!, rj.baseBranch]).stdout.trim() : heads[name]!;
+      const branch = `slp/${feature}/${label}-${name}-${randomUUID().slice(0, 8)}`;
+      const worktree = worktreePath(ctx, name, branch);
+      addWorktree(rj.path, worktree, branch, commit);
+      made.push({ repo: name, worktree, branch, commit });
+      const setup = setupFor(st, project, name);
+      if (setup) {
+        const problem = await runSetup(pipelineDeps(ctx, project, feature), feature, worktree, setup, { role: label, repo: name });
+        if (problem) throw new ToolError(`${name}: ${problem}`);
+      }
+    }
+  } catch (error) {
+    removeRepoWorktrees(ctx, made);
+    throw error;
+  }
+  return made;
+}
+export function removeRepoWorktrees(ctx: Ctx, list: readonly AgentWorktree[]): void {
+  for (const x of list) {
+    const repo = repoOf(ctx, x.repo);
+    if (removeWorktree(repo, x.worktree)) deleteBranch(repo, x.branch); else ctx.log(`git did not remove ${x.worktree}; left in place`);
+  }
+}
+export function recordRepoWorktrees(ctx: Ctx, project: string, feature: string, agentId: string, list: readonly AgentWorktree[]): void {
+  for (const x of list) appendPlugin(ctx, project, feature, { kind: "ops", data: { type: "agent_worktree", agentId, ...x, summary: `${x.repo} worktree for ${agentId} at ${x.commit.slice(0, 7)}` } });
+}
+
 /** Peer-impls running in `repo`, whatever feature or home they belong to (rev 5.21, spec §6.9). */
 function activeWriters(ctx: Ctx, repo: string): Identity[] {
   return ctx.projects.names().flatMap((p) => ctx.identities.active(p)).filter((i) => i.role === "peer-impl" && i.agentId && (i.repo ?? i.project) === repo);
@@ -173,6 +210,8 @@ export async function retireAgent(ctx: Ctx, i: Identity, repo: string): Promise<
   if (i.role === "qa" && i.feature && i.agentId && stopped) {
     for (const b of qaBases(ctx.stores.feature(i.project, i.feature).all(), i.agentId)) if (removeWorktree(repo, b.worktree)) deleteBranch(repo, b.branch);
   }
+  // Rev 5.21: a final reviewer's or QA's worktrees in extra repos go with it, under the same condition as its own worktree.
+  if ((i.role === "peer-review" || i.role === "qa") && i.feature && i.agentId && stopped) removeRepoWorktrees(ctx, agentWorktrees(ctx.stores.feature(i.project, i.feature).all(), i.agentId));
 }
 
 async function retireTaskAgents(ctx: Ctx, project: string, feature: string, task: string): Promise<void> {
@@ -232,19 +271,29 @@ async function spawnFinalReview(ctx: Ctx, who: Identity, feature: string, st: Fe
   const head = headOf(who.worktree);
   const repo = repoOf(ctx, who.project);
   const events = ctx.stores.feature(who.project, feature).all();
+  const heads = headsOf(ctx, who.project, st);
   for (const old of ctx.identities.active(who.project).filter((i) => i.feature === feature && i.role === "peer-review" && i.task === FINAL)) {
-    if (old.reviewCommit !== head) { await retireAgent(ctx, old, repo); continue; }
+    const startedOn = [...events].reverse().find((e) => e.kind === "ops" && e.data.type === "final_review_start" && e.data.agentId === old.agentId)?.data.heads;
+    if (old.reviewCommit !== head || (heads !== null && !sameHeads(startedOn, heads))) { await retireAgent(ctx, old, repo); continue; }
     const counted = events.some((e) => e.kind === "ops" && e.data.type === "review_checked" && e.data.agentId === old.agentId);
     if (!counted) throw new ToolError(`the final review of ${head.slice(0, 7)} is already running (agent ${old.agentId}); wait for it`);
   }
   const mergeBase = git(repo, ["merge-base", head, featureBase(ctx, who.project, feature)]).stdout.trim();
   const previous = [...events].reverse().find((e) => e.kind === "review" && e.data.task === FINAL && e.data.commit !== head);
+  const extras = heads ? await makeRepoWorktrees(ctx, who.project, feature, st, heads, "review-final") : [];
   const prompt = finalReviewBrief({
     feature, commit: head, mergeBase, previous: previous ? String(previous.data.commit) : null, specPath: st.spec!.path, planPath: st.plan!.path,
     tasks: [...st.tasks.values()].map((t) => ({ id: t.id, title: t.title, status: t.status })), verify: st.approvedVerify ?? [], leadBrief, earlier: earlierReviews(events, FINAL, head),
+    repos: extras.map((x) => { const rj = st.repos.get(x.repo)!; return { repo: x.repo, worktree: x.worktree, commit: x.commit, mergeBase: git(rj.path, ["merge-base", x.commit, rj.baseBranch]).stdout.trim(), verify: st.repoVerify.get(x.repo)?.verify ?? [] }; }),
   });
   const branch = `slp/${feature}/review-final-${head.slice(0, 7)}-${randomUUID().slice(0, 8)}`;
-  const { agentId } = await createAgent(ctx, "peer-review", { project: who.project, feature, task: FINAL, placement: { kind: "worktree", branch, base: head }, reviewCommit: head, parent: who.agentId, title: `[Review final] ${feature}`, prompt, setup: st.approvedSetup });
+  let agentId: string;
+  try { ({ agentId } = await createAgent(ctx, "peer-review", { project: who.project, feature, task: FINAL, placement: { kind: "worktree", branch, base: head }, reviewCommit: head, parent: who.agentId, title: `[Review final] ${feature}`, prompt, setup: st.approvedSetup })); }
+  catch (error) { removeRepoWorktrees(ctx, extras); throw error; }
+  if (heads) {
+    recordRepoWorktrees(ctx, who.project, feature, agentId, extras);
+    appendPlugin(ctx, who.project, feature, { kind: "ops", data: { type: "final_review_start", agentId, commit: head, heads, summary: `final review on ${Object.entries(heads).map(([k, v]) => `${k}@${v.slice(0, 7)}`).join(", ")}` } });
+  }
   return `Final reviewer ${agentId} started on ${head.slice(0, 7)}: the whole feature since ${mergeBase.slice(0, 7)}. Its review comes to you; on a clean one, tell the Supervisor the feature is ready for QA.`;
 }
 

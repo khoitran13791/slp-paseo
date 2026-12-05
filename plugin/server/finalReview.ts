@@ -1,3 +1,4 @@
+import { sameHeads } from "./repos";
 import type { FeatureState } from "./store/derive";
 import type { SlpEvent } from "./store/events";
 
@@ -21,7 +22,10 @@ interface FinalReview { agentId: string; review: SlpEvent; ok: boolean; blocking
  * after the reviewer's turn; a ruling with dismiss_review ["final"] overrules the failing ones checked before it; a review that changed
  * tracked files after it counted cancels the result until another one is checked.
  */
-export function finalReviewOn(events: readonly SlpEvent[], head: string): { ok: boolean; fails: FinalReview[]; reviews: FinalReview[] } {
+export function finalReviewOn(events: readonly SlpEvent[], head: string, heads: Record<string, string> | null = null): { ok: boolean; fails: FinalReview[]; reviews: FinalReview[] } {
+  // Rev 5.21 (spec §6.9): with several repos, only reviewers started on these heads count.
+  const startHeads = new Map(events.filter((e) => e.kind === "ops" && e.data.type === "final_review_start").map((e) => [String(e.data.agentId), e.data.heads]));
+  const fits = (agentId: string) => heads === null || sameHeads(startHeads.get(agentId) as Record<string, string> | undefined, heads);
   const latest = new Map<string, SlpEvent>();
   const checked = new Map<string, { review: SlpEvent; seq: number }>();
   let dismissedAt = 0;
@@ -29,8 +33,9 @@ export function finalReviewOn(events: readonly SlpEvent[], head: string): { ok: 
   for (const e of events) {
     if (e.kind === "ruling" && ((e.data.dismiss_review as string[] | undefined) ?? []).includes(FINAL)) { dismissedAt = e.seq; continue; }
     if (e.data.task !== FINAL || e.data.commit !== head) continue;
-    if (e.kind === "review") latest.set(String(e.by_agent), e);
+    if (e.kind === "review") { if (fits(String(e.by_agent))) latest.set(String(e.by_agent), e); }
     else if (e.kind === "ops" && e.data.type === "review_checked") {
+      if (!fits(String(e.data.agentId))) continue;
       const r = latest.get(String(e.data.agentId));
       if (r) { checked.set(String(e.data.agentId), { review: r, seq: e.seq }); invalid = false; }
     } else if (e.kind === "ops" && e.data.type === "review_invalidated") invalid = true;
@@ -44,8 +49,8 @@ export function finalReviewOn(events: readonly SlpEvent[], head: string): { ok: 
 }
 
 /** Why slp_qa and slp_ship_package wait on the final review of `head`, or null when it is clean. */
-export function finalReviewMissing(events: readonly SlpEvent[], head: string): string | null {
-  const s = finalReviewOn(events, head);
+export function finalReviewMissing(events: readonly SlpEvent[], head: string, heads: Record<string, string> | null = null): string | null {
+  const s = finalReviewOn(events, head, heads);
   if (s.ok) return null;
   const at = head.slice(0, 7);
   if (s.fails.length) return `no clean final review on ${at}: ${s.fails.map((f) => `reviewer ${f.agentId} still has a failing final review (${f.blocking} blocking)`).join("; ")}. The Lead fixes it with new tasks and runs the final review again, or overrules it with slp_rule dismiss_review: ["final"]`;
@@ -53,8 +58,8 @@ export function finalReviewMissing(events: readonly SlpEvent[], head: string): s
 }
 
 /** The "## Final review" lines of the ship package: each counted review of the head, with its non-blocking findings. */
-export function renderFinalReview(events: readonly SlpEvent[], head: string): string {
-  return finalReviewOn(events, head).reviews.map((r) => {
+export function renderFinalReview(events: readonly SlpEvent[], head: string, heads: Record<string, string> | null = null): string {
+  return finalReviewOn(events, head, heads).reviews.map((r) => {
     const findings = (r.review.data.findings as Array<{ severity: string; file: string; line?: number; issue: string }> | undefined) ?? [];
     const minor = findings.filter((f) => f.severity !== "blocking");
     return [

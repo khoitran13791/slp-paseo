@@ -26,6 +26,8 @@ export const SlpConfigSchema = z.object({
     humanReminderMinutes: z.number().positive().default(30),
     maxWriters: z.number().int().positive().default(2),
     qaRounds: z.number().int().positive().default(2),
+    // Askii check 2026-12-05: slp_ship_package waits this long for the full suites, then answers "still running" (a tool call ends after about 60 s).
+    shipWaitSeconds: z.number().positive().default(40),
   }).prefault({}),
   models: z.object({ allowed: z.array(z.string()).default([]) }).prefault({}),
   // Rev 5.19 (spec §8): a lighter model or thinking for each task's reviewer; null keeps the slp-peer-review profile's. The final review uses the profile.

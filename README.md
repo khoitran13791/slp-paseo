@@ -133,6 +133,7 @@ All keys are optional; defaults are in [`plugin/server/config.ts`](plugin/server
 | `flags.qa` | `true` | Run QA before the ship package (see "QA" below). If `false`, `slp_qa` says "QA is off" and the ship package does not need a QA result |
 | `flags.survey` | `true` | The Lead surveys the repo before you choose the feature's direction (see "Survey" below). If `false`, the flow is as in rev 5.17 (a live Lead still gets clarifications via `slp_send`): no survey step, no plan-size warning |
 | `limits.qaRounds` | `2` | QA rounds in a row that still find a `fail` before the Supervisor asks you: fix more, or ship with those points |
+| `limits.shipWaitSeconds` | `40` | Longest `slp_ship_package` waits for the full suites before it answers "still running"; the run goes on and the Supervisor is told when it ends |
 | `sandbox.runner` | `[]` (`sh -c <command>` in the worktree) | How verify and setup run. An older value (`codex sandbox -P slp-verify …`) still works; delete the key to get the plain shell |
 
 **Removed in rev 5.17:** `sandbox.hostRunner`, `sandbox.denyRead`, `sandbox.claudeAllowedDomains` and `sandbox.registryDomains`. If your `~/.slp/config.json` still has them, the plugin ignores them and writes one warning line to its log (`$PASEO plugin logs slp`); nothing fails. Delete them to silence the warning.

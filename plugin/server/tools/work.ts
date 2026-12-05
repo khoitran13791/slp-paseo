@@ -17,7 +17,7 @@ import type { SlpEvent } from "../store/events";
 import { findHumanQuote, messageUsed, verifyShipApproval } from "../quote";
 import { sectionOf } from "../specSections";
 import { missingProfileError, missingProviderError, normalizeModel, providerString, type Role } from "../roles";
-import { acceptanceBlockers, deriveFeature, surveyPending, taskDef, type FeatureState } from "../store/derive";
+import { acceptanceBlockers, deriveFeature, evidencePassed, fullSuiteCommand, surveyPending, taskDef, type FeatureState } from "../store/derive";
 import { defineTool, ToolError } from "./define";
 import { headsOf } from "./repoWork";
 
@@ -26,24 +26,102 @@ const SLUG = z.string().regex(/^[a-z0-9][a-z0-9-]*$/);
 /** What slp_ship does in one extra repo, fixed with the package (rev 5.21, spec §6.9). */
 export interface RepoShip { repo: string; head: string; branch: string; changed: boolean; push: boolean; pr: boolean }
 
-/** Rev 5.21: every extra repo in ship order: no diff → skipped; else its setup and verify on its head, its diff and its On approval line. */
-async function packageRepos(ctx: Ctx, project: string, feature: string, st: FeatureState, heads: Record<string, string>): Promise<Array<RepoShip & { onApproval: string; diff: string }>> {
+const repoChanged = (st: FeatureState, name: string, head: string): boolean => { const rj = st.repos.get(name)!; return git(rj.path, ["diff", "--quiet", `${rj.baseBranch}...${head}`], true).code !== 0; };
+
+/** Rev 5.21: every extra repo in ship order: no diff → skipped; else its green full suite on its head (run by shipSuites), its diff and its On approval line. */
+function packageRepos(ctx: Ctx, project: string, st: FeatureState, events: readonly SlpEvent[], heads: Record<string, string>): Array<RepoShip & { onApproval: string; diff: string }> {
   const out: Array<RepoShip & { onApproval: string; diff: string }> = [];
   for (const name of repoOrder(st)) {
     const rj = st.repos.get(name)!;
     const head = heads[name]!;
-    const changed = git(rj.path, ["diff", "--quiet", `${rj.baseBranch}...${head}`], true).code !== 0;
+    const changed = repoChanged(st, name, head);
     if (!changed) { out.push({ repo: name, head, branch: rj.branch, changed, push: false, pr: false, onApproval: `no changes in ${name}; nothing is pushed`, diff: "" }); continue; }
-    const verify = verifyFor(st, project, name);
-    if (!verify?.length) throw new ToolError(`${name} has changes but no approved verify; ask the Lead for a spec version that lists ${name} under repos`);
-    const v = await verifyFeature(pipelineDeps(ctx, project, feature), feature, rj.worktree, verify, setupFor(st, project, name), { repo: name });
-    if (v.setupError) throw new ToolError(`cannot verify ${name}: ${v.setupError}`);
-    if (v.runnerError) throw new ToolError(`cannot verify ${name}: ${v.runnerError}`);
-    if (!v.ok) throw new ToolError(`not ready to ship: the full suite of ${name} failed on ${v.commit.slice(0, 7)} (${v.reason ?? "red"}). stderr:\n${v.stderrTail.slice(-800)}`);
+    const missing = repoEvidenceBlockers(st, events, project, heads, [name]);
+    if (missing.length) throw new ToolError(`not ready to ship:\n${missing.map((b) => `- ${b}`).join("\n")}`);
     const { onApproval, ...plan } = shipPlan(ctx, rj.path, rj.branch, () => rj.baseBranch);
     out.push({ repo: name, head, branch: rj.branch, changed, ...plan, onApproval, diff: diffStat(rj.worktree, rj.baseBranch, head) });
   }
   return out;
+}
+
+/** A green feature run of exactly this verify on this home commit is in the log (the same test acceptanceBlockers makes). */
+const homeGreen = (events: readonly SlpEvent[], commit: string, verify: readonly string[]): boolean => {
+  const ev = [...events].reverse().find((e) => e.kind === "evidence" && e.data.scope === "feature" && e.data.commit === commit);
+  return !!ev && evidencePassed(ev.data) && ev.data.command === fullSuiteCommand(verify);
+};
+
+/** What the full suites before a ship package found: a fatal error, or the home suite's result and what still blocks the ship. */
+interface SuitesResult { commit: string; homeOk: boolean; homeFail: string; error: string | null; blockers: string[] }
+
+/**
+ * The full suites slp_ship_package needs: the home repo, then each changed extra repo, each on its head with its setup first.
+ * A green run of the approved verify on that head already in the log counts and is not run again (Askii check 2026-12-05).
+ */
+async function runShipSuites(ctx: Ctx, project: string, feature: string, leadWorktree: string, st: FeatureState, heads: Record<string, string> | null): Promise<SuitesResult> {
+  const deps = pipelineDeps(ctx, project, feature);
+  const commit = headOf(leadWorktree);
+  let homeOk = true, homeFail = "";
+  if (!homeGreen(deps.store.all(), commit, st.approvedVerify!)) {
+    const v = await verifyFeature(deps, feature, leadWorktree, st.approvedVerify!, st.approvedSetup);
+    if (v.setupError) return { commit, homeOk: false, homeFail: "", error: `cannot verify: ${v.setupError}`, blockers: [] };
+    if (v.runnerError) return { commit, homeOk: false, homeFail: "", error: `cannot verify: ${v.runnerError}. Fix sandbox.runner in ~/.slp/config.json and retry.`, blockers: [] };
+    homeOk = v.ok;
+    if (!v.ok) homeFail = `Full suite failed (${v.reason ?? "red"}). stderr:\n${v.stderrTail.slice(-800)}`;
+  }
+  const blockers = acceptanceBlockers(deriveFeature(feature, deps.store.all()), deps.store.all(), commit);
+  if (blockers.length || !heads) return { commit, homeOk, homeFail, error: null, blockers };
+  for (const name of repoOrder(st)) {
+    const head = heads[name]!;
+    if (!repoChanged(st, name, head) || !repoEvidenceBlockers(st, deps.store.all(), project, heads, [name]).length) continue;
+    const verify = verifyFor(st, project, name);
+    if (!verify?.length) return { commit, homeOk, homeFail, error: `${name} has changes but no approved verify; ask the Lead for a spec version that lists ${name} under repos`, blockers };
+    const v = await verifyFeature(deps, feature, st.repos.get(name)!.worktree, verify, setupFor(st, project, name), { repo: name });
+    const error = v.setupError ? `cannot verify ${name}: ${v.setupError}` : v.runnerError ? `cannot verify ${name}: ${v.runnerError}`
+      : v.ok ? null : `not ready to ship: the full suite of ${name} failed on ${v.commit.slice(0, 7)} (${v.reason ?? "red"}). stderr:\n${v.stderrTail.slice(-800)}`;
+    if (error) return { commit, homeOk, homeFail, error, blockers };
+  }
+  return { commit, homeOk, homeFail, error: null, blockers };
+}
+
+/** One full-suite run per feature at a time: a second call's setup must never run under a running suite (Askii check 2026-12-05). */
+interface ShipRun { started: number; waiters: number; done: Promise<SuitesResult> }
+const shipRuns = new WeakMap<Ctx, Map<string, ShipRun>>();
+
+/**
+ * Runs (or joins) the feature's full suites and waits at most limits.shipWaitSeconds, since a tool call ends after about a minute.
+ * Returns null while they still run; the plugin then tells the Supervisor when they end, unless a call is waiting for the result.
+ */
+async function shipSuites(ctx: Ctx, project: string, feature: string, leadWorktree: string, st: FeatureState, heads: Record<string, string> | null): Promise<{ result: SuitesResult } | { started: number }> {
+  const runs = shipRuns.get(ctx) ?? new Map<string, ShipRun>();
+  shipRuns.set(ctx, runs);
+  const key = `${project}/${feature}`;
+  const deadline = Date.now() + ctx.config.limits.shipWaitSeconds * 1000;
+  for (;;) {
+    let run = runs.get(key);
+    const mine = !run;
+    if (!run) {
+      const started = Date.now();
+      const done = (async () => { try { return await runShipSuites(ctx, project, feature, leadWorktree, st, heads); } finally { runs.delete(key); } })();
+      const fresh: ShipRun = { started, waiters: 0, done };
+      done.then((r) => { if (!fresh.waiters) notify(ctx, supervisorAddress(project, feature), shipSuitesNotice(feature, r, heads)); },
+        (e) => { if (!fresh.waiters) notify(ctx, supervisorAddress(project, feature), `The full-suite run slp_ship_package started for ${feature} ended with an error: ${e instanceof Error ? e.message : String(e)}. Call slp_ship_package again.`); });
+      runs.set(key, run = fresh);
+    }
+    const r = run;
+    r.waiters++;
+    let timer: NodeJS.Timeout | undefined;
+    const out = await Promise.race([r.done, new Promise<null>((res) => { timer = setTimeout(() => res(null), Math.max(0, deadline - Date.now())); })]).finally(() => { clearTimeout(timer); r.waiters--; });
+    if (out === null) return { started: r.started };
+    if (mine) return { result: out };
+    // Another call's run ended in time. It may have covered other heads: go round, to count its green runs or start one on these heads.
+  }
+}
+
+function shipSuitesNotice(feature: string, r: SuitesResult, heads: Record<string, string> | null): string {
+  const outcome = r.error ?? (!r.homeOk ? `the full suite failed on ${r.commit.slice(0, 7)}. ${r.homeFail}`
+    : r.blockers.length ? `the full suite passed on ${r.commit.slice(0, 7)}, but it is not ready to ship:\n${r.blockers.map((b) => `- ${b}`).join("\n")}`
+    : `the full suite of ${feature} passed on ${heads ? Object.entries(heads).map(([n, h]) => `${n}@${h.slice(0, 7)}`).join(", ") : r.commit.slice(0, 7)}`);
+  return `The full-suite run slp_ship_package started for ${feature} has ended: ${outcome}\nCall slp_ship_package again: green runs on these heads count, and only what failed or is missing runs again.`;
 }
 
 export function pipelineDeps(ctx: Ctx, project: string, feature: string): PipelineDeps {
@@ -657,15 +735,16 @@ export function workTools(ctx: Ctx): ToolDef[] {
           }
           qaSection = `## QA\n${renderQa(qa.data as unknown as QaResult)}\n\n`;
         }
-        const v = await verifyFeature(pipelineDeps(ctx, who.project, feature), feature, lead.worktree, approved.approvedVerify, approved.approvedSetup);
-        if (v.setupError) throw new ToolError(`cannot verify: ${v.setupError}`);
-        if (v.runnerError) throw new ToolError(`cannot verify: ${v.runnerError}. Fix sandbox.runner in ~/.slp/config.json and retry.`);
+        const s = await shipSuites(ctx, who.project, feature, lead.worktree, approved, heads);
+        if ("started" in s) return `The full suite of ${feature} is still running (started ${Math.round((Date.now() - s.started) / 1000)} s ago; a call waits at most ${ctx.config.limits.shipWaitSeconds} s). No package yet. The plugin tells you when the run ends; then call slp_ship_package again. Calling it before that only waits on the same run.`;
+        const v = s.result;
+        if (v.error) throw new ToolError(v.error);
         const events = ctx.stores.feature(who.project, feature).all();
         const st = deriveFeature(feature, events);
         const blockers = acceptanceBlockers(st, events, v.commit);
-        if (blockers.length) throw new ToolError(`not ready to ship:\n${blockers.map((b) => `- ${b}`).join("\n")}${v.ok ? "" : `\nFull suite failed (${v.reason ?? "red"}). stderr:\n${v.stderrTail.slice(-800)}`}`);
+        if (blockers.length) throw new ToolError(`not ready to ship:\n${blockers.map((b) => `- ${b}`).join("\n")}${v.homeOk ? "" : `\n${v.homeFail}`}`);
         // Rev 5.21 (spec §6.9 "Ship"): every extra repo, after the home repo, in ship order.
-        const others = heads ? await packageRepos(ctx, who.project, feature, approved, heads) : [];
+        const others = heads ? packageRepos(ctx, who.project, approved, events, heads) : [];
         const base = featureBase(ctx, who.project, feature);
         const branch = lead.branch ?? `feat/${feature}`;
         const { onApproval, ...plan } = shipPlan(ctx, repoOf(ctx, who.project), branch, () => base);

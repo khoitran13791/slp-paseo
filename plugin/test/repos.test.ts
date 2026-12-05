@@ -1,6 +1,6 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { canWrite } from "../server/authority";
 import { featuresTouching, refreshDigest } from "../server/context";
 import { headOf } from "../server/git";
@@ -492,6 +492,54 @@ describe("the ship package across repos (rev 5.21)", () => {
     const r = await readyToShip({ flags: { qa: true } });
     commitIn(r.apiWt, "api.ts");
     expect((await r.call(r.sup, "slp_ship_package", { feature: "cache", summary: "s" })).text).toMatch(/no QA result on [0-9a-f]{7}/);
+  });
+
+  // Askii check 2026-12-05: a 126 s suite outlived the Supervisor's tool call; its retry ran npm ci under the running suite.
+  /** Holds every setup and suite run (not the runner probe, `true` with a 60 s timeout) until open() is called. */
+  function gateSuites(r: Awaited<ReturnType<typeof readyToShip>>) {
+    const real = r.ctx.run;
+    let open!: () => void;
+    const gate = new Promise<void>((res) => { open = res; });
+    const suites: string[] = [];
+    r.ctx.run = (async (...args: Parameters<typeof real>) => {
+      if (!(args[2] === "true" && args[3] === 60)) { suites.push(args[2]); await gate; }
+      return real(...args);
+    }) as typeof real;
+    return { open, suites };
+  }
+  const supSays = (r: Awaited<ReturnType<typeof readyToShip>>, re: RegExp) => r.paseo.sent.some((s) => s.agentId === "sup-1" && re.test(s.text));
+  it("answers within limits.shipWaitSeconds while the suites run, never starts a second run, and packages from the first", async () => {
+    const r = await readyToShip({ limits: { shipWaitSeconds: 0.05 } });
+    commitIn(r.apiWt, "api.ts");
+    const g = gateSuites(r);
+    const first = await r.call(r.sup, "slp_ship_package", { feature: "cache", summary: "s" });
+    expect(first.isError, first.text).toBeFalsy();
+    expect(first.text).toMatch(/still running/);
+    const second = await r.call(r.sup, "slp_ship_package", { feature: "cache", summary: "s" });
+    expect(second.isError, second.text).toBeFalsy();
+    expect(second.text).toMatch(/still running/);
+    expect(g.suites).toHaveLength(1);
+    g.open();
+    await vi.waitFor(() => expect(supSays(r, /full suite of cache passed/)).toBe(true));
+    expect(g.suites).toHaveLength(2); // home, then api
+    expect(r.events().some((e) => e.kind === "ship_package")).toBe(false);
+    const pkg = await r.call(r.sup, "slp_ship_package", { feature: "cache", summary: "s" });
+    expect(pkg.isError, pkg.text).toBeFalsy();
+    expect(pkg.text).toContain(`### api @ ${headOf(r.apiWt).slice(0, 7)}`);
+    expect(g.suites).toHaveLength(2); // the green runs on these heads count; nothing ran again
+  });
+  it("tells the Supervisor when a suite that outlived the call fails, and runs it again on the next call", async () => {
+    const r = await readyToShip({ limits: { shipWaitSeconds: 0.05 } }, { spec: { repos: [{ repo: "api", verify: ["test -f nope"] }], markdown: multiSpec().replace("`test -f README.md`", "`test -f nope`") } });
+    commitIn(r.apiWt, "api.ts");
+    const g = gateSuites(r);
+    expect((await r.call(r.sup, "slp_ship_package", { feature: "cache", summary: "s" })).text).toMatch(/still running/);
+    g.open();
+    await vi.waitFor(() => expect(supSays(r, /the full suite of api failed on [0-9a-f]{7}/)).toBe(true));
+    r.ctx.config.limits.shipWaitSeconds = 40;
+    const again = await r.call(r.sup, "slp_ship_package", { feature: "cache", summary: "s" });
+    expect(again.isError).toBe(true);
+    expect(again.text).toMatch(/the full suite of api failed on [0-9a-f]{7}/);
+    expect(g.suites.filter((c) => c.includes("nope"))).toHaveLength(2);
   });
 });
 

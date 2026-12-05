@@ -1,9 +1,14 @@
+import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { canWrite } from "../server/authority";
+import { refreshDigest } from "../server/context";
+import { headOf } from "../server/git";
 import { agentWorktrees, repoOrder, sameHeads, setupFor, taskRepo, verifyFor } from "../server/repos";
 import { deriveFeature, taskDef } from "../server/store/derive";
 import type { SlpEvent } from "../server/store/events";
 import { qualify } from "../server/touch";
+import { initRepo, ready, sh, tmpDir } from "./helpers";
 
 let seq = 0;
 const ev = (kind: SlpEvent["kind"], data: Record<string, unknown> = {}, extra: Partial<SlpEvent> = {}): SlpEvent =>
@@ -69,5 +74,87 @@ describe("repo model (rev 5.21)", () => {
     expect(canWrite("plugin", "repo_join")).toBe(true);
     expect(canWrite("lead", "repo_join")).toBe(false);
     expect(canWrite("supervisor", "repo_join")).toBe(false);
+  });
+});
+
+/** `ready()` plus a second repo "api" with its own bare origin; `brief(repos)` writes brief v2 naming them. */
+async function withApi(over: Record<string, unknown> = {}, opts: { remote?: boolean } = {}) {
+  const r = await ready(over);
+  const api = initRepo("api");
+  const apiOrigin = join(r.home, "api-origin.git");
+  if (opts.remote !== false) { sh(r.home, "git", ["init", "-q", "--bare", apiOrigin]); sh(api, "git", ["remote", "add", "origin", apiOrigin]); sh(api, "git", ["push", "-q", "origin", "main"]); }
+  const brief = (repos: string[], extra: Record<string, unknown> = {}) => r.call(r.sup, "slp_brief", { feature: "cache", title: "Cache", markdown: "# Brief v2", premises: [], repos, ...extra });
+  const joins = () => r.events().filter((e) => e.kind === "repo_join");
+  return { ...r, api, apiOrigin, brief, joins };
+}
+
+describe("a repo joins the feature (rev 5.21)", () => {
+  it("takes the repo on, makes the Lead's worktree on feat/<slug> from its base, and lists it in the brief result", async () => {
+    const r = await withApi();
+    const out = await r.brief([r.api]);
+    expect(out.isError, out.text).toBeFalsy();
+    const j = r.joins();
+    expect(j).toHaveLength(1);
+    expect(j[0]!.data).toMatchObject({ repo: "api", path: r.api, branch: "feat/cache", baseBranch: "origin/main", local: false });
+    const wt = String(j[0]!.data.worktree);
+    expect(wt).toBe(join(r.ctx.worktreeRoot, "api", "feat-cache"));
+    expect(headOf(wt)).toBe(sh(r.api, "git", ["rev-parse", "origin/main"]));
+    expect(r.ctx.projects.get("api")).toEqual({ repo: r.api });
+    expect(out.text).toContain(`Repos: api → ${wt}`);
+  });
+  it("joins a repo once, whether named again by path, by a symlink or by its project name (Review Focus 1)", async () => {
+    const r = await withApi();
+    const link = join(r.home, "api-link"); symlinkSync(r.api, link);
+    await r.brief([r.api]);
+    expect((await r.brief([link, `${r.api}/`])).isError).toBeFalsy();
+    expect((await r.brief(["api"])).isError).toBeFalsy();
+    expect(r.joins()).toHaveLength(1);
+  });
+  it("skips the home repo and refuses a folder that is no repo, a repo with no commit, a taken feat/<slug>, or git drivers, writing no brief", async () => {
+    const r = await withApi();
+    expect((await r.brief([r.repo])).isError).toBeFalsy();
+    expect(r.joins()).toHaveLength(0);
+    const versions = () => r.events().filter((e) => e.kind === "brief").length;
+    const before = versions();
+    const plain = tmpDir("slp-plain-");
+    expect((await r.brief([plain])).text).toMatch(/not inside a git repo/);
+    const empty = join(tmpDir("slp-empty-"), "empty"); mkdirSync(empty); sh(empty, "git", ["init", "-q", "-b", "main"]);
+    expect((await r.brief([empty])).text).toMatch(/has no commit yet/);
+    sh(r.api, "git", ["branch", "feat/cache"]);
+    expect((await r.brief([r.api])).text).toMatch(/already has a branch feat\/cache/);
+    const driven = initRepo("driven"); sh(driven, "git", ["config", "filter.x.clean", "node x.js"]);
+    expect((await r.brief([driven])).text).toMatch(/runs commands/);
+    expect(versions()).toBe(before);
+    expect(r.joins()).toHaveLength(0);
+  });
+  it("in local mode starts from the checked-out branch's last commit, never an uncommitted file (Review Focus 2)", async () => {
+    const r = await withApi({}, { remote: false });
+    writeFileSync(join(r.api, "dirty.txt"), "not committed\n");
+    await r.brief([r.api]);
+    const d = r.joins()[0]!.data;
+    expect(d).toMatchObject({ local: true, baseBranch: "main" });
+    expect(existsSync(join(String(d.worktree), "dirty.txt"))).toBe(false);
+    expect(existsSync(join(String(d.worktree), "README.md"))).toBe(true);
+  });
+  it("names the joined repos in the Lead's kickoff, survey kickoff included, and tells a live Lead about a later join", async () => {
+    const r = await withApi();
+    await r.brief([r.api], { request: "make the desktop show X", goal: "X visible" });
+    expect((await r.call(r.sup, "slp_spawn", { role: "lead", feature: "cache", prompt: "go" })).isError).toBeFalsy();
+    const kickoff = String(r.paseo.created[0]!.prompt);
+    expect(kickoff).toContain("## Other repos of this feature");
+    expect(kickoff).toContain(`- api: your worktree ${join(r.ctx.worktreeRoot, "api", "feat-cache")} (main checkout ${r.api})`);
+    expect(kickoff).not.toContain("# Brief v2");
+    const web = initRepo("web");
+    await r.brief([r.api, web]);
+    await r.ctx.router.flush();
+    const lead = r.paseo.created[0]!.id;
+    expect(r.paseo.sent.some((s) => s.agentId === lead && s.text.includes("Repo web joined this feature"))).toBe(true);
+  });
+  it("lists every joined repo in the digest, so a replacement Lead finds its worktrees (Review Focus 3)", async () => {
+    const r = await withApi();
+    await r.brief([r.api]);
+    const digest = refreshDigest(r.ctx, "demo", "cache");
+    expect(digest).toContain(`Repos: api → ${join(r.ctx.worktreeRoot, "api", "feat-cache")} (feat/cache from origin/main; main checkout ${r.api})`);
+    expect(readFileSync(join(r.ctx.stores.featureDir("demo", "cache"), "digest.md"), "utf8")).toContain("Repos: api");
   });
 });

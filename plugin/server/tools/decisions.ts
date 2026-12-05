@@ -12,6 +12,7 @@ import type { Address } from "../router";
 import type { Role } from "../roles";
 import { chosenOption, deriveFeature, surveyPending, taskDef, type FeatureState, type PlanTask, type PremiseState, type SurveyState } from "../store/derive";
 import { defineTool, ToolError } from "./define";
+import { checkRepo, joinRepo } from "./repoWork";
 
 const haltedMessage = (feature: string): string => `feature ${feature} is halted: the human changed the goal; start a new feature`;
 const SLUG = z.string().regex(/^[a-z0-9][a-z0-9-]*$/);
@@ -133,11 +134,12 @@ export function decisionTools(ctx: Ctx): ToolDef[] {
       },
     }),
     defineTool({
-      name: "slp_brief", description: "Save a new brief version. List every premise D#/H# the record still holds, each with the id the last slp_brief result gave it; a premise you leave out is dropped. Your first brief names a new feature slug and binds you to that feature. Rev 5.18: request (the human's request, verbatim) and goal start the Lead's survey; survey_skipped: \"<reason citing repo paths>\" skips it; chosen: {survey, option: \"O#\"} records the option the human picked.",
+      name: "slp_brief", description: "Save a new brief version. List every premise D#/H# the record still holds, each with the id the last slp_brief result gave it; a premise you leave out is dropped. Your first brief names a new feature slug and binds you to that feature. Rev 5.18: request (the human's request, verbatim) and goal start the Lead's survey; survey_skipped: \"<reason citing repo paths>\" skips it; chosen: {survey, option: \"O#\"} records the option the human picked. Rev 5.21: repos: main checkout paths of other repos this feature must change or read; each joins the feature and the Lead gets a worktree in it.",
       roles: ["supervisor"],
       input: z.object({ feature: SLUG.optional(), title: z.string().min(1), markdown: z.string().min(1), premises: z.array(BriefPremise).default([]),
         request: z.string().min(1).optional(), goal: z.string().min(1).optional(), survey_skipped: z.string().min(1).optional(),
-        chosen: z.object({ survey: z.number().int().positive(), option: z.string().min(1) }).optional() }),
+        chosen: z.object({ survey: z.number().int().positive(), option: z.string().min(1) }).optional(),
+        repos: z.array(z.string().min(1)).default([]) }),
       async run(who, a) {
         await syncHumanMessages(ctx, who); // a reply the human already sent belongs before this version
         if (who.feature && a.feature && a.feature !== who.feature) throw new ToolError(`you belong to feature ${who.feature}; another idea needs its own Supervisor`);
@@ -150,6 +152,8 @@ export function decisionTools(ctx: Ctx): ToolDef[] {
         const { kept, fresh } = matchBriefPremises(known, a.premises);
         // Only a new hypothesis needs verify_by: a kept one already has it, and a resend by id may leave it out (final review 2026-10-24).
         for (const p of fresh) if (p.kind === "hypothesis" && !p.verify_by) throw new ToolError(`hypothesis "${p.title}" needs verify_by: a measurement that can fail`);
+        // Rev 5.21 (spec §6.9): check every repo before anything is written; a refused repo leaves no brief and no feature behind.
+        const checked = a.repos.map((input) => checkRepo(ctx, who.project, feature, input));
         if (!who.feature) {
           ctx.identities.setFeature(who.tokenHash, feature);
           who.feature = feature;
@@ -159,11 +163,13 @@ export function decisionTools(ctx: Ctx): ToolDef[] {
         const ids = addPremises(ctx, who, feature, fresh, undefined, "brief");
         const listed = [...kept, ...ids];
         const dropped = known.filter((p) => p.status === "proposed" && p.fromBrief && !listed.includes(p.id)).map((p) => p.id);
-        appendAs(ctx, who, feature, { kind: "brief", data: { ...doc, title: a.title, premises: listed, ...(a.request ? { request: a.request } : {}), ...(a.goal ? { goal: a.goal } : {}), ...(skipped ? { survey_skipped: skipped } : {}), ...(a.chosen ? { chosen: a.chosen } : {}) } });
+        appendAs(ctx, who, feature, { kind: "brief", data: { ...doc, title: a.title, premises: listed, ...(a.request ? { request: a.request } : {}), ...(a.goal ? { goal: a.goal } : {}), ...(skipped ? { survey_skipped: skipped } : {}), ...(a.chosen ? { chosen: a.chosen } : {}), ...(checked.length ? { repos: [...new Set(checked.map((c) => c.name).filter((n) => n !== who.project))] } : {}) } });
+        const joined = checked.map((c) => joinRepo(ctx, who.project, feature, c.input).join).filter((j): j is NonNullable<typeof j> => j !== null);
+        const repoLine = joined.length ? ` Repos: ${[...new Map(joined.map((j) => [j.repo, j])).values()].map((j) => `${j.repo} → ${j.worktree}`).join("; ")}.` : "";
         const after = deriveFeature(feature, ctx.stores.feature(who.project, feature).all());
         const titles = new Map<string, string>([...known.map((p) => [p.id, p.title] as const), ...fresh.map((p, i) => [ids[i]!, p.title] as const)]);
         const shown = listed.map((id) => `${id} ${titles.get(id) ?? ""}`.trimEnd()).join("; ") || "none";
-        return `Saved brief v${doc.version} (${doc.sha256.slice(0, 12)}) at ${doc.path}. Premises in this version: ${shown}.${dropped.length ? ` Dropped: ${dropped.join(", ")}.` : ""} Use these ids in the record, and pass every premise you keep, with its id, in your next slp_brief. This is the brainstorm record: there is no approval step. ${briefNext(ctx, who.project, after)}`;
+        return `Saved brief v${doc.version} (${doc.sha256.slice(0, 12)}) at ${doc.path}. Premises in this version: ${shown}.${dropped.length ? ` Dropped: ${dropped.join(", ")}.` : ""} Use these ids in the record, and pass every premise you keep, with its id, in your next slp_brief.${repoLine} This is the brainstorm record: there is no approval step. ${briefNext(ctx, who.project, after)}`;
       },
     }),
     defineTool({

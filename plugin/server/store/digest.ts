@@ -38,6 +38,8 @@ export function renderDigest(st: FeatureState, ops: readonly SlpEvent[], now: Da
   // Rev 5.18 (spec §5.4): a rotated Supervisor reads the chosen version with slp_state {doc: "survey", version}.
   if (st.survey) lines.push(`Survey: v${st.survey.version} (latest)${st.chosen ? `, chosen v${st.chosen.survey}/${one(st.chosen.option)}` : ""}`);
   else if (st.surveySkipped !== null) lines.push("Survey: skipped");
+  // Rev 5.21 (spec §6.9): a replacement Lead or Supervisor finds every extra repo's worktree and main checkout here.
+  if (st.repos.size) lines.push(`Repos: ${[...st.repos.values()].map((r) => `${one(r.repo)} → ${r.worktree} (${r.branch} from ${one(r.baseBranch)}; main checkout ${r.path})`).join("; ")}`);
   field("Owners", tasks.filter((t) => t.status === "assigned" || t.status === "reported").map((t) => `${one(t.id)} → ${t.agentId} (${t.status})`));
   bullets("Open challenges", [...st.challenges.values()].filter((c) => c.open).map((c) => `${c.id} (${c.level}, ${one(c.target)}, ${minutes(c.ts, now)} min)`), 5);
   const stale = tasks.filter((t) => t.status === "stale").map((t) => one(t.id));

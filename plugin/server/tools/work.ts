@@ -273,11 +273,12 @@ export function workTools(ctx: Ctx): ToolDef[] {
           const surveyAgain = !!previous && st.leadKickoff === "survey" && surveyAsked;
           const kickoff: "survey" | "consult" = previous ? (st.leadKickoff ?? "consult") : surveyFirst ? "survey" : "consult";
           const saved = existsSync(checkpoint) ? `${readFileSync(checkpoint, "utf8")}\n\n` : "";
+          const kickRepos = [...st.repos.values()].map((j) => ({ repo: j.repo, worktree: j.worktree, path: j.path }));
           const prompt = surveyAgain
-            ? `[SLP] You take over as Lead for feature ${feature}; the previous Lead stopped before submitting its survey.\n\n${surveyKickoff(feature, st.brief.request!, st.brief.goal!)}\n\n${saved}## Current state\n${refreshDigest(ctx, who.project, feature, "lead")}`
+            ? `[SLP] You take over as Lead for feature ${feature}; the previous Lead stopped before submitting its survey.\n\n${surveyKickoff(feature, st.brief.request!, st.brief.goal!, kickRepos)}\n\n${saved}## Current state\n${refreshDigest(ctx, who.project, feature, "lead")}`
             : previous
             ? `[SLP] You take over as Lead for feature ${feature}; the previous Lead stopped. Call slp_state first.\n\n${saved}## Current state\n${refreshDigest(ctx, who.project, feature, "lead")}\n\n## Note from the Supervisor\n${a.prompt}`
-            : surveyFirst ? surveyKickoff(feature, st.brief.request!, st.brief.goal!) : leadKickoff(feature, ctx.stores.readDoc(st.brief.path), a.prompt);
+            : surveyFirst ? surveyKickoff(feature, st.brief.request!, st.brief.goal!, kickRepos) : leadKickoff(feature, ctx.stores.readDoc(st.brief.path), a.prompt, kickRepos);
           // Messages queued for the Lead (a Supervisor's slp_send) would anchor the survey (review 2 F3): drop them before the Lead exists.
           const dropped = surveyFirst || surveyAgain ? ctx.router.drop((to) => to.role === "lead" && to.project === who.project && to.feature === feature) : 0;
           const { agentId, ident } = await createAgent(ctx, "lead", { project: who.project, feature, task: null, placement, parent: who.agentId, title: `[Lead] ${feature}`, prompt }).catch((error: unknown) => {

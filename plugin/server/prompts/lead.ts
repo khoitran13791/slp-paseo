@@ -63,11 +63,16 @@ ${survey ? LEAD_SPEC_FROM_SURVEY : ""}- The spec has a "## Examples" table: one 
 ${COMMON}`;
 }
 
-export function leadKickoff(feature: string, briefMarkdown: string, note: string): string {
-  return `[SLP] You are the Lead for feature ${feature}, called in by the Supervisor while it brainstorms with the human. The brainstorm record (brief) follows; it changes as the brainstorm goes on, so read the latest with slp_state {doc: "brief"}.\n\n${briefMarkdown}\n\n## The Supervisor asks\n${note}\n\nAnswer with slp_send to "supervisor": the options you see, the evidence for each (files, commands and their output, counterexamples) and the risks. Write the spec (slp_spec) only when the Supervisor says the record is complete.`;
+/** Rev 5.21 (spec §6.9): an extra repo as a kickoff names it. */
+export interface KickoffRepo { repo: string; worktree: string; path: string }
+const repoList = (repos: readonly KickoffRepo[]): string =>
+  repos.length ? `\n\n## Other repos of this feature\n${repos.map((r) => `- ${r.repo}: your worktree ${r.worktree} (main checkout ${r.path})`).join("\n")}\nRead each one's CLAUDE.md and AGENTS.md too, and survey or probe it in your worktree, not in its main checkout.` : "";
+
+export function leadKickoff(feature: string, briefMarkdown: string, note: string, repos: readonly KickoffRepo[] = []): string {
+  return `[SLP] You are the Lead for feature ${feature}, called in by the Supervisor while it brainstorms with the human. The brainstorm record (brief) follows; it changes as the brainstorm goes on, so read the latest with slp_state {doc: "brief"}.\n\n${briefMarkdown}\n\n## The Supervisor asks\n${note}\n\nAnswer with slp_send to "supervisor": the options you see, the evidence for each (files, commands and their output, counterexamples) and the risks. Write the spec (slp_spec) only when the Supervisor says the record is complete.${repoList(repos)}`;
 }
 
 /** Rev 5.18 (spec §6.1): the first Lead's kickoff before a direction is chosen. Only the request and the goal: no brief, no Supervisor note (anti-anchoring). */
-export function surveyKickoff(feature: string, request: string, goal: string): string {
-  return `[SLP] You are the Lead for feature ${feature}. Before any direction is chosen, survey this repo the way a staff engineer who knows the codebase would; your role prompt ("Survey") says how. You get only the human's request and the goal, on purpose.\n\n## The human's request, in their words\n${request}\n\n## Goal\n${goal}\n\nRead the repo and its architecture docs, search with a bound, and then submit slp_survey.`;
+export function surveyKickoff(feature: string, request: string, goal: string, repos: readonly KickoffRepo[] = []): string {
+  return `[SLP] You are the Lead for feature ${feature}. Before any direction is chosen, survey this repo the way a staff engineer who knows the codebase would; your role prompt ("Survey") says how. You get only the human's request and the goal, on purpose.\n\n## The human's request, in their words\n${request}\n\n## Goal\n${goal}\n\nRead the repo and its architecture docs, search with a bound, and then submit slp_survey.${repoList(repos)}`;
 }

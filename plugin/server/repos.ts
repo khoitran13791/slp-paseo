@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import type { Ctx } from "./context";
-import type { FeatureState, PlanTask } from "./store/derive";
+import type { FeatureState, PlanTask, RepoJoin } from "./store/derive";
 import type { SlpEvent } from "./store/events";
 
 /** Where an SLP worktree for `branch` of `project`'s repo lives: outside ~/.paseo/worktrees, so Paseo never runs setup or teardown for it (T9). */
@@ -34,3 +34,7 @@ export function agentWorktrees(events: readonly SlpEvent[], agentId: string): Ag
   return events.filter((e) => e.kind === "ops" && e.data.type === "agent_worktree" && e.data.agentId === agentId)
     .map((e) => ({ repo: String(e.data.repo), worktree: String(e.data.worktree), branch: String(e.data.branch), commit: String(e.data.commit) }));
 }
+
+/** What a Lead hears when a repo joins its feature (spec §6.9 "Repo vào feature"). */
+export const joinNotice = (j: RepoJoin, remote: string): string =>
+  `Repo ${j.repo} joined this feature: your worktree ${j.worktree} on ${j.branch}, from ${j.baseBranch}${j.local ? ` (local mode: ${j.repo} has no remote "${remote}")` : ""}${j.warning ? `. Warning: ${j.warning}` : ""}. Main checkout: ${j.path}. Read its CLAUDE.md and AGENTS.md. Tasks in it name repo: "${j.repo}"; you never run git there either.`;

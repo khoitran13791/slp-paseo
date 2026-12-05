@@ -1,7 +1,7 @@
 # SLP trên Paseo — Design spec
 
 - Ngày: 2026-10-21 (rev 2: 2026-10-22, gộp kết quả spike; rev 3: 2026-10-22, sửa theo review độc lập; rev 4: 2026-10-22, mỗi feature một Supervisor + nhịp kiểm)
-- Trạng thái: draft rev 5.22, chờ anh duyệt (rev 5.21 cũng chưa duyệt)
+- Trạng thái: rev 5.21, anh duyệt 2026-12-05
 - Paseo đã kiểm: 0.12.0 đang chạy (source v0.10.3 + v0.12.0, CLI, và probe live — xem [`docs/research/spikes-2026-10-21.md`](../../research/spikes-2026-10-21.md))
 - Superpowers đang cài: 6.4.1
 - Nền: báo cáo "Tinh túy Superpowers và SLP" (2026-10-09), spec SLP cũ `~/.agents/skills/slp/docs/spec.md` (không có Supervisor), mining transcript + git 2026-09-21 → 10-20, ghi chú [`docs/research/paseo-capabilities-verified.md`](../../research/paseo-capabilities-verified.md).
@@ -198,13 +198,6 @@
   - Plan chốt: `without_pr` áp theo từng repo: chỉ repo có `pr_failed` ghi trên head hiện tại bị bỏ PR, các repo khác vẫn mở PR.
   - Plan chốt: sau ship, Lead của feature khác được báo `slp_merge_main {repo}` khi repo nhà của feature đó đã ship hoặc repo ấy đã vào feature đó.
   - Plan chốt: kiểm `dismiss_review` của `slp_rule` vẫn chỉ xét head của repo nhà, không xét tập head.
-- Rev 5.22 (2026-12-05, anh hỏi SLP có tốn token hơn bình thường không; sau khi xem số đo: "chỉ báo 1 lần thôi, tao thấy đang báo nhiều lần", rồi "để tầm 400k token đi"). Giảm token của Supervisor và Lead, không đổi luồng làm việc.
-  - Bằng chứng (đo từ transcript Claude của 4 feature: grasp p2, p3, p4, huskit `scheduling-1b3-calendar`; quy giá API): Supervisor và Lead chiếm 71–96% tiền Claude của mỗi feature ($474 trên 4 feature), Peer-impl chỉ 5–15%. Phần lớn là ghi lại cache: Claude Code giữ cache 1 giờ, agent thức sau hơn 1 giờ phải nạp lại cả context với giá gấp đôi input.
-  - Thứ đánh thức agent lúc cache đã hết: thông báo "The runtime of … closed" của plugin (§7.4) gây $190 trên $474, qua 126 thông báo. 79 thông báo là lặp: agent con không chạy turn nào giữa hai lần đóng (đêm 04/12, runtime của p4 T8 bị mở lại rồi đóng mỗi giờ; mỗi lần Lead thức, nạp lại khoảng 570K token, nói "vẫn chờ Khoi chọn A, B hay C" rồi ngủ).
-  - Context lớn làm mọi turn đắt: turn của Lead trên 400K là 29% số turn nhưng 64% tiền Lead. Mô phỏng thô: xoay vòng ở 400K thay vì 600K giảm khoảng 28% tiền Supervisor và Lead.
-  - Báo một lần (§7.4): agent đóng mà mở lại được thì vai cha được báo lần đầu. Đóng tiếp mà agent chưa chạy turn nào từ lần báo đó thì plugin chỉ ghi `ops agent_closed` (`notified: false`), không nhắn. Agent chạy một turn thật rồi đóng thì được báo lại một lần. Agent đã mất, giao tin lỗi, tắt Paseo: như cũ.
-  - Xoay vòng sớm hơn (§7.5, §8): `rotation.contextRatio` mặc định 0.6 → 0.4, tức 400K trên cửa sổ 1M của mọi vai Claude hiện nay.
-  - Không đổi: watch, cổng, nội dung checkpoint. Chưa xử lý: vì sao runtime của T8 bị mở lại mỗi giờ mà không có turn (có thể do watch đọc timeline; chưa kiểm). Sau rev này việc đó không còn tốn token.
 - Rev 5.16 (2026-12-01, sau lần chạy thật đầu tiên trên repo grasp: feature `p2-fetch-article`, 12/12 task accept, ship local tại `82190ec`; anh chốt qua brainstorm cùng ngày). Thước đo của rev này: giảm việc của anh tới mức thấp nhất, vì đó là mục tiêu của SLP (§1). Bằng chứng từ run P2:
   - Supervisor chỉ chạy được lệnh đọc. Cài gói, merge, chạy thật đều chờ anh, mà trong Paseo anh không mở được terminal.
   - Lead không có mạng: `pnpm add better-sqlite3@12.5.0 --offline` lỗi `ERR_PNPM_NO_OFFLINE_META`. Spec chỉ ghi được "chưa có trong store của máy" và đẩy việc cài gói sang anh; gói sau đó được commit thẳng lên `main`, không qua review.
@@ -1107,7 +1100,6 @@ Mọi cạnh khác chiều (Lead → Supervisor, Peer → Lead, QA → Superviso
   - `agent.closed` tới: plugin hỏi lại snapshot. Mở lại được → giữ định danh và token, giữ hàng đợi router, ghi `ops agent_closed` với `resumable: true`, và báo vai cha một dòng (Lead cho Peer và reviewer, Supervisor cho Lead): runtime đã đóng, tin kế tiếp sẽ mở lại; Peer không trả lời thì `slp_release` rồi spawn lại; Lead không trả lời thì plugin retire nó khi một tin tới nó lỗi, rồi báo Supervisor tạo Lead mới. Đã mất → như cũ: retire, nhả slot writer, báo cha. Không hỏi được daemon → giữ, như đối soát vẫn làm.
   - Router giao tin cho agent `closed` còn định danh như cho agent `idle`; tin tới mở lại runtime, hook `agent.session_open` gắn lại env của vai. Giao lỗi cho agent đang `closed` → plugin coi nó đã mất: bỏ các tin chờ gửi cho nó, retire, báo cha (như "Agent chết giữa task"). Giao lỗi cho agent không `closed` thì giữ tin và thử lại như trước.
   - Rev 5.15 (smoke S1, S2): agent `error` (runtime crash) được giao như agent `closed`, giao lỗi cũng retire như vậy. `agent.closed` mà daemon không trả lời được (lúc tắt Paseo) chỉ được ghi, không báo cha.
-  - Rev 5.22, báo một lần: vai cha chỉ được báo ở lần đóng đầu tiên kể từ turn thật gần nhất của agent đó. Plugin giữ một dấu "đã báo" theo agent trong bộ nhớ; turn của agent kết thúc (không tính lượt đối soát phát lại) thì xoá dấu. Đóng khi còn dấu → chỉ ghi `ops agent_closed` với `notified: false`. Reload plugin làm mất dấu, nên có thể báo dư một lần; chấp nhận.
   - Đối soát lúc khởi động làm cùng phép phân biệt; Peer-impl đóng mà mở lại được vẫn được phát lại lượt "hết turn" như Peer `idle`, để report chưa xử lý không nằm lại.
   - Gói kiểm in trạng thái này là `closed (runtime released; the next message reopens it)`.
   - **Chưa chạy live.** Phần này dựa trên type 0.12.0 và phụ lục A của audit (changelog, source ở tag v0.16.2), chỉ có unit test trên Paseo giả. Chưa biết: trên 0.12.0 gửi tin cho agent `closed` có mở lại phiên không; trên ≥0.14 idle cleanup có thật sự phát `agent.closed` cho agent SLP không. (Câu hỏi cũ "phiên mở lại có giữ sandbox của reviewer Codex không" hết ý nghĩa ở rev 5.17: reviewer không có sandbox.) Cho tới khi kiểm, cách chắc là đặt `agents.idleRuntimeCleanup: false` trong `~/.paseo/config.json` trước khi nâng Paseo.
@@ -1121,7 +1113,7 @@ Mọi cạnh khác chiều (Lead → Supervisor, Peer → Lead, QA → Superviso
 
 ### 7.5 Xoay vòng
 
-- Ngưỡng: `lastUsage.contextWindowUsedTokens / contextWindowMaxTokens` ≥ `rotation.contextRatio` (đọc qua SDK `refresh()` sau mỗi turn; S7 đã kiểm). Rev 5.22: mặc định 0.4 (400K trên cửa sổ 1M), trước là 0.6; mọi turn đọc lại cả context, nên context dài làm mọi turn và mọi lần nạp lại cache đắt theo. Provider nào không báo thì dùng `rotation.maxTurns`.
+- Ngưỡng: `lastUsage.contextWindowUsedTokens / contextWindowMaxTokens` ≥ `rotation.contextRatio` (đọc qua SDK `refresh()` sau mỗi turn; S7 đã kiểm). Provider nào không báo thì dùng `rotation.maxTurns`.
 - Khi tới ngưỡng: agent gọi `slp_checkpoint` (việc đang dở, câu hỏi chờ anh, cam kết đã hứa với anh, feature đang theo) → plugin tạo agent mới cùng vai **trong workspace cũ** (Lead dùng lại đúng worktree; Supervisor ở thư mục project), prompt đầu là checkpoint + digest → archive agent cũ (không archive workspace). Router chuyển địa chỉ vai sang agent mới; hàng đợi và nhịp kiểm giữ nguyên. Lời nhắc anh (§6.6) do plugin giữ theo feature nên không mất khi xoay vòng (rev 5.9).
 - Luật vai không phụ thuộc compaction: plugin gắn lúc tạo; quyết định nằm trong state; mỗi lần thức dậy agent đọc lại digest.
 
@@ -1247,7 +1239,7 @@ Rev 5.17: provider `slp-qa` không bắt buộc. Thiếu nó thì Supervisor, Le
   },
   "review": { "task": { "model": null, "thinkingOptionId": null } },
   "mcp": { "allow": { "lead": {}, "supervisor": {} } },
-  "rotation": { "contextRatio": 0.4, "maxTurns": 200 },
+  "rotation": { "contextRatio": 0.6, "maxTurns": 200 },
   "runtime": { "claudePluginDir": null },
   "watch": { "intervalMinutes": 15, "packToolCalls": 10 }
 }

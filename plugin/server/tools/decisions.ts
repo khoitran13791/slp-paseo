@@ -13,6 +13,7 @@ import type { Role } from "../roles";
 import { chosenOption, deriveFeature, surveyPending, taskDef, type FeatureState, type PlanTask, type PremiseState, type SurveyState } from "../store/derive";
 import { defineTool, ToolError } from "./define";
 import { checkRepo, joinRepo } from "./repoWork";
+import { qualify } from "../touch";
 
 const haltedMessage = (feature: string): string => `feature ${feature} is halted: the human changed the goal; start a new feature`;
 const SLUG = z.string().regex(/^[a-z0-9][a-z0-9-]*$/);
@@ -73,7 +74,7 @@ function matchBriefPremises(known: readonly PremiseState[], input: readonly z.in
   }
   return { kept, fresh };
 }
-const Task = z.object({ id: z.string().regex(/^T\d+[a-z]?$/), title: z.string().min(1), outcome: z.string().min(1).optional(), dependsOn: z.array(z.string()).default([]), verifies: z.array(z.string()).default([]), touchSet: z.array(z.string()).default([]), verify: z.string(), model: z.string().optional(), waitsOn: z.array(SLUG).default([]) });
+const Task = z.object({ id: z.string().regex(/^T\d+[a-z]?$/), title: z.string().min(1), outcome: z.string().min(1).optional(), dependsOn: z.array(z.string()).default([]), verifies: z.array(z.string()).default([]), touchSet: z.array(z.string()).default([]), verify: z.string(), model: z.string().optional(), waitsOn: z.array(SLUG).default([]), repo: SLUG.optional() });
 
 function addPremises(ctx: Ctx, who: Identity, feature: string, premises: z.infer<typeof Premise>[], spec?: string, origin?: "brief"): string[] {
   for (const p of premises) if (p.kind === "hypothesis" && !p.verify_by) throw new ToolError(`hypothesis "${p.title}" needs verify_by: a measurement that can fail`);
@@ -81,9 +82,15 @@ function addPremises(ctx: Ctx, who: Identity, feature: string, premises: z.infer
   return premises.map((p) => appendAs(ctx, who, feature, { kind: "premise", idPrefix: p.kind === "decision" ? "D" : "H", data: { ...p, source: p.source === "human" ? "human" : who.role === "lead" ? "lead" : "supervisor", spec, ...(origin ? { origin } : {}) } }).id!);
 }
 
+/** Running features' unfinished touch sets as seen from `project`: every project's features, entries qualified by repo (rev 5.21, spec §6.9). */
 function otherFeatures(ctx: Ctx, project: string, feature: string) {
-  return ctx.stores.features(project).filter((f) => f !== feature).map((slug) => ({ slug, touchSet: [...deriveFeature(slug, ctx.stores.feature(project, slug).all()).tasks.values()].filter((t) => t.status !== "accepted" && t.status !== "dropped").flatMap((t) => t.touchSet) }));
+  return ctx.projects.names().flatMap((p) => ctx.stores.features(p).filter((f) => !(p === project && f === feature)).map((slug) => ({
+    slug: p === project ? slug : `${p}/${slug}`,
+    touchSet: [...deriveFeature(slug, ctx.stores.feature(p, slug).all()).tasks.values()].filter((t) => t.status !== "accepted" && t.status !== "dropped").flatMap((t) => t.touchSet.map((e) => qualify(e, t.repo ?? p, project))),
+  })));
 }
+/** The plan's tasks with touch entries qualified the same way, for checkPlan only; the plan keeps the Lead's entries. */
+const qualified = (tasks: readonly PlanTask[], home: string): PlanTask[] => tasks.map((t) => ({ ...t, touchSet: t.touchSet.map((e) => qualify(e, t.repo ?? home, home)) }));
 
 /** Who answers an item raised by `role`: resolving and answering go down the tree, never up. */
 const parentRoleOf = (role: Role): Role | null => (role === "peer-impl" || role === "peer-review" ? "lead" : role === "lead" || role === "qa" ? "supervisor" : null);
@@ -315,7 +322,7 @@ export function decisionTools(ctx: Ctx): ToolDef[] {
         if (!st.spec?.approved) throw new ToolError("the spec is not approved by the human yet");
         const tasks = a.tasks as PlanTask[];
         const pick = ctx.config.flags.survey ? chosenOption(st) : null;
-        const issues = checkPlan(tasks, { premises: st.premises, others: otherFeatures(ctx, who.project, feature), modelsAllowed: ctx.config.models.allowed, heldBy: heldByOthers(ctx, who.project, feature), feature, waits: waitsOfOthers(ctx, who.project, feature), ...(pick ? { sizeEstimate: { tasks: pick.size.tasks, option: `v${st.chosen!.survey}/${pick.id}`, accepted: new Set(tasks.filter((t) => { const old = st.tasks.get(t.id); return old?.status === "accepted" && JSON.stringify(taskDef(old)) === JSON.stringify(taskDef(t)); }).map((t) => t.id)) } } : {}) });
+        const issues = checkPlan(qualified(tasks, who.project), { premises: st.premises, others: otherFeatures(ctx, who.project, feature), repos: { home: who.project, allowed: st.approvedRepos ?? [] }, modelsAllowed: ctx.config.models.allowed, heldBy: heldByOthers(ctx, who.project, feature), feature, waits: waitsOfOthers(ctx, who.project, feature), ...(pick ? { sizeEstimate: { tasks: pick.size.tasks, option: `v${st.chosen!.survey}/${pick.id}`, accepted: new Set(tasks.filter((t) => { const old = st.tasks.get(t.id); return old?.status === "accepted" && JSON.stringify(taskDef(old)) === JSON.stringify(taskDef(t)); }).map((t) => t.id)) } } : {}) });
         const errors = issues.filter((i) => i.severity === "error");
         if (errors.length) throw new ToolError(`plan rejected:\n${errors.map((i) => `- ${i.code}: ${i.message}`).join("\n")}`);
         // The approved hash must cover what runs, not only the prose (review Codex 2026-10-22): the tasks go into the file.
@@ -344,8 +351,8 @@ export function decisionTools(ctx: Ctx): ToolDef[] {
         const st = deriveFeature(feature, ctx.stores.feature(who.project, feature).all());
         if (st.halted) throw new ToolError(haltedMessage(feature));
         if (!st.plan || st.plan.sha256 !== a.sha256) throw new ToolError(`sha256 does not match the latest plan (${st.plan?.sha256 ?? "none"})`);
-        const tasks = [...st.tasks.values()].map(({ id, title, dependsOn, verifies, touchSet, verify, model, waitsOn }) => ({ id, title, dependsOn, verifies, touchSet, verify, model, waitsOn }));
-        const errors = checkPlan(tasks, { premises: st.premises, others: otherFeatures(ctx, who.project, feature), modelsAllowed: ctx.config.models.allowed, heldBy: heldByOthers(ctx, who.project, feature), feature, waits: waitsOfOthers(ctx, who.project, feature) }).filter((i) => i.severity === "error");
+        const tasks = [...st.tasks.values()].map(({ id, title, dependsOn, verifies, touchSet, verify, model, waitsOn, repo }) => ({ id, title, dependsOn, verifies, touchSet, verify, model, waitsOn, ...(repo ? { repo } : {}) }));
+        const errors = checkPlan(qualified(tasks, who.project), { premises: st.premises, others: otherFeatures(ctx, who.project, feature), repos: { home: who.project, allowed: st.approvedRepos ?? [] }, modelsAllowed: ctx.config.models.allowed, heldBy: heldByOthers(ctx, who.project, feature), feature, waits: waitsOfOthers(ctx, who.project, feature) }).filter((i) => i.severity === "error");
         if (errors.length) throw new ToolError(`plan no longer passes checks:\n${errors.map((i) => `- ${i.message}`).join("\n")}`);
         appendAs(ctx, who, feature, { kind: "plan_approved", data: { sha256: a.sha256 } });
         claimContracts(ctx, who.project, feature, contractsOf(tasks));

@@ -34,7 +34,7 @@ export const holderOf = (queues: Map<string, string[]>, contract: string): strin
 
 const unapproved = (task: string, id: string) => `${task} relies on ${id}, which no approved spec version activated`;
 
-export function checkPlan(tasks: PlanTask[], ctx: { premises: Map<string, PremiseState>; others: Array<{ slug: string; touchSet: string[] }>; modelsAllowed: string[]; heldBy?: Map<string, string>; feature?: string; waits?: Map<string, string[]>; sizeEstimate?: { tasks: number; option: string; accepted?: ReadonlySet<string> } }): PlanIssue[] {
+export function checkPlan(tasks: PlanTask[], ctx: { premises: Map<string, PremiseState>; others: Array<{ slug: string; touchSet: string[] }>; modelsAllowed: string[]; heldBy?: Map<string, string>; feature?: string; waits?: Map<string, string[]>; repos?: { home: string; allowed: readonly string[] }; sizeEstimate?: { tasks: number; option: string; accepted?: ReadonlySet<string> } }): PlanIssue[] {
   const issues: PlanIssue[] = [];
   const err = (code: string, task: string, message: string) => issues.push({ severity: "error", code, task, message });
   const seen = new Set<string>();
@@ -66,6 +66,7 @@ export function checkPlan(tasks: PlanTask[], ctx: { premises: Map<string, Premis
       }
     }
     if (t.model && allowed.length > 0 && !allowed.includes(normalizeModel(t.model))) err("model_not_allowed", t.id, `${t.id} uses model ${t.model}, not in models.allowed (${allowed.join(", ")})`);
+    if (ctx.repos && t.repo && t.repo !== ctx.repos.home && !ctx.repos.allowed.includes(t.repo)) err("repo_not_in_spec", t.id, `${t.id} works in ${t.repo}, which the latest approved spec does not list under repos; add it there (slp_spec repos) and have the spec approved first (rev 5.21)`);
     for (const c of t.touchSet.filter(isContract)) {
       const holder = ctx.heldBy?.get(c);
       if (holder && !(t.waitsOn ?? []).includes(holder)) err("contract_held", t.id, `${t.id} touches ${c}, held by feature ${holder}; add waitsOn: ["${holder}"] or leave the contract to ${holder}`);

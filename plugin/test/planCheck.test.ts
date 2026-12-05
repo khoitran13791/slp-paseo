@@ -94,3 +94,11 @@ describe("touchOverlaps", () => {
     expect(touchOverlaps("src/a/", "src/ab/c.ts")).toBe(false);
   });
 });
+
+describe("repos (rev 5.21)", () => {
+  it("refuses a task in a repo the approved spec does not list, and allows the home repo and the listed ones", () => {
+    const t = (id: string, repo?: string) => ({ id, title: id, dependsOn: [], verifies: [], touchSet: [], verify: "true", ...(repo ? { repo } : {}) });
+    const issues = checkPlan([t("T1"), t("T2", "demo"), t("T3", "api"), t("T4", "web")], { premises: new Map(), others: [], modelsAllowed: [], repos: { home: "demo", allowed: ["api"] } });
+    expect(issues.filter((i) => i.code === "repo_not_in_spec").map((i) => i.task)).toEqual(["T4"]);
+  });
+});

@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { canWrite } from "../server/authority";
-import { refreshDigest } from "../server/context";
+import { featuresTouching, refreshDigest } from "../server/context";
 import { headOf } from "../server/git";
 import { agentWorktrees, repoOrder, sameHeads, setupFor, taskRepo, verifyFor } from "../server/repos";
 import { deriveFeature, taskDef } from "../server/store/derive";
@@ -212,5 +212,60 @@ describe("spec rules for several repos (rev 5.21)", () => {
     const msg = r.paseo.sent.filter((s) => s.agentId === "sup-1").map((s) => s.text).join("\n");
     expect(msg).toContain("Repos: api — verify `test -f README.md` (ship order: demo, api).");
     expect(msg).toContain('Warning: the spec has no "## Repos" section');
+  });
+});
+
+const API_TASKS = [
+  { id: "T1", title: "home side", dependsOn: [], verifies: [], touchSet: ["src.ts"], verify: "test -f src.ts" },
+  { id: "T2", title: "api side", repo: "api", dependsOn: [], verifies: [], touchSet: ["api.ts"], verify: "test -f api.ts" },
+];
+/** A feature "cache" in demo with repo api joined, the multi-repo spec approved, and an approved plan. */
+async function withApiPlan(tasks: Array<Record<string, unknown>> = API_TASKS, over: Record<string, unknown> = {}, opts: { remote?: boolean; spec?: Record<string, unknown> } = {}) {
+  const r = await withApi(over, opts);
+  await r.brief([r.api]);
+  expect((await r.call(r.sup, "slp_spawn", { role: "lead", feature: "cache", prompt: "go" })).isError).toBeFalsy();
+  const lead = r.ctx.identities.byAgent(r.paseo.created[0]!.id)!;
+  const spec = await r.call(lead, "slp_spec", multiArgs(opts.spec));
+  expect(spec.isError, spec.text).toBeFalsy();
+  await r.human("spec ok");
+  expect((await r.call(r.sup, "slp_human_decision", { feature: "cache", decides: "approve_spec", quote: "spec ok" })).isError).toBeFalsy();
+  const plan = await r.call(lead, "slp_plan", { markdown: "# Plan", tasks });
+  expect(plan.isError, plan.text).toBeFalsy();
+  expect((await r.call(r.sup, "slp_approve_plan", { feature: "cache", sha256: deriveFeature("cache", r.events()).plan!.sha256 })).isError).toBeFalsy();
+  const apiWt = deriveFeature("cache", r.events()).repos.get("api")!.worktree;
+  return { ...r, lead, apiWt };
+}
+/** A running feature "other" in project api with one unfinished task touching src/x.ts (its own repo). */
+const otherInApi = (r: { ctx: import("../server/context").Ctx }) =>
+  r.ctx.stores.feature("api", "other").append({ feature: "other", kind: "plan", by_role: "lead", by_agent: "lead-x", data: { version: 1, sha256: "p", path: "/p", tasks: [{ id: "T1", title: "t", dependsOn: [], verifies: [], touchSet: ["src/x.ts"], verify: "true" }] } }, new Date());
+
+describe("plans across repos (rev 5.21)", () => {
+  it("keeps a task's repo through plan approval, and refuses a repo the approved spec does not list", async () => {
+    const r = await withApiPlan();
+    expect(deriveFeature("cache", r.events()).tasks.get("T2")!.repo).toBe("api");
+    const out = await r.call(r.lead, "slp_plan", { markdown: "# Plan v2", tasks: [...API_TASKS, { id: "T3", title: "web", repo: "web", dependsOn: [], verifies: [], touchSet: [], verify: "true" }] });
+    expect(out.text).toMatch(/repo_not_in_spec: T3 works in web/);
+  });
+  it("warns about an overlap with a feature of another home in the same repo, and not across repos", async () => {
+    const r = await withApi();
+    await r.brief([r.api]);
+    otherInApi(r);
+    expect((await r.call(r.sup, "slp_spawn", { role: "lead", feature: "cache", prompt: "go" })).isError).toBeFalsy();
+    const lead = r.ctx.identities.byAgent(r.paseo.created[0]!.id)!;
+    await r.call(lead, "slp_spec", multiArgs());
+    await r.human("ok spec"); await r.call(r.sup, "slp_human_decision", { feature: "cache", decides: "approve_spec", quote: "ok spec" });
+    const plan = await r.call(lead, "slp_plan", { markdown: "# Plan", tasks: [
+      { id: "T1", title: "home", dependsOn: [], verifies: [], touchSet: ["src/x.ts"], verify: "true" },
+      { id: "T2", title: "api", repo: "api", dependsOn: [], verifies: [], touchSet: ["src/x.ts"], verify: "true" },
+    ] });
+    expect(plan.text).toContain("T2 touches api:src/x.ts, also in feature api/other");
+    expect(plan.text).not.toMatch(/T1 touches/);
+  });
+  it("finds the features that touch a committed file in the same repo, whatever their home", async () => {
+    const r = await withApi();
+    await r.brief([r.api]);
+    otherInApi(r);
+    expect(featuresTouching(r.ctx, "demo", "cache", ["src/x.ts"], "api")).toEqual([{ project: "api", slug: "other", files: ["src/x.ts"] }]);
+    expect(featuresTouching(r.ctx, "demo", "cache", ["src/x.ts"])).toEqual([]);
   });
 });

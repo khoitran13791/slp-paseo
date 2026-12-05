@@ -44,8 +44,9 @@ function alertTouchingSupervisors(ctx: Ctx, ident: Identity, commit: string): vo
   try {
     const feature = ident.feature!;
     const commitEv = [...ctx.stores.feature(ident.project, feature).all()].reverse().find((e) => e.kind === "commit" && e.data.hash === commit);
-    for (const other of featuresTouching(ctx, ident.project, feature, (commitEv?.data.files as string[] | undefined) ?? [])) {
-      if (ctx.identities.current("supervisor", ident.project, other.slug)) notify(ctx, supervisorAddress(ident.project, other.slug), `${feature} ${ident.task} committed files in your touch set: ${other.files.join(", ")}. Check with your Lead whether the plans collide.`);
+    const repo = ident.repo ?? ident.project;
+    for (const other of featuresTouching(ctx, ident.project, feature, (commitEv?.data.files as string[] | undefined) ?? [], repo)) {
+      if (ctx.identities.current("supervisor", other.project, other.slug)) notify(ctx, supervisorAddress(other.project, other.slug), `${feature} ${ident.task} committed files in your touch set${other.project !== ident.project ? ` (repo ${repo})` : ""}: ${other.files.join(", ")}. Check with your Lead whether the plans collide.`);
     }
   } catch (error) { ctx.log("touch-set alert failed", error); }
 }

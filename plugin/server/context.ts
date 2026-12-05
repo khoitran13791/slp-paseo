@@ -168,17 +168,17 @@ export function releaseContracts(ctx: Ctx, project: string, feature: string): vo
   for (const [contract, queue] of contractQueues(ctx.stores.project(project).all())) if (queue.includes(feature)) releaseOne(ctx, project, feature, contract);
 }
 
-/** Other running features whose unfinished tasks list any of `files` in their touch sets. */
-export function featuresTouching(ctx: Ctx, project: string, feature: string, files: string[]): Array<{ slug: string; files: string[] }> {
-  const out: Array<{ slug: string; files: string[] }> = [];
-  for (const slug of ctx.stores.features(project)) {
-    if (slug === feature) continue;
-    const events = ctx.stores.feature(project, slug).all();
+/** Other running features whose unfinished tasks in `repo` list any of `files` in their touch sets, in every project (rev 5.21, spec §6.9). */
+export function featuresTouching(ctx: Ctx, project: string, feature: string, files: string[], repo: string = project): Array<{ project: string; slug: string; files: string[] }> {
+  const out: Array<{ project: string; slug: string; files: string[] }> = [];
+  for (const p of ctx.projects.names()) for (const slug of ctx.stores.features(p)) {
+    if (p === project && slug === feature) continue;
+    const events = ctx.stores.feature(p, slug).all();
     const st = deriveFeature(slug, events);
     if (st.halted || events.some((e) => e.kind === "shipped")) continue;
-    const touch = [...st.tasks.values()].filter((t) => t.status !== "accepted" && t.status !== "dropped").flatMap((t) => t.touchSet);
+    const touch = [...st.tasks.values()].filter((t) => t.status !== "accepted" && t.status !== "dropped" && (t.repo ?? p) === repo).flatMap((t) => t.touchSet);
     const hits = files.filter((f) => touch.some((entry) => matchTouch(entry, f)));
-    if (hits.length) out.push({ slug, files: hits });
+    if (hits.length) out.push({ project: p, slug, files: hits });
   }
   return out;
 }

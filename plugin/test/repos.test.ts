@@ -141,6 +141,24 @@ describe("a repo joins the feature (rev 5.21)", () => {
     expect(existsSync(join(String(d.worktree), "dirty.txt"))).toBe(false);
     expect(existsSync(join(String(d.worktree), "README.md"))).toBe(true);
   });
+  it("joins with a warning when the repo's fetch fails, starting from the remote branch it already has (cross-check)", async () => {
+    const r = await withApi();
+    sh(r.api, "git", ["fetch", "-q", "origin"]);
+    sh(r.api, "git", ["remote", "set-url", "origin", join(r.home, "gone.git")]);
+    const out = await r.brief([r.api]);
+    expect(out.isError, out.text).toBeFalsy();
+    const d = r.joins()[0]!.data;
+    expect(String(d.warning)).toMatch(/fetch from origin failed/);
+    expect(d).toMatchObject({ baseBranch: "origin/main", local: false });
+  });
+  it("refuses a submodule as an extra repo, like the home repo (cross-check)", async () => {
+    const r = await withApi();
+    const sub = initRepo("sub"); const parent = initRepo("parent");
+    sh(parent, "git", ["-c", "protocol.file.allow=always", "submodule", "add", "-q", sub, "lib"]);
+    sh(parent, "git", ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "add lib"]);
+    expect((await r.brief([join(parent, "lib")])).text).toMatch(/submodule/);
+    expect(r.joins()).toHaveLength(0);
+  });
   it("names the joined repos in the Lead's kickoff, survey kickoff included, and tells a live Lead about a later join", async () => {
     const r = await withApi();
     await r.brief([r.api], { request: "make the desktop show X", goal: "X visible" });

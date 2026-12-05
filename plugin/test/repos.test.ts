@@ -11,9 +11,9 @@ import { finalReviewMissing } from "../server/finalReview";
 import { latestQaResult } from "../server/qa";
 import { onTurnEnded } from "../server/hooks";
 import { qualify } from "../server/touch";
-import { headsOf } from "../server/tools/repoWork";
+import { expandHome, headsOf } from "../server/tools/repoWork";
 import { finalizeReview, processReportFor } from "../server/tools/work";
-import { EXAMPLES, bound, dropAll, initRepo, ready, sh, tmpDir } from "./helpers";
+import { EXAMPLES, bound, dropAll, initRepo, ready, sh, tmpDir, withLeadAndPlan } from "./helpers";
 
 let seq = 0;
 const ev = (kind: SlpEvent["kind"], data: Record<string, unknown> = {}, extra: Partial<SlpEvent> = {}): SlpEvent =>
@@ -639,5 +639,63 @@ describe("slp_ship across repos (rev 5.21)", () => {
     await r.call(r.sup, "slp_ship", { feature: "cache", quote: "ok ship" });
     await r.ctx.router.flush();
     expect(r.paseo.sent.some((s) => s.agentId === "lead-of-api" && s.text.includes("call slp_merge_main and re-run acceptance"))).toBe(true);
+  });
+});
+
+describe("final review fixes (rev 5.21)", () => {
+  it("does not compare contracts across projects: they stay per home project", async () => {
+    const r = await withLeadAndPlan();
+    r.ctx.projects.register(initRepo("api"));
+    r.ctx.stores.feature("api", "other").append({ feature: "other", kind: "plan", by_role: "lead", by_agent: "lead-x", data: { version: 1, sha256: "p", path: "/p", tasks: [
+      { id: "T1", title: "t", dependsOn: [], verifies: [], touchSet: ["contract:api"], verify: "true" }] } }, new Date());
+    const plan = await r.call(r.lead, "slp_plan", { markdown: "# Plan v2", tasks: [{ id: "T1", title: "t", dependsOn: [], verifies: [], touchSet: ["contract:api"], verify: "true" }] });
+    expect(plan.isError, plan.text).toBeFalsy();
+    expect(plan.text).not.toContain("also in feature");
+  });
+  it("tells the Lead of another project's feature that joined this repo when a one-repo feature ships", async () => {
+    const r = await withLeadAndPlan(undefined, undefined, { flags: { qa: false } });
+    dropAll(r);
+    r.ctx.config.ship.openPr = false;
+    r.ctx.projects.register(initRepo("api"));
+    r.ctx.stores.feature("api", "f2").append({ feature: "f2", kind: "repo_join", by_role: "plugin", by_agent: null, data: { repo: "demo", path: r.repo, worktree: "/w/demo", branch: "feat/f2", baseBranch: "origin/main", local: false } }, new Date());
+    bound(r.ctx, { role: "lead", project: "api", feature: "f2", task: null, reviewCommit: null, parentAgentId: null }, "lead-f2");
+    const pkg = await r.call(r.sup, "slp_ship_package", { feature: "cache", summary: "s" });
+    expect(pkg.isError, pkg.text).toBeFalsy();
+    await r.human("ship đi");
+    const out = await r.call(r.sup, "slp_ship", { feature: "cache", quote: "ship đi" });
+    expect(out.isError, out.text).toBeFalsy();
+    await r.ctx.router.flush();
+    const told = r.paseo.sent.filter((s) => s.agentId === "lead-f2");
+    expect(told).toHaveLength(1);
+    expect(told[0]!.text).toContain('slp_merge_main {repo: "demo"}');
+  });
+  it("does not say pushed-without-PR after a partial push of several repos, and does once every repo is pushed", () => {
+    const pkg = ev("ship_package", { commit: "h", plan: { push: true, pr: true }, heads: { home: "h", api: "a" }, repos: [{ repo: "api", head: "a", changed: true, push: true, pr: true }] });
+    const pushed = (repo: string, commit: string) => ev("pushed", { repo, commit, branch: "feat/f", remote: "origin" });
+    expect(deriveFeature("f", [pkg, pushed("home", "h")]).pushedNotShipped).toBeNull();
+    expect(deriveFeature("f", [pkg, pushed("api", "a")]).pushedNotShipped).toBeNull();
+    expect(deriveFeature("f", [pkg, pushed("home", "h"), pushed("api", "a")]).pushedNotShipped).toMatchObject({ commit: "a" });
+    const one = ev("ship_package", { commit: "h", plan: { push: true, pr: true } });
+    expect(deriveFeature("f", [one, ev("pushed", { commit: "h", remote: "origin", branch: "feat/f" })]).pushedNotShipped).toMatchObject({ commit: "h" });
+  });
+  it("refuses a QA base worktree for a run that started before a repo joined, and leaves no base worktree", async () => {
+    const r = await withApiPlan(); dropAll(r);
+    expect((await r.call(r.sup, "slp_qa", { feature: "cache" })).isError).toBeFalsy();
+    const qa = r.ctx.identities.byAgent(r.paseo.created.at(-1)!.id)!;
+    const web = initRepo("web");
+    expect((await r.brief([r.api, web])).isError).toBeFalsy();
+    const out = await r.call(qa, "slp_qa_base", {});
+    expect(out.isError).toBe(true);
+    expect(out.text).toMatch(/predates the join of web[\s\S]*new slp_qa round/);
+    expect(r.events().filter((e) => e.kind === "ops" && e.data.type === "qa_base")).toHaveLength(0);
+  });
+  it("names a repo by project name or absolute path; a relative path is refused, and ~/ expands to the home folder", async () => {
+    const r = await withApi();
+    const out = await r.brief(["../elsewhere"]);
+    expect(out.isError).toBe(true);
+    expect(out.text).toContain('SLP: name a repo by its project name or by the absolute path of its main checkout (got "../elsewhere")');
+    expect(expandHome("~/x/y")).toBe(join(process.env.HOME ?? "", "x/y"));
+    expect(expandHome("rel/x")).toBe("rel/x");
+    expect(expandHome("/abs")).toBe("/abs");
   });
 });

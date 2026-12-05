@@ -109,7 +109,7 @@ A feature may change more than one repo, for example a desktop app and the web a
 - Each plan task works in one repo. Its Peer, review and merge run there, with that repo's setup. `limits.maxWriters` counts per repo.
 - The final review and QA get a worktree of every repo at its head, and count only while no repo moves.
 - One ship package verifies every changed repo. `slp_ship` pushes and opens a PR per repo (each PR names the other branches under "Same feature"); a repo without changes is skipped. Called again, it does only what is missing.
-- Features homed in a shipped repo are told to run `slp_merge_main` after you merge.
+- Features homed in a shipped repo, or that joined one, are told to run `slp_merge_main` after you merge.
 
 SLP's records stay in the home repo's `~/.slp/<project>/`; worktrees of an extra repo live in `~/.slp-worktrees/<its project name>/`.
 

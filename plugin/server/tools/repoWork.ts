@@ -1,8 +1,13 @@
+import { homedir } from "node:os";
+import { isAbsolute, join } from "node:path";
 import { appendPlugin, leadAddress, notify, type Ctx } from "../context";
 import { addWorktree, git, headOf, resolveBaseBranch } from "../git";
 import { joinNotice, worktreePath } from "../repos";
 import { deriveFeature, type FeatureState, type RepoJoin } from "../store/derive";
 import { ToolError } from "./define";
+
+/** A leading `~/` is the home folder; nothing else is expanded. */
+export const expandHome = (input: string): string => (input === "~" || input.startsWith("~/") ? join(homedir(), input.slice(1)) : input);
 
 const joinedRepo = (ctx: Ctx, project: string, feature: string, name: string): RepoJoin | undefined =>
   deriveFeature(feature, ctx.stores.feature(project, feature).all()).repos.get(name);
@@ -16,8 +21,11 @@ export function checkRepo(ctx: Ctx, project: string, feature: string, input: str
   let reg: { name: string; repo: string };
   try {
     const known = ctx.projects.get(input);
-    reg = known ? { name: input, repo: known.repo } : ctx.projects.register(input);
+    const path = expandHome(input);
+    if (!known && !isAbsolute(path)) throw new ToolError(`SLP: name a repo by its project name or by the absolute path of its main checkout (got "${input}")`);
+    reg = known ? { name: input, repo: known.repo } : ctx.projects.register(path);
   } catch (error) {
+    if (error instanceof ToolError) throw error;
     // ProjectRegistry's texts speak of starting the Supervisor in the repo; say which extra repo and feature this is about.
     const message = error instanceof Error ? error.message : String(error);
     throw new ToolError(`SLP: cannot take on ${input} as a repo of ${feature}: ${message.replace(/^SLP: /, "")}`);

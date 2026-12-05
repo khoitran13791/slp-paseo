@@ -259,7 +259,12 @@ export function deriveFeature(slug: string, events: readonly SlpEvent[]): Featur
   if (lastPkg && !events.some((e) => e.kind === "shipped" && e.seq > lastPkg.seq)) {
     // Pushed already: the human approved; what is missing is the PR, not their word (rev 5.14, H-4).
     const pushed = [...events].reverse().find((e) => e.kind === "pushed" && e.seq > lastPkg.seq);
-    if (pushed) st.pushedNotShipped = { commit: String(pushed.data.commit), remote: String(pushed.data.remote), branch: String(pushed.data.branch), ts: pushed.ts };
+    // Several repos (rev 5.21): "pushed, no PR yet" holds only once every repo that is to be pushed has been; after a partial push the retry still pushes.
+    const extras = Array.isArray(lastPkg.data.repos) ? (lastPkg.data.repos as Array<{ repo: string; changed?: boolean; push?: boolean }>) : null;
+    const pushedRepos = new Set(events.filter((e) => e.kind === "pushed" && e.seq > lastPkg.seq).map((e) => String(e.data.repo ?? "")));
+    const homePending = (lastPkg.data.plan as { push?: boolean } | undefined)?.push === true && ![...pushedRepos].some((r) => !extras?.some((x) => x.repo === r));
+    const partial = extras !== null && (homePending || extras.some((x) => x.changed && x.push && !pushedRepos.has(x.repo)));
+    if (pushed && !partial) st.pushedNotShipped = { commit: String(pushed.data.commit), remote: String(pushed.data.remote), branch: String(pushed.data.branch), ts: pushed.ts };
     else st.waitingOnHuman.push(`approve ship ${String(lastPkg.data.commit).slice(0, 7)}`);
   }
   return st;

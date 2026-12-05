@@ -305,11 +305,13 @@ async function spawnFinalReview(ctx: Ctx, who: Identity, feature: string, st: Fe
   const mergeBase = git(repo, ["merge-base", head, featureBase(ctx, who.project, feature)]).stdout.trim();
   const previous = [...events].reverse().find((e) => e.kind === "review" && e.data.task === FINAL && e.data.commit !== head);
   const extras = heads ? await makeRepoWorktrees(ctx, who.project, feature, st, heads, "review-final") : [];
-  const prompt = finalReviewBrief({
+  let prompt: string;
+  // The worktrees just made go again if anything before the reviewer starts throws (a failing merge-base included).
+  try { prompt = finalReviewBrief({
     feature, commit: head, mergeBase, previous: previous ? String(previous.data.commit) : null, specPath: st.spec!.path, planPath: st.plan!.path,
     tasks: [...st.tasks.values()].map((t) => ({ id: t.id, title: t.title, status: t.status })), verify: st.approvedVerify ?? [], leadBrief, earlier: earlierReviews(events, FINAL, head),
     repos: extras.map((x) => { const rj = st.repos.get(x.repo)!; return { repo: x.repo, worktree: x.worktree, commit: x.commit, mergeBase: git(rj.path, ["merge-base", x.commit, rj.baseBranch]).stdout.trim(), verify: st.repoVerify.get(x.repo)?.verify ?? [] }; }),
-  });
+  }); } catch (error) { removeRepoWorktrees(ctx, extras); throw error; }
   const branch = `slp/${feature}/review-final-${head.slice(0, 7)}-${randomUUID().slice(0, 8)}`;
   let agentId: string;
   try { ({ agentId } = await createAgent(ctx, "peer-review", { project: who.project, feature, task: FINAL, placement: { kind: "worktree", branch, base: head }, reviewCommit: head, parent: who.agentId, title: `[Review final] ${feature}`, prompt, setup: st.approvedSetup })); }
@@ -322,9 +324,9 @@ async function spawnFinalReview(ctx: Ctx, who: Identity, feature: string, st: Fe
 }
 
 /** Rev 5.21 (spec §6.9 "Sau ship"): Leads of other features whose home is a shipped repo, or that a shipped repo joined. */
-function notifyAfterShip(ctx: Ctx, project: string, feature: string, shippedRepos: readonly string[]): void {
+function notifyAfterShip(ctx: Ctx, project: string, feature: string, shippedRepos: readonly string[], otherProjectsOnly = false): void {
   for (const p of ctx.projects.names()) for (const other of ctx.stores.features(p)) {
-    if ((p === project && other === feature) || !ctx.identities.current("lead", p, other)) continue;
+    if ((p === project && (other === feature || otherProjectsOnly)) || !ctx.identities.current("lead", p, other)) continue;
     const ost = deriveFeature(other, ctx.stores.feature(p, other).all());
     const touched = shippedRepos.filter((r) => r === p || ost.repos.has(r));
     if (!touched.length) continue;
@@ -773,6 +775,8 @@ export function workTools(ctx: Ctx): ToolDef[] {
           notify(ctx, leadAddress(who.project, other), `Feature ${feature} shipped${where}. After ${merger} it, call slp_merge_main and re-run acceptance.`);
           if (ctx.identities.current("supervisor", who.project, other)) notify(ctx, supervisorAddress(who.project, other), `Feature ${feature} shipped${where}; your Lead will merge main after ${merger} it.`);
         }
+        // Rev 5.21: Leads of other projects' features that joined this repo are told too (spec §6.9 "Sau ship").
+        notifyAfterShip(ctx, who.project, feature, [who.project], true);
         if (pr) return `Shipped: ${pr}. The human merges.`;
         if (withoutPr) return `Shipped without a PR, as the human decided: ${branch} @ ${head.slice(0, 7)} is on ${remote}. The human merges it.`;
         if (prError) return `Pushed ${branch} @ ${head.slice(0, 7)} to ${remote}, but gh pr create failed: ${prError}. Shipped without a PR (ship.openPr is "auto"): tell the human to open the PR by hand.`;

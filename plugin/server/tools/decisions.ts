@@ -86,7 +86,7 @@ function addPremises(ctx: Ctx, who: Identity, feature: string, premises: z.infer
 function otherFeatures(ctx: Ctx, project: string, feature: string) {
   return ctx.projects.names().flatMap((p) => ctx.stores.features(p).filter((f) => !(p === project && f === feature)).map((slug) => ({
     slug: p === project ? slug : `${p}/${slug}`,
-    touchSet: [...deriveFeature(slug, ctx.stores.feature(p, slug).all()).tasks.values()].filter((t) => t.status !== "accepted" && t.status !== "dropped").flatMap((t) => t.touchSet.map((e) => qualify(e, t.repo ?? p, project))),
+    touchSet: [...deriveFeature(slug, ctx.stores.feature(p, slug).all()).tasks.values()].filter((t) => t.status !== "accepted" && t.status !== "dropped").flatMap((t) => t.touchSet.filter((e) => p === project || !e.startsWith("contract:")).map((e) => qualify(e, t.repo ?? p, project))),
   })));
 }
 /** The plan's tasks with touch entries qualified the same way, for checkPlan only; the plan keeps the Lead's entries. */

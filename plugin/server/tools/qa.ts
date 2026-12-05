@@ -148,6 +148,9 @@ export function qaTools(ctx: Ctx): ToolDef[] {
         const st = deriveFeature(feature, events);
         let extraBases: AgentWorktree[] = [];
         if (st.repos.size) {
+          const heads = run.data.heads as Record<string, string> | undefined;
+          const late = [...st.repos.keys()].filter((name) => !heads?.[name]);
+          if (late.length) { if (removeWorktree(repo, path)) deleteBranch(repo, branch); throw new ToolError(`this QA run predates the join of ${late.join(", ")}: it has no head there, so no base worktree can be made. The Supervisor needs a new slp_qa round.`); }
           try { extraBases = await makeRepoWorktrees(ctx, who.project, feature, st, run.data.heads as Record<string, string>, `qa-base-${String(run.data.round)}`, true); }
           catch (error) { if (removeWorktree(repo, path)) deleteBranch(repo, branch); throw error; }
         }

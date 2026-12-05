@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { z } from "zod";
-import { worktreePath } from "../repos";
+import { setupFor, taskRepo, worktreePath } from "../repos";
 import { appendAs, appendPlugin, claimContracts, humanMessagesFor, leadAddress, notify, refreshDigest, releaseContracts, repoOf, requireFeature, routeFrom, supervisorAddress, syncHumanMessages, type CreateOptions, type Ctx } from "../context";
 import { processReport, runSetup, verifyFeature, type PipelineDeps, type ReportOutcome } from "../evidence";
 import { addWorktree, type BaseBranch, changedFiles, deleteBranch, diffStat, git, hasRemote, headOf, hooksDir, isProtectedPath, isSensitivePath, mergeNoHooks, pushNoHooks, removeWorktree, resolveBaseBranch, startMerge, unsafeGitDrivers } from "../git";
@@ -93,30 +93,32 @@ async function projectIdOf(ctx: Ctx, repo: string): Promise<string | null> {
   }
 }
 
-export async function createAgent(ctx: Ctx, role: Role, o: { project: string; feature: string | null; task: string | null; placement: Placement; reviewCommit?: string | null; parent: string | null; title: string; prompt: string; model?: string; thinking?: string; deferPrompt?: boolean; setup?: string | null; beforeStart?: () => void }): Promise<{ agentId: string; ident: Identity }> {
+export async function createAgent(ctx: Ctx, role: Role, o: { project: string; feature: string | null; task: string | null; placement: Placement; reviewCommit?: string | null; parent: string | null; title: string; prompt: string; model?: string; thinking?: string; deferPrompt?: boolean; setup?: string | null; repo?: string | null; beforeStart?: () => void }): Promise<{ agentId: string; ident: Identity }> {
   try { await ctx.refreshSetup(); } catch (error) { throw new ToolError(error instanceof Error ? error.message : String(error)); }
   if (ctx.setup().missing.includes(role)) throw new ToolError(missingProviderError(role));
   const profile = ctx.setup().profile[role] ?? {};
   const model = o.model ?? profile.model;
   if (!model) throw new ToolError(missingProfileError(role));
-  const minted = ctx.identities.mint({ role, project: o.project, feature: o.feature, task: o.task, reviewCommit: o.reviewCommit ?? null, parentAgentId: o.parent });
+  // Rev 5.21 (spec §6.9): an agent of a task in an extra repo works there; the feature, its store and its messages stay in o.project.
+  const repoName = o.repo ?? o.project;
+  const minted = ctx.identities.mint({ role, project: o.project, feature: o.feature, task: o.task, reviewCommit: o.reviewCommit ?? null, parentAgentId: o.parent, ...(o.repo ? { repo: o.repo } : {}) });
   const opts: CreateOptions = {
     config: { provider: providerString(role, model), ...((o.thinking ?? profile.thinkingOptionId) ? { thinkingOptionId: o.thinking ?? profile.thinkingOptionId } : {}), ...(profile.featureValues ? { featureValues: profile.featureValues } : {}) },
     ...(o.parent ? { parent: o.parent } : {}), title: o.title, env: { SLP_TOKEN: minted.token },
     ...(o.deferPrompt ? {} : { prompt: o.prompt, clientMessageId: ctx.router.issue() }),
   };
   const p = o.placement;
-  const repo = repoOf(ctx, o.project);
+  const repo = repoOf(ctx, repoName);
   if (p.kind !== "dir") {
     const drivers = unsafeGitDrivers(p.kind === "workspace" && p.worktree ? p.worktree : repo);
-    if (drivers.length) { ctx.identities.retire(minted.tokenHash); throw new ToolError(`SLP will not run agents in ${o.project}: its git config runs commands on add/status/merge/diff that a Peer could change (${drivers.join("; ")}). Remove them, or keep this repo out of SLP.`); }
+    if (drivers.length) { ctx.identities.retire(minted.tokenHash); throw new ToolError(`SLP will not run agents in ${repoName}: its git config runs commands on add/status/merge/diff that a Peer could change (${drivers.join("; ")}). Remove them, or keep this repo out of SLP.`); }
   }
   let made: { path: string; branch: string } | null = null;
   let agent: { id: string; workspaceId?: string | null };
   try {
     if (p.kind === "worktree") {
       // An explicit workspace wins over `parent` for placement (create-agent/intent.ts resolvePlacement), and `parent` still nests the agent.
-      const path = worktreePath(ctx, o.project, p.branch);
+      const path = worktreePath(ctx, repoName, p.branch);
       addWorktree(repo, path, p.branch, p.base);
       made = { path, branch: p.branch }; // only now is there something this call owns and must roll back
       // Dependencies first, inside the runner: the agent must find them installed, and a failure rolls this worktree back (spec §7 rev 5.13).
@@ -146,8 +148,12 @@ export async function createAgent(ctx: Ctx, role: Role, o: { project: string; fe
   return { agentId: agent.id, ident: ctx.identities.byToken(minted.token)! };
 }
 
-function activeWriters(ctx: Ctx, project: string): Identity[] {
-  return ctx.identities.active(project).filter((i) => i.role === "peer-impl" && i.agentId);
+/** The main checkout of the repo an identity works in (rev 5.21): its `repo`, else its project's. */
+export const identRepo = (ctx: Ctx, i: Identity): string => repoOf(ctx, i.repo ?? i.project);
+
+/** Peer-impls running in `repo`, whatever feature or home they belong to (rev 5.21, spec §6.9). */
+function activeWriters(ctx: Ctx, repo: string): Identity[] {
+  return ctx.projects.names().flatMap((p) => ctx.identities.active(p)).filter((i) => i.role === "peer-impl" && i.agentId && (i.repo ?? i.project) === repo);
 }
 
 /** Retires the identity, archives the agent and its directory workspace, and removes a Peer's, reviewer's or QA's SLP worktree (a Peer's branch stays). */
@@ -170,9 +176,8 @@ export async function retireAgent(ctx: Ctx, i: Identity, repo: string): Promise<
 }
 
 async function retireTaskAgents(ctx: Ctx, project: string, feature: string, task: string): Promise<void> {
-  const repo = repoOf(ctx, project);
   for (const i of ctx.identities.active(project).filter((x) => x.feature === feature && x.task === task && (x.role === "peer-impl" || x.role === "peer-review"))) {
-    await retireAgent(ctx, i, repo);
+    await retireAgent(ctx, i, identRepo(ctx, i));
   }
 }
 
@@ -306,6 +311,13 @@ export function workTools(ctx: Ctx): ToolDef[] {
         }
         const task = st.tasks.get(a.task ?? "");
         if (!task) throw new ToolError(`unknown task ${a.task}`);
+        // Rev 5.21 (spec §6.9 "Chạy task"): the task's repo; an extra repo works off the Lead's feat/<slug> worktree there.
+        const repoName = taskRepo(task, who.project);
+        const rj = repoName === who.project ? undefined : st.repos.get(repoName);
+        if (repoName !== who.project && !rj) throw new ToolError(`${task.id} works in ${repoName}, which has not joined ${feature}`);
+        const taskRepoPath = rj ? rj.path : repo;
+        const others = st.repos.size ? [{ repo: who.project, worktree: who.worktree ?? "" }, ...[...st.repos.values()].map((j) => ({ repo: j.repo, worktree: j.worktree }))].filter((x) => x.repo !== repoName) : [];
+        const briefRepos = others.length ? { task: repoName, others } : undefined;
         if (a.role === "peer-impl") {
           // A Peer that died leaves its task assigned; a new Peer takes it over in the same workspace (review Codex 2026-10-22).
           const lost = (task.status === "assigned" || task.status === "reported") && !(task.agentId && ctx.identities.byAgent(task.agentId));
@@ -317,34 +329,34 @@ export function workTools(ctx: Ctx): ToolDef[] {
           const queues = contractQueues(ctx.stores.project(who.project).all());
           const held = task.touchSet.filter((e) => isContract(e) && holderOf(queues, e) !== feature);
           if (held.length) throw new ToolError(`${task.id} touches ${held.map((c) => `${c} (held by ${holderOf(queues, c)})`).join(", ")}; it can start when that feature ships or stops`);
-          if (activeWriters(ctx, who.project).length >= ctx.config.limits.maxWriters) throw new ToolError(`project writer cap reached (${ctx.config.limits.maxWriters}); retry after a task is accepted`);
+          if (activeWriters(ctx, repoName).length >= ctx.config.limits.maxWriters) throw new ToolError(repoName === who.project ? `project writer cap reached (${ctx.config.limits.maxWriters}); retry after a task is accepted` : `writer cap of repo ${repoName} reached (${ctx.config.limits.maxWriters}); retry after a task is accepted`);
           const model = task.model ?? a.model ?? ctx.setup().profile["peer-impl"]?.model;
           if (model && ctx.config.models.allowed.length && !ctx.config.models.allowed.map(normalizeModel).includes(normalizeModel(model))) throw new ToolError(`model ${model} is not in models.allowed`);
           if (lost) {
             const previous = ctx.identities.last("peer-impl", who.project, feature, task.id);
             if (!previous?.workspaceId) throw new ToolError(`the Peer of ${task.id} is gone and its workspace is unknown; slp_release ${task.id} to start it over`);
-            const takeoverPrompt = `${taskBrief(feature, task, st.premises, a.prompt)}\n\n## You take over\nThe previous Peer on ${task.id} stopped. Its work in this worktree is kept, committed and uncommitted: read git status and git log first, then continue.`;
-            const { agentId, ident } = await createAgent(ctx, "peer-impl", { project: who.project, feature, task: task.id, placement: { kind: "workspace", workspaceId: previous.workspaceId, worktree: previous.worktree }, parent: who.agentId, title: `[Peer ${task.id}] ${feature}`, prompt: takeoverPrompt, model });
+            const takeoverPrompt = `${taskBrief(feature, task, st.premises, a.prompt, briefRepos)}\n\n## You take over\nThe previous Peer on ${task.id} stopped. Its work in this worktree is kept, committed and uncommitted: read git status and git log first, then continue.`;
+            const { agentId, ident } = await createAgent(ctx, "peer-impl", { project: who.project, feature, task: task.id, placement: { kind: "workspace", workspaceId: previous.workspaceId, worktree: previous.worktree }, parent: who.agentId, title: `[Peer ${task.id}] ${feature}`, prompt: takeoverPrompt, model, repo: rj ? repoName : null });
             appendAs(ctx, who, feature, { kind: "assign", data: { task: task.id, agentId, worktree: ident.worktree, branch: ident.branch, base: task.base, attempt: task.attempt, model: model ?? null, takeover: true } });
             return `Peer-impl ${agentId} took over ${task.id} in ${ident.worktree}.`;
           }
           const attempt = task.attempt + 1;
-          const prompt = taskBrief(feature, task, st.premises, a.prompt);
-          const { agentId, ident } = await createAgent(ctx, "peer-impl", { project: who.project, feature, task: task.id, placement: { kind: "worktree", branch: `slp/${feature}/${task.id}-${attempt}`, base: who.branch ?? `feat/${feature}` }, parent: who.agentId, title: `[Peer ${task.id}] ${feature}`, prompt, model, deferPrompt: a.merge_base === true, setup: st.approvedSetup });
+          const prompt = taskBrief(feature, task, st.premises, a.prompt, briefRepos);
+          const { agentId, ident } = await createAgent(ctx, "peer-impl", { project: who.project, feature, task: task.id, placement: { kind: "worktree", branch: `slp/${feature}/${task.id}-${attempt}`, base: rj ? rj.branch : (who.branch ?? `feat/${feature}`) }, parent: who.agentId, title: `[Peer ${task.id}] ${feature}`, prompt, model, deferPrompt: a.merge_base === true, setup: setupFor(st, who.project, repoName), repo: rj ? repoName : null });
           const base = headOf(ident.worktree!);
           appendAs(ctx, who, feature, { kind: "assign", data: { task: task.id, agentId, worktree: ident.worktree, branch: ident.branch, base, attempt, model: model ?? null, mergeBase: a.merge_base === true } });
           if (a.merge_base) {
             let mergeFrom = "the base branch";
             try {
-              mergeFrom = featureBase(ctx, who.project, feature);
-              git(repo, ["fetch", "--quiet", ctx.config.ship.remote], true); // network git runs in the human's checkout (T9 pushNoHooks)
+              mergeFrom = rj ? rj.baseBranch : featureBase(ctx, who.project, feature);
+              git(taskRepoPath, ["fetch", "--quiet", ctx.config.ship.remote], true); // network git runs in the human's checkout (T9 pushNoHooks)
               const conflicts = startMerge(ident.worktree!, mergeFrom);
               const note = conflicts.length ? `Resolve the conflict markers in: ${conflicts.join(", ")}.` : "It merged without conflicts; check that the result builds and passes.";
               await ctx.paseo().agents.ref(agentId).send(`${prompt}\n\n## Merge in progress\nThe plugin started merging ${mergeFrom} into your branch. ${note} Do not run git; slp_report when done and the plugin records the merge commit.`, { messageId: ctx.router.issue() });
             } catch (error) {
               // The Peer never got its brief: stop it and return the task, so it is not left assigned to an agent that waits for nothing.
               const message = error instanceof Error ? error.message : String(error);
-              await retireAgent(ctx, ident, repo);
+              await retireAgent(ctx, ident, taskRepoPath);
               appendAs(ctx, who, feature, { kind: "release", data: { task: task.id, outcome: "returned", reason: `merge_base setup failed: ${message}` } });
               throw new ToolError(`merging ${mergeFrom} into the new worktree failed: ${message}`);
             }
@@ -356,7 +368,7 @@ export function workTools(ctx: Ctx): ToolDef[] {
         const branch = `slp/${feature}/review-${task.id}-${task.lastCommit.slice(0, 7)}-${randomUUID().slice(0, 8)}`;
         // Rev 5.19: review.task sets a lighter model or thinking for a task's reviewer; the final review keeps the profile's.
         const light = ctx.config.review.task;
-        const { agentId } = await createAgent(ctx, "peer-review", { project: who.project, feature, task: task.id, placement: { kind: "worktree", branch, base: task.lastCommit }, reviewCommit: task.lastCommit, parent: who.agentId, title: `[Review ${task.id}] ${feature}`, prompt: reviewBrief(feature, task, task.lastCommit, a.prompt, earlierReviews(ctx.stores.feature(who.project, feature).all(), task.id, task.lastCommit)), setup: st.approvedSetup, ...(light.model ? { model: light.model } : {}), ...(light.thinkingOptionId ? { thinking: light.thinkingOptionId } : {}) });
+        const { agentId } = await createAgent(ctx, "peer-review", { project: who.project, feature, task: task.id, placement: { kind: "worktree", branch, base: task.lastCommit }, reviewCommit: task.lastCommit, parent: who.agentId, title: `[Review ${task.id}] ${feature}`, prompt: reviewBrief(feature, task, task.lastCommit, a.prompt, earlierReviews(ctx.stores.feature(who.project, feature).all(), task.id, task.lastCommit)), setup: setupFor(st, who.project, repoName), repo: rj ? repoName : null, ...(light.model ? { model: light.model } : {}), ...(light.thinkingOptionId ? { thinking: light.thinkingOptionId } : {}) });
         return `Reviewer ${agentId} started on ${task.lastCommit.slice(0, 7)}.`;
       }),
     }),
@@ -406,10 +418,13 @@ export function workTools(ctx: Ctx): ToolDef[] {
           const pending = changedFiles(t.worktree).filter((f) => !isSensitivePath(f) && !isProtectedPath(f, hookDir));
           if (pending.length) throw new ToolError(`${a.task} has uncommitted changes (${pending.slice(0, 5).join(", ")}); accepting would archive them. Wait until the plugin commits the Peer's latest report, or ask the Peer to slp_report.`);
         }
+        // Rev 5.21 (spec §6.9): a task of an extra repo merges into the Lead's feat/<slug> worktree there.
+        const rj = t.repo && t.repo !== who.project ? st.repos.get(t.repo) : undefined;
+        if (t.repo && t.repo !== who.project && !rj) throw new ToolError(`${a.task} works in ${t.repo}, which has not joined ${who.feature}`);
         // Merge the commit that was verified and reviewed, not the branch tip: a challenge commit may sit on top (review Codex 2026-10-22).
-        const merged = mergeNoHooks(who.worktree!, t.lastCommit, `Merge ${t.id}: ${t.title}`);
+        const merged = mergeNoHooks(rj ? rj.worktree : who.worktree!, t.lastCommit, `Merge ${t.id}: ${t.title}`);
         if (!merged.ok) throw new ToolError(`merge conflict in: ${merged.conflicts.join(", ")}. Plan a resolve task (slp_spawn with merge_base for conflicts with the base branch).`);
-        appendPlugin(ctx, who.project, who.feature!, { kind: "merge", data: { task: t.id, source: t.branch, commit: t.lastCommit, target: who.branch, hash: merged.hash } });
+        appendPlugin(ctx, who.project, who.feature!, { kind: "merge", data: { task: t.id, source: t.branch, commit: t.lastCommit, target: rj ? rj.branch : who.branch, hash: merged.hash, ...(rj ? { repo: rj.repo } : {}) } });
         appendAs(ctx, who, who.feature!, { kind: "release", data: { task: t.id, outcome: "accepted", commit: t.lastCommit, def: taskDef(t) } });
         await retireTaskAgents(ctx, who.project, who.feature!, t.id);
         return `${t.id} accepted and merged (${merged.hash.slice(0, 7)}).`;
@@ -426,18 +441,22 @@ export function workTools(ctx: Ctx): ToolDef[] {
       },
     }),
     defineTool({
-      name: "slp_merge_main", description: "Merge the base branch into the feature branch (hooks off). Conflicts are reported, not resolved.",
+      name: "slp_merge_main", description: "Merge the base branch into the feature branch (hooks off). Conflicts are reported, not resolved. Rev 5.21: repo names an extra repo of the feature (default: the home repo).",
       roles: ["lead"],
-      input: z.object({}),
-      run(who) {
+      input: z.object({ repo: z.string().optional() }),
+      run(who, a) {
         const repo = repoOf(ctx, who.project);
-        if (stateOf(ctx, who.project, who.feature!).halted) throw new ToolError(`${who.feature} is halted: the human changed the goal`);
-        const base = featureBase(ctx, who.project, who.feature!);
-        git(repo, ["fetch", "--quiet", ctx.config.ship.remote], true); // network git runs in the human's checkout (T9 pushNoHooks)
-        const merged = mergeNoHooks(who.worktree!, base, `Merge ${base} into ${who.branch}`);
+        const st = stateOf(ctx, who.project, who.feature!);
+        if (st.halted) throw new ToolError(`${who.feature} is halted: the human changed the goal`);
+        const rj = a.repo && a.repo !== who.project ? st.repos.get(a.repo) : undefined;
+        if (a.repo && a.repo !== who.project && !rj) throw new ToolError(`${a.repo} has not joined ${who.feature}; joined: ${[who.project, ...st.repos.keys()].join(", ")}`);
+        const base = rj ? rj.baseBranch : featureBase(ctx, who.project, who.feature!);
+        git(rj ? rj.path : repo, ["fetch", "--quiet", ctx.config.ship.remote], true); // network git runs in the human's checkout (T9 pushNoHooks)
+        const target = rj ? rj.branch : who.branch;
+        const merged = mergeNoHooks(rj ? rj.worktree : who.worktree!, base, `Merge ${base} into ${target}`);
         if (!merged.ok) return `Conflicts in: ${merged.conflicts.join(", ")}. Add a resolve task to the plan, then slp_spawn it as a peer-impl with merge_base: true.`;
-        appendPlugin(ctx, who.project, who.feature!, { kind: "merge", data: { source: base, target: who.branch, hash: merged.hash } });
-        return `Merged ${base} (${merged.hash.slice(0, 7)}). Re-run acceptance before shipping.`;
+        appendPlugin(ctx, who.project, who.feature!, { kind: "merge", data: { source: base, target, hash: merged.hash, ...(rj ? { repo: rj.repo } : {}) } });
+        return `Merged ${base}${rj ? ` into ${rj.repo}` : ""} (${merged.hash.slice(0, 7)}). Re-run acceptance before shipping.`;
       },
     }),
     defineTool({

@@ -14,7 +14,7 @@ import { sectionOf } from "../specSections";
 import { deriveFeature } from "../store/derive";
 import type { SlpEvent } from "../store/events";
 import { defineTool, ToolError } from "./define";
-import { createAgent, featureBase, pipelineDeps, retireAgent, worktreePath } from "./work";
+import { createAgent, featureBase, identRepo, pipelineDeps, retireAgent, worktreePath } from "./work";
 
 const SLUG = z.string().regex(/^[a-z0-9][a-z0-9-]*$/);
 const Evidence = z.array(z.string().min(1)).default([]);
@@ -159,7 +159,7 @@ export async function afterQaTurn(ctx: Ctx, ident: Identity, calledTool: boolean
   const round = Number(run.data.round);
   if (events.some((e) => (e.kind === "qa_result" || (e.kind === "ops" && e.data.type === "qa_invalid")) && e.data.round === round)) {
     // Its round is closed, so this agent has nothing left to do; left current, it would make slp_qa refuse "already running" for good.
-    await retireAgent(ctx, ident, repoOf(ctx, ident.project)).catch((e) => ctx.log(`could not retire QA ${agentId} of a closed round`, e));
+    await retireAgent(ctx, ident, identRepo(ctx, ident)).catch((e) => ctx.log(`could not retire QA ${agentId} of a closed round`, e));
     return;
   }
   const sup = supervisorAddress(ident.project, feature);
@@ -167,7 +167,7 @@ export async function afterQaTurn(ctx: Ctx, ident: Identity, calledTool: boolean
     appendPlugin(ctx, ident.project, feature, { kind: "ops", data: { type: "qa_invalid", round, agentId, reason, summary: `QA round ${round} invalid: ${reason.slice(0, 120)}` } });
     ctx.router.dropKey(qaNudgeKey(agentId));
     notify(ctx, sup, `QA round ${round} of ${feature} is invalid: ${reason}. Nothing was recorded; call slp_qa again.`);
-    await retireAgent(ctx, ident, repoOf(ctx, ident.project));
+    await retireAgent(ctx, ident, identRepo(ctx, ident));
   };
   let counted = false;
   try {
@@ -207,7 +207,7 @@ export async function afterQaTurn(ctx: Ctx, ident: Identity, calledTool: boolean
       : `\nOpen the evidence of each fail point, then send all of them to the Lead in one slp_send (round ${rounds} of ${limit} with a fail).`;
     ctx.router.enqueue(sup, `[SLP qa #${round} · ${feature}] ${renderQa(result)}${next}`);
     void ctx.router.flush().catch((e) => ctx.log("router flush failed", e));
-    await retireAgent(ctx, ident, repoOf(ctx, ident.project));
+    await retireAgent(ctx, ident, identRepo(ctx, ident));
   } catch (error) {
     if (counted) { ctx.log(`QA round ${round} of ${feature} counted, but retiring ${agentId} failed`, error); return; }
     await invalid(`the plugin could not check it: ${error instanceof Error ? error.message : String(error)}`).catch((e) => ctx.log(`could not record the invalid QA run of ${agentId}`, e));

@@ -1,5 +1,5 @@
 import { existsSync, readFileSync } from "node:fs";
-import { appendPlugin, featuresTouching, leadAddress, notify, repoOf, supervisorAddress, syncHumanMessages, type Ctx } from "./context";
+import { appendPlugin, featuresTouching, leadAddress, notify, supervisorAddress, syncHumanMessages, type Ctx } from "./context";
 import { OwnCommitsError, processChallengeEvidence, verifyFailReason } from "./evidence";
 import { changedFiles, trackedChanges } from "./git";
 import type { TimelineItemLike } from "./human";
@@ -9,7 +9,7 @@ import { decidePermission, type PermissionLike } from "./permissions";
 import type { Address } from "./router";
 import { deriveFeature } from "./store/derive";
 import { afterQaTurn } from "./tools/qa";
-import { finalizeReview, pipelineDeps, processReportFor, retireAgent } from "./tools/work";
+import { finalizeReview, pipelineDeps, identRepo, processReportFor, retireAgent } from "./tools/work";
 import { humanWaits, supervisorWaits, watchTick } from "./watch";
 import { isLimitTurn, resumeAt, usageWindowsFrom } from "./watchdog";
 
@@ -172,7 +172,7 @@ async function nudgeOrEscalate(ctx: Ctx, ident: Identity): Promise<void> {
 async function afterReviewTurn(ctx: Ctx, ident: Identity, calledTool: boolean): Promise<void> {
   if (ident.worktree && trackedChanges(ident.worktree).length > 0) {
     appendPlugin(ctx, ident.project, ident.feature, { kind: "ops", data: { type: "review_invalidated", task: ident.task, commit: ident.reviewCommit, summary: `review of ${ident.task} changed tracked files` } });
-    await retireAgent(ctx, ident, repoOf(ctx, ident.project));
+    await retireAgent(ctx, ident, identRepo(ctx, ident));
     notify(ctx, leadAddress(ident.project, ident.feature!), `The reviewer of ${ident.task} changed tracked files; its review is invalid and it was stopped. Spawn a new reviewer.`);
     return;
   }

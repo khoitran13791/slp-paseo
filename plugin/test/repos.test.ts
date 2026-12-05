@@ -8,7 +8,8 @@ import { agentWorktrees, repoOrder, sameHeads, setupFor, taskRepo, verifyFor } f
 import { deriveFeature, taskDef } from "../server/store/derive";
 import type { SlpEvent } from "../server/store/events";
 import { qualify } from "../server/touch";
-import { EXAMPLES, initRepo, ready, sh, tmpDir } from "./helpers";
+import { finalizeReview, processReportFor } from "../server/tools/work";
+import { EXAMPLES, bound, initRepo, ready, sh, tmpDir } from "./helpers";
 
 let seq = 0;
 const ev = (kind: SlpEvent["kind"], data: Record<string, unknown> = {}, extra: Partial<SlpEvent> = {}): SlpEvent =>
@@ -267,5 +268,59 @@ describe("plans across repos (rev 5.21)", () => {
     otherInApi(r);
     expect(featuresTouching(r.ctx, "demo", "cache", ["src/x.ts"], "api")).toEqual([{ project: "api", slug: "other", files: ["src/x.ts"] }]);
     expect(featuresTouching(r.ctx, "demo", "cache", ["src/x.ts"])).toEqual([]);
+  });
+});
+
+describe("tasks in an extra repo (rev 5.21)", () => {
+  it("runs a task's Peer and reviewer in that repo, and accepts into the Lead's worktree there", async () => {
+    const r = await withApiPlan();
+    expect((await r.call(r.lead, "slp_spawn", { role: "peer-impl", task: "T2", prompt: "do the api side" })).isError).toBeFalsy();
+    const made = r.paseo.created.at(-1)!;
+    const peer = r.ctx.identities.byAgent(made.id)!;
+    expect(peer.repo).toBe("api");
+    expect(peer.worktree).toBe(join(r.ctx.worktreeRoot, "api", "slp-cache-T2-1"));
+    expect(sh(peer.worktree!, "git", ["rev-parse", "--path-format=absolute", "--git-common-dir"])).toBe(join(r.api, ".git"));
+    expect(r.paseo.openedWorkspaces).toContain(r.api); // the workspace sits under api's Paseo project
+    expect(String(made.prompt)).toContain("## Repos\nYou work in api, in this worktree.");
+    expect(String(made.prompt)).toContain(`- demo: ${r.lead.worktree}`);
+    writeFileSync(join(peer.worktree!, "api.ts"), "export const api = 1;\n");
+    await r.call(peer, "slp_report", { status: "done", message: "api", report: "added api.ts" });
+    expect(await processReportFor(r.ctx, peer)).toMatchObject({ outcome: "committed", evidenceOk: true });
+    const commit = deriveFeature("cache", r.events()).tasks.get("T2")!.lastCommit!;
+    expect((await r.call(r.lead, "slp_spawn", { role: "peer-review", task: "T2", prompt: "review" })).isError).toBeFalsy();
+    const rev = r.ctx.identities.byAgent(r.paseo.created.at(-1)!.id)!;
+    expect(rev.repo).toBe("api");
+    expect(headOf(rev.worktree!)).toBe(commit);
+    await r.call(rev, "slp_review", { commit, verdict: "pass", findings: [] });
+    finalizeReview(r.ctx, rev);
+    const acc = await r.call(r.lead, "slp_accept", { task: "T2" });
+    expect(acc.isError, acc.text).toBeFalsy();
+    expect(sh(r.apiWt, "git", ["log", "-1", "--format=%s"])).toBe("Merge T2: api side");
+    expect(sh(r.lead.worktree!, "git", ["log", "-1", "--format=%s"])).not.toBe("Merge T2: api side");
+    expect(r.events().filter((e) => e.kind === "merge").at(-1)!.data).toMatchObject({ task: "T2", repo: "api", target: "feat/cache" });
+    expect(existsSync(peer.worktree!)).toBe(false);
+    expect(existsSync(rev.worktree!)).toBe(false);
+  });
+  it("runs each repo's own setup in its worktrees", async () => {
+    const r = await withApiPlan(API_TASKS, {}, { spec: { markdown: multiSpec("`true # api setup`\n"), repos: [{ repo: "api", verify: ["test -f README.md"], setup: "true # api setup" }] } });
+    await r.call(r.lead, "slp_spawn", { role: "peer-impl", task: "T2", prompt: "x" });
+    const peer = r.ctx.identities.byAgent(r.paseo.created.at(-1)!.id)!;
+    const setups = r.events().filter((e) => e.kind === "ops" && e.data.type === "setup");
+    expect(setups.map((e) => [e.data.command, e.data.worktree])).toEqual([["true # api setup", peer.worktree]]);
+  });
+  it("merges a repo's base into its feature branch with slp_merge_main {repo}, and names the joined repos for an unknown one", async () => {
+    const r = await withApiPlan();
+    const other = join(tmpDir("slp-clone-"), "api2"); sh(r.home, "git", ["clone", "-q", r.apiOrigin, other]);
+    sh(other, "git", ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "upstream change"]); sh(other, "git", ["push", "-q", "origin", "main"]);
+    const out = await r.call(r.lead, "slp_merge_main", { repo: "api" });
+    expect(out.isError, out.text).toBeFalsy();
+    expect(sh(r.apiWt, "git", ["log", "--format=%s"])).toContain("upstream change");
+    expect((await r.call(r.lead, "slp_merge_main", { repo: "web" })).text).toMatch(/web has not joined cache; joined: demo, api/);
+  });
+  it("counts the writer cap per repo, across homes", async () => {
+    const r = await withApiPlan(API_TASKS, { limits: { maxWriters: 1 } });
+    bound(r.ctx, { role: "peer-impl", project: "api", feature: "other", task: "T1", reviewCommit: null, parentAgentId: null }, "peer-of-api");
+    expect((await r.call(r.lead, "slp_spawn", { role: "peer-impl", task: "T2", prompt: "x" })).text).toMatch(/writer cap of repo api reached \(1\)/);
+    expect((await r.call(r.lead, "slp_spawn", { role: "peer-impl", task: "T1", prompt: "x" })).isError).toBeFalsy();
   });
 });

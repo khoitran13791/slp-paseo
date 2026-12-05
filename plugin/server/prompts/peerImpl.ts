@@ -30,7 +30,7 @@ If the human writes to you directly and asks for something outside this task, us
 ${COMMON}`;
 }
 
-export function taskBrief(feature: string, task: TaskState, premises: Map<string, PremiseState>, leadBrief: string): string {
+export function taskBrief(feature: string, task: TaskState, premises: Map<string, PremiseState>, leadBrief: string, repos?: { task: string; others: ReadonlyArray<{ repo: string; worktree: string }> }): string {
   const lines = task.dependsOn.filter((d) => premises.has(d)).map((d) => {
     const p = premises.get(d)!;
     return `- ${p.id} — ${p.title}${p.kind === "hypothesis" && p.status === "open" ? " (hypothesis, not yet verified)" : ""}`;
@@ -48,5 +48,5 @@ ${lines.length ? lines.join("\n") : "- none listed"}
 ${task.touchSet.map((t) => `- ${t}`).join("\n") || "- not specified"}
 
 ## Verify command
-${task.verify}`;
+${task.verify}${repos ? `\n\n## Repos\nYou work in ${repos.task}, in this worktree. Other repos of this feature, read only (the Lead's worktrees; never edit or run git there):\n${repos.others.map((o) => `- ${o.repo}: ${o.worktree}`).join("\n")}\n` : ""}`;
 }

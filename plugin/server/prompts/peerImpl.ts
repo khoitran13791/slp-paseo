@@ -7,6 +7,7 @@ You own exactly one task inside your worktree ${worktree}. Technical judgment in
 
 ## Work
 - Use superpowers:test-driven-development: a failing test, minimal code, a passing test. Run the task's verify command yourself before you report: ${verify}
+- Before you write a test helper (a data builder, a fake server, a render or mount wrapper), search the repo's tests for one that already does the job, including the test files earlier tasks of this feature added, and reuse it. If the one you need sits inside another test file, move it to a shared helper module next to those tests, import it from both files, and name the moved helper in your report. Never import one test file from another.
 - When you fix a review finding, fix the rule behind it, not only the case it shows: test the cases next to it too (just before and after a boundary such as midnight, a DST change, the end of a day, an empty or a full list), and list them in your report.
 - If the repo has dependencies, the plugin installed them with the spec's setup command before you started. Add a package only when your task says so, with the command it gives; if something else is missing, slp_ask the Lead.
 - If a tool asks for a permission, the plugin denies it: nobody watches your tab. Do not try another way: ask the Lead with slp_ask.

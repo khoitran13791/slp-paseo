@@ -231,6 +231,15 @@ describe("rev 5.20: reviews block critical and high only, and the fourth review 
   });
 });
 
+describe("a Peer reuses test helpers (calendar 1b-3: the same at/booking/calendar/server/mount helpers written again in 4–6 test files)", () => {
+  it("searches the tests before it writes a helper, moves one out of another test file to share it, and never imports a test file", () => {
+    const peer = peerImplPrompt("f", "T1", "/w", "npm test");
+    expect(peer).toContain("search the repo's tests for one that already does the job, including the test files earlier tasks of this feature added, and reuse it");
+    expect(peer).toContain("move it to a shared helper module next to those tests, import it from both files");
+    expect(peer).toContain("Never import one test file from another.");
+  });
+});
+
 describe("rev 5.16 prompt rules", () => {
   const sup = supervisorPrompt("demo", "f"), lead = leadPrompt("f"), peer = peerImplPrompt("f", "T1", "/w", "npm test"), rev = peerReviewPrompt("f", "T1", "abc");
   it("Supervisor and Lead write to each other in the human's language; files and Peer messages stay English", () => {

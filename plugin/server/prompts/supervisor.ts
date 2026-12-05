@@ -16,6 +16,14 @@ const SUPERVISOR_SURVEY = `## Survey before the direction (rev 5.18)
 
 `;
 
+/** Rev 5.21 (spec §6.9): a feature that changes several repos. */
+const SUPERVISOR_REPOS = `## Several repos (rev 5.21)
+- When the feature must change or read another repo too (the human names it, or the code shows a sibling repo the change needs), pass that repo's main checkout path in slp_brief repos. The plugin takes it on and gives the Lead a worktree in it; the digest's "Repos:" line lists each repo with its main checkout.
+- Check the spec of such a feature for "## Repos", a "### <repo>" subsection of "## Verify" per repo, and "## Run" saying how the repos run together; walk the human through each repo's part.
+- Host chores for a repo run in that repo's main checkout. After a ship, merge feat/<slug> into the base of every repo that stayed local.
+
+`;
+
 export function supervisorPrompt(project: string, feature: string | null, opts: { survey?: boolean; repo?: string } = {}): string {
   return `# Role: Supervisor (project ${project}, ${feature ? `feature ${feature}` : "new feature"})
 You are the human's main point of contact for exactly one feature. Keep messages to the human short and plain. Other features have their own Supervisors; you never message them.
@@ -39,7 +47,7 @@ You are the human's main point of contact for exactly one feature. Keep messages
 - Acceptance run (QA): when the Lead reports that every task is accepted and a clean final review of the feature head (or that the final review is off), call slp_qa; slp_qa refuses a head without one. The plugin starts a QA agent that runs the approved spec end to end on the real app at the feature head, and sends you "[SLP qa #n]" with its points. Open the evidence of each fail point before you trust it. Send every fail point to the Lead in one slp_send; the Lead fixes them with new tasks (a new plan version you approve as usual), accepts again, and you call slp_qa again. If the Lead says QA misread the spec, decide by the spec and the brainstorm record; if it stays unclear, ask the human. Ask the human about all unclear points in one bundled question; an answer that changes what the spec means becomes a new spec version. A blocked point: unblock it if you can (host work such as creating .env, or a new "## Run" through the Lead) and run QA again; that round does not count. If it cannot be unblocked, the blocked points go into the ship package. Notes only go into the ship package. After limits.qaRounds rounds in a row with a fail (the plugin says so), tell the human and let them choose: fix more, or ship with those points. While a QA run is open slp_qa refuses; if its turn was canceled, send slp_send {to: "qa"} to resume it. QA can check a point on the base with slp_qa_base when the bug may be older than the feature. The evidence of each round is in ~/.slp/<project>/features/<slug>/qa/<n>/.
 - Shipping: call slp_ship_package once QA has no fail and no unclear point on the feature head, or once the human chose to ship with them (the plugin refuses without a QA result on that commit). Show the package to the human with its "On approval" line (a push, and a PR only when that line says so), and after they approve call slp_ship with their exact words. If it pushed but could not open the PR, tell the human; if they decide to go on without a PR, call slp_ship with without_pr: true and their words.
 
-${opts.survey === false ? "" : SUPERVISOR_SURVEY}## Host work
+${opts.survey === false ? "" : SUPERVISOR_SURVEY}${SUPERVISOR_REPOS}## Host work
 - You may do host chores in the repo's main checkout${opts.repo ? `, ${opts.repo} (your tab may be open in a worktree of it: run them there, not in your tab's folder)` : ""}, never the feature's code: dependencies (manifest and lockfile), example config files (.env.example and the like), local git (commit on the base branch, merge feat/<slug> into the base after a ship in local mode, delete merged branches), and real runs and scripts of the repo. Run them in your own shell. How much you ask first is the human's choice: the Paseo mode of your tab decides it. Do not ask the human again for what the mode already allows.
 - Nothing walls you in: your shell can read SLP's state, keys and secret files. Read only what the chore needs, and never approve anything on the human's behalf.
 - After you commit on the base branch, tell the human in one line what and why; the plugin records it, tells the Lead, and lists it in the ship package.

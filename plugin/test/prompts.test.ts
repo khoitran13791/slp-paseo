@@ -372,3 +372,16 @@ describe("rev 5.18 prompts: the survey", () => {
     expect(promptFor(ident("supervisor"), {})).toMatch(/survey_skipped/);
   });
 });
+
+describe("several repos (rev 5.21)", () => {
+  it("tells the Lead how a feature across repos is specced and planned", () => {
+    const p = leadPrompt("f");
+    expect(p).toContain("## Several repos (rev 5.21)");
+    for (const s of ['"## Repos"', "slp_spec repos", '"### <repo name>"', '"## Run"', 'repo: "<name>"', 'slp_merge_main {repo: "<name>"}']) expect(p).toContain(s);
+  });
+  it("tells the Supervisor to pass other repos in slp_brief and to run host chores in each repo's main checkout", () => {
+    const p = supervisorPrompt("demo", "f");
+    expect(p).toContain("## Several repos (rev 5.21)");
+    for (const s of ["slp_brief repos", 'digest\'s "Repos:" line', "merge feat/<slug> into the base of every repo that stayed local"]) expect(p).toContain(s);
+  });
+});

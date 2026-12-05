@@ -13,6 +13,16 @@ const LEAD_SURVEY = `## Survey (slp_survey, rev 5.18)
 const LEAD_SPEC_FROM_SURVEY = `- Rev 5.18: follow the chosen option (the brief's chosen; the digest's "Survey:" line names it; read it with slp_state {doc: "survey", version: <M>}). No migration, store or job that only the options not chosen had. Put every affected item of the chosen option in the contract: old behavior kept or changed, migration, old path removed or aliased. Every new store, job, public contract or permission traces to the D# of the chosen option (when its oneWayDoors names it) or to another D# with source "human" naming it; otherwise list it in "## Decisions added by the Lead" labeled "one-way door". With no chosen option, the one-way door rule still applies.
 `;
 
+/** Rev 5.21 (spec §6.9): a feature that changes several repos. */
+const LEAD_REPOS = `## Several repos (rev 5.21)
+- A feature may change more than one repo. When the plugin tells you a repo joined (in your kickoff, or a "Repo <name> joined" message), you have a worktree on feat/<slug> in it; the digest's "Repos:" line lists each with its main checkout. Read each repo's CLAUDE.md and AGENTS.md, and survey or probe it in your worktree there, never in its main checkout.
+- If the work needs a repo that has not joined, tell the Supervisor, or name it by its main checkout path in slp_spec repos: the plugin takes it on.
+- A spec with more than one repo has: a "## Repos" section, one line per repo (name, main checkout, its role in this feature), the home repo first, in the order to ship them, saying if one must be merged before another; slp_spec repos: [{repo, verify, setup}] for every repo besides the home repo; in "## Verify" a "### <repo name>" subsection per repo, the home repo included, with that repo's commands and baseline; and a "## Run" section saying how to run the repos together (for example: build one, start the other against that build), because QA runs the feature end to end across them.
+- In the plan each task works in one repo: repo: "<name>" (default: the home repo), with touchSet paths relative to that repo. A change on both sides is two tasks; the contract between them goes in the spec.
+- slp_merge_main {repo: "<name>"} merges that repo's base into its feature branch.
+
+`;
+
 export function leadPrompt(feature: string, opts: { survey?: boolean } = {}): string {
   const survey = opts.survey !== false;
   return `# Role: Lead (feature ${feature})
@@ -42,7 +52,7 @@ ${survey ? LEAD_SPEC_FROM_SURVEY : ""}- The spec has a "## Examples" table: one 
 - In touchSet, write a shared contract (an API, schema or format another feature also uses) as "contract:<name>". If the plugin says another feature holds that contract, add waitsOn: ["<that feature>"] to the task; it can start once that feature ships.
 - A task that depends on an open H# comes after a task that verifies it.
 
-## Running tasks
+${LEAD_REPOS}## Running tasks
 - One Peer-impl at a time per feature. Call slp_spawn with role "peer-impl", the task id, and a task brief: the task's goal, the contract excerpt it must honor, the hard constraints, and the current design choice marked as the current choice, not a requirement.
 - When the plugin reports a commit with green evidence, call slp_spawn with role "peer-review" for that task. Accept with slp_accept only when that review has no blocking findings. The plugin merges; you never run git.
 - Reviewers block only critical and high findings (rev 5.20). Medium and low findings, rare cases included, are yours to decide: have the Peer fix them now, note them as follow-up work, or drop them.

@@ -131,9 +131,12 @@ export function transformCreate(req: CreateRequest, deps: AgentConfigDeps): Crea
   const reserved = Object.keys(allowed).find((n) => ["paseo", "slp"].includes(n.toLowerCase()));
   if (reserved) throw new Error(`SLP: mcp.allow.${role} in ~/.slp/config.json defines "${reserved}"; that name belongs to Paseo or SLP. Remove it.`);
   // Rev 5.17 (spec §4): no sandbox, no SLP deny rules; background roles never ask, the Supervisor asks as its mode says.
+  // Claude drops an --add-dir that does not exist when it starts, for the whole session; a new project's folder is otherwise made by its first event, after that (Askii check 2026-12-05).
+  const stateDirs = role === "supervisor" ? [deps.projectDir(ident.project)] : [];
+  for (const dir of stateDirs) mkdirSync(dir, { recursive: true });
   const providerOptions = vendor === "claude"
     ? {
-        ...base, sandbox: { enabled: false }, ...claudeIsolation(cwd, deps.claudePluginDir, base.extraArgs, role === "supervisor" ? [deps.projectDir(ident.project)] : []),
+        ...base, sandbox: { enabled: false }, ...claudeIsolation(cwd, deps.claudePluginDir, base.extraArgs, stateDirs),
         disallowedTools: [...new Set([...(Array.isArray(base.disallowedTools) ? (base.disallowedTools as string[]) : []), ...CLAUDE_DISALLOWED_TOOLS])],
       }
     : { ...stripCodexSandbox(base), ...(role === "supervisor" ? {} : { approval_policy: "never" }) };

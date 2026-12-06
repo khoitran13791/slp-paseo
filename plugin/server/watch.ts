@@ -89,11 +89,12 @@ function lastFileChange(worktree: string): number {
   return newest;
 }
 
-/** Events that count as work; the watch's own bookkeeping does not. */
+/** Events that count as work. The watch's own bookkeeping does not, nor an agent's runtime closing: Paseo closes an idle agent after an hour,
+ * and counting that woke the Supervisor, which asked the human the same question again (huskit check 2026-12-06). */
 function activitySeq(events: readonly SlpEvent[]): number {
   for (let i = events.length - 1; i >= 0; i--) {
     const e = events[i]!;
-    if (e.kind === "watch_result" || (e.kind === "ops" && String(e.data.type).startsWith("watch_"))) continue;
+    if (e.kind === "watch_result" || (e.kind === "ops" && (String(e.data.type).startsWith("watch_") || e.data.type === "agent_closed"))) continue;
     return e.seq;
   }
   return 0;
@@ -166,6 +167,8 @@ async function agentPack(ctx: Ctx, ident: Identity, now: Date): Promise<string[]
       lines.push(`- files: ${changed.length ? `${changed.length} uncommitted (${changed.slice(0, 5).map(oneLine).join(", ")}${changed.length > 5 ? ", …" : ""}), last change ${last ? `${minutes(last, now)} min ago` : "unknown"}` : "no uncommitted changes"}${stat ? `; vs BASE: ${stat}` : ""}`);
     }
   }
+  // Paseo loads, and so reopens, a closed agent to read its timeline; it then closes an hour later. A closed agent did nothing since it closed.
+  if (status === "closed") return [...lines, "- last tool calls: not read (closed; reading would reopen it)"];
   const items = await timeline(ctx, agentId, 60);
   const toolCalls = items.filter((i) => (i as ItemLike).type === "tool_call");
   const calls = toolCalls.slice(-ctx.config.watch.packToolCalls).map(summarizeItem).filter((s): s is string => s !== null);

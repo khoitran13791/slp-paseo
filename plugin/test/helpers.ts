@@ -73,6 +73,8 @@ export class FakePaseo implements PaseoLike {
   private cwdOfWorkspace = new Map<string, string>();
   statuses = new Map<string, string>();
   timelines = new Map<string, unknown[]>();
+  /** Agents whose timeline was fetched; on Paseo a fetch loads, and so reopens, a closed agent. */
+  timelineFetches: string[] = [];
   epochs = new Map<string, string>();
   /** The agent's current Paseo mode (SDK runtimeInfo.modeId); absent reads as null (rev 5.16). */
   modeOf = new Map<string, string>();
@@ -92,7 +94,7 @@ export class FakePaseo implements PaseoLike {
         get status() { return self.statuses.get(id) ?? "idle"; },
         get lastUsage() { return self.usageOf.get(id) ?? null; },
         get pendingPermissions() { return self.pendingOf.get(id) ?? null; },
-        timeline: { refetch: async () => ({ epoch: self.epochs.get(id) ?? "e1", entries: (self.timelines.get(id) ?? []).map((item) => ({ item, timestamp: (item as { timestamp?: string }).timestamp })) }) },
+        timeline: { refetch: async () => (self.timelineFetches.push(id), { epoch: self.epochs.get(id) ?? "e1", entries: (self.timelines.get(id) ?? []).map((item) => ({ item, timestamp: (item as { timestamp?: string }).timestamp })) }) },
         send: async (text, o) => { if (self.failSend.has(id)) throw new Error("send failed"); self.sent.push({ agentId: id, text, messageId: o?.messageId, behavior: o?.activeTurnBehavior }); },
         respondToPermission: async (o) => { self.responses.push({ agentId: id, requestId: o.requestId, behavior: o.response.behavior, message: o.response.message }); },
         archive: async () => { self.archived.push(id); return {}; },

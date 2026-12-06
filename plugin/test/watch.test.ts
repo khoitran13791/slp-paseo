@@ -82,6 +82,20 @@ describe("watchTick", () => {
     await watchTick(w.ctx);
     expect(w.ops()).toEqual(["watch_sent", "watch_skipped"]);
   });
+  it("never reopens a closed agent to build a pack, and an idle agent's runtime closing is not activity (huskit check 2026-12-06)", async () => {
+    const w = world();
+    await watchTick(w.ctx);
+    w.paseo.statuses.set("lead-1", "closed");
+    w.store.append({ feature: "cache", kind: "ops", by_role: "plugin", by_agent: null, data: { type: "agent_closed", agentId: "lead-1", role: "lead", task: null, resumable: true, summary: "lead closed" } });
+    w.advance(16); await watchTick(w.ctx);
+    expect(w.ops()).toEqual(["agent_closed", "watch_skipped"]);
+    w.paseo.statuses.set("peer-1", "running");
+    w.advance(16); await watchTick(w.ctx);
+    const pack = w.packs()[0]!.text;
+    expect(pack).toContain("- status: closed (runtime released; the next message reopens it)");
+    expect(w.paseo.timelineFetches).not.toContain("lead-1");
+    expect(w.paseo.timelineFetches).toContain("peer-1");
+  });
   it("replaces an undelivered pack, and records the Supervisor's verdict on a sent one", async () => {
     const w = world();
     await watchTick(w.ctx);

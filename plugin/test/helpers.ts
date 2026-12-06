@@ -39,6 +39,7 @@ import { NudgeTracker, ResumeQueue } from "../server/watchdog";
 import { deriveFeature } from "../server/store/derive";
 import { buildTools } from "../server/tools";
 import { expect } from "vitest";
+import { PersistedSet } from "../server/jsonFile";
 
 /**
  * Mimics the parts of Paseo 0.12 the plugin relies on:
@@ -158,7 +159,7 @@ export function makeCtx(over: Record<string, unknown> = {}): { ctx: Ctx; paseo: 
   const ctx: Ctx = {
     config, projects, setup: () => TEST_SETUP, refreshSetup: async () => TEST_SETUP, identities, stores: new StoreRegistry(home), router,
     seen: new SeenIds(pjoin(home, "seen.json")), marks: new TimelineMarks(pjoin(home, "timeline-marks.json")), resumes: new ResumeQueue(pjoin(home, "resume.json")), nudges: new NudgeTracker(pjoin(home, "nudges.json")),
-    paseo: () => paseo, run: runSandboxed, now: () => new Date(), toolCalls: new Map(), turnStarts: new Map(), flags: { checkpointAsked: new Set(), challengeNudged: new Set(), humanReminded: new Set(), closeNotified: new Set() }, worktreeRoot: tmpDir("slp-wts-"),
+    paseo: () => paseo, run: runSandboxed, now: () => new Date(), toolCalls: new Map(), turnStarts: new Map(), flags: { checkpointAsked: new Set(), challengeNudged: new Set(), humanReminded: new Set(), closeNotified: new PersistedSet(pjoin(home, "close-notified.json")) }, worktreeRoot: tmpDir("slp-wts-"),
     pendingPermissions: new Map(), log: () => undefined, notifyHuman: () => undefined,
   };
   paseo.beforeCreate = (req) => transformCreate(req, { identities, config, projects, setup: () => TEST_SETUP, mcpUrl: () => "http://127.0.0.1:1/mcp", promptFor: (i) => `PROMPT ${i.role}`, toolNames: () => [], claudePluginDir: null, codexHome: () => pjoin(home, "codex-home"), projectDir: (n) => pjoin(home, n) });

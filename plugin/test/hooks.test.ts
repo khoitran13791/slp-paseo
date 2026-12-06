@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { onAgentArchived, onAgentClosed, onPermissionRequested, onPermissionResolved, onTurnEnded, onTurnStarted, reconcile, tick } from "../server/hooks";
 import { humanMessagesFor } from "../server/context";
+import { PersistedSet } from "../server/jsonFile";
 import { verifyShipApproval } from "../server/quote";
 import { deriveFeature } from "../server/store/derive";
 import { bound, makeCtx, sh, tmpDir } from "./helpers";
@@ -365,6 +366,25 @@ describe("permissions, archive, tick", () => {
     await onAgentClosed(w.ctx, "lead-1");
     await w.ctx.router.flush();
     expect(w.paseo.sent.some((s) => s.agentId === "sup-1" && s.text.includes("lead of cache is gone"))).toBe(true);
+  });
+  it("still knows the parent heard of a close after a plugin reload (huskit check 2026-12-06)", async () => {
+    const w = world();
+    w.paseo.statuses.set("lead-1", "closed");
+    w.paseo.persistenceOf.set("lead-1", { provider: "claude", sessionId: "s-1" });
+    await onAgentClosed(w.ctx, "lead-1");
+    w.ctx.flags.closeNotified = new PersistedSet(join(w.home, "close-notified.json")); // what a reload loads
+    expect(w.ctx.flags.closeNotified.has("lead-1")).toBe(true);
+    await onAgentClosed(w.ctx, "lead-1");
+    await w.ctx.router.flush();
+    expect(w.paseo.sent.filter((s) => s.agentId === "sup-1" && s.text.includes("runtime of the lead of cache closed"))).toHaveLength(1);
+    await onTurnEnded(w.ctx, { agent: { id: "lead-1" }, outcome: done });
+    expect(new PersistedSet(join(w.home, "close-notified.json")).has("lead-1")).toBe(false);
+  });
+  it("keeps only the newest entries of a persisted set", () => {
+    const file = join(tmpDir(), "s.json");
+    const s = new PersistedSet(file, undefined, 2);
+    s.add("a"); s.add("b"); s.add("c");
+    expect([...new PersistedSet(file)]).toEqual(["b", "c"]);
   });
   it("tells the parent again after the closed agent ran a turn (rev 5.22)", async () => {
     const w = world();

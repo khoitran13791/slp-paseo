@@ -1,13 +1,14 @@
 import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { z } from "zod";
 import { agentWorktrees, repoEvidenceBlockers, repoOrder, sameHeads, setupFor, taskRepo, verifyFor, worktreePath, type AgentWorktree } from "../repos";
 import { appendAs, appendPlugin, claimContracts, humanMessagesFor, leadAddress, notify, refreshDigest, releaseContracts, repoOf, requireFeature, routeFrom, supervisorAddress, syncHumanMessages, type CreateOptions, type Ctx } from "../context";
 import { processReport, runSetup, verifyFeature, type PipelineDeps, type ReportOutcome } from "../evidence";
 import { addWorktree, type BaseBranch, changedFiles, deleteBranch, diffStat, git, hasRemote, headOf, hooksDir, isProtectedPath, isSensitivePath, mergeNoHooks, pushNoHooks, removeWorktree, resolveBaseBranch, startMerge, unsafeGitDrivers } from "../git";
 import type { Identity } from "../identity";
+import { stopProcessesIn } from "../reap";
 import type { ToolDef } from "../mcp/server";
 import { contractQueues, contractsOf, holderOf, isContract } from "../planCheck";
 import { FINAL, finalReviewBlockers, finalReviewMissing, renderFinalReview } from "../finalReview";
@@ -295,6 +296,14 @@ function activeWriters(ctx: Ctx, repo: string): Identity[] {
   return ctx.projects.names().flatMap((p) => ctx.identities.active(p)).filter((i) => i.role === "peer-impl" && i.agentId && (i.repo ?? i.project) === repo);
 }
 
+/** The worktrees retireAgent removes for `i`: its own, and a QA's bases and a reviewer's or QA's extra-repo worktrees. */
+function lostWorktrees(ctx: Ctx, i: Identity): string[] {
+  const own = i.worktree ? [i.worktree] : [];
+  if (i.role === "peer-impl" || !i.feature || !i.agentId) return own;
+  const events = ctx.stores.feature(i.project, i.feature).all();
+  return [...own, ...(i.role === "qa" ? qaBases(events, i.agentId).map((b) => b.worktree) : []), ...agentWorktrees(events, i.agentId).map((x) => x.worktree)];
+}
+
 /** Retires the identity, archives the agent and its directory workspace, and removes a Peer's, reviewer's or QA's SLP worktree (a Peer's branch stays). */
 export async function retireAgent(ctx: Ctx, i: Identity, repo: string): Promise<void> {
   ctx.identities.retire(i.tokenHash);
@@ -303,6 +312,11 @@ export async function retireAgent(ctx: Ctx, i: Identity, repo: string): Promise<
   if (i.role === "peer-impl" || i.role === "peer-review" || i.role === "qa") ctx.router.drop((to) => to.role === i.role && to.project === i.project && to.feature === i.feature && (to.task ?? null) === (i.task ?? null));
   const stopped = i.agentId ? await ctx.paseo().agents.ref(i.agentId).archive().then(() => true, () => false) : true;
   if (i.workspaceId) await ctx.paseo().workspaces.ref(i.workspaceId).archive().catch(() => undefined); // a directory workspace: Paseo only drops the record
+  // What the agent left running in the worktrees it loses goes first; only SLP's own worktrees, never the main checkout.
+  if (stopped && (i.role === "peer-impl" || i.role === "peer-review" || i.role === "qa")) {
+    const left = await stopProcessesIn(lostWorktrees(ctx, i).map((w) => resolve(w)).filter((w) => w.startsWith(`${resolve(ctx.worktreeRoot)}/`)));
+    if (left.length) ctx.log(`stopped ${left.length} process(es) ${i.agentId} left in its worktrees: ${left.join(", ")}`);
+  }
   if (i.worktree && (i.role === "peer-impl" || i.role === "peer-review" || i.role === "qa")) {
     if (stopped) { if (!removeWorktree(repo, i.worktree)) ctx.log(`git did not remove ${i.worktree}; left in place`); }
     else ctx.log(`kept ${i.worktree}: could not stop agent ${i.agentId}`);

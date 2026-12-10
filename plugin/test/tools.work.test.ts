@@ -352,6 +352,26 @@ describe("slp_spawn", () => {
     expect(existsSync(peer.worktree!)).toBe(false);
     expect(sh(r.repo, "git", ["branch", "--list", peer.branch!])).toContain(peer.branch!);
   });
+  it("stops what a Peer left running in its worktree when it retires, and nothing outside it", async () => {
+    const r = await withLeadAndPlan();
+    await r.call(r.lead, "slp_spawn", { role: "peer-impl", task: "T1", prompt: "x" });
+    const peer = r.ctx.identities.byAgent(r.paseo.created[1]!.id)!;
+    // Like the writer a crashed test script left on grasp p6 T4: its parent is gone, only its working directory ties it to the Peer.
+    const orphan = (cwd: string) => Number(sh(cwd, "sh", ["-c", "sleep 300 >/dev/null 2>&1 & echo $!"]));
+    const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+    mkdirSync(join(peer.worktree!, "sub"));
+    const inPeer = [orphan(peer.worktree!), orphan(join(peer.worktree!, "sub"))];
+    const outside = [orphan(r.lead.worktree!), orphan(r.repo)];
+    try {
+      expect([...inPeer, ...outside].every(alive)).toBe(true);
+      await retireAgent(r.ctx, peer, r.repo);
+      expect(inPeer.filter(alive)).toEqual([]);
+      expect(outside.filter(alive)).toEqual(outside);
+      expect(existsSync(peer.worktree!)).toBe(false);
+    } finally {
+      for (const pid of [...inPeer, ...outside]) { try { process.kill(pid, "SIGKILL"); } catch { /* gone */ } }
+    }
+  });
   it("drops the messages queued for a Peer when it retires, so the next Peer of the task never sees them", async () => {
     const r = await withLeadAndPlan();
     await r.call(r.lead, "slp_spawn", { role: "peer-impl", task: "T1", prompt: "x" });

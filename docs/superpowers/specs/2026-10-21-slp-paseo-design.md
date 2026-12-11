@@ -1,7 +1,7 @@
 # SLP trên Paseo — Design spec
 
 - Ngày: 2026-10-21 (rev 2: 2026-10-22, gộp kết quả spike; rev 3: 2026-10-22, sửa theo review độc lập; rev 4: 2026-10-22, mỗi feature một Supervisor + nhịp kiểm)
-- Trạng thái: rev 5.22, anh duyệt 2026-12-05
+- Trạng thái: rev 5.23, anh duyệt 2026-12-12
 - Paseo đã kiểm: 0.12.0 đang chạy (source v0.10.3 + v0.12.0, CLI, và probe live — xem [`docs/research/spikes-2026-10-21.md`](../../research/spikes-2026-10-21.md))
 - Superpowers đang cài: 6.4.1
 - Nền: báo cáo "Tinh túy Superpowers và SLP" (2026-10-09), spec SLP cũ `~/.agents/skills/slp/docs/spec.md` (không có Supervisor), mining transcript + git 2026-09-21 → 10-20, ghi chú [`docs/research/paseo-capabilities-verified.md`](../../research/paseo-capabilities-verified.md).
@@ -205,6 +205,15 @@
   - Báo một lần (§7.4): agent đóng mà mở lại được thì vai cha được báo lần đầu. Đóng tiếp mà agent chưa chạy turn nào từ lần báo đó thì plugin chỉ ghi `ops agent_closed` (`notified: false`), không nhắn. Agent chạy một turn thật rồi đóng thì được báo lại một lần. Agent đã mất, giao tin lỗi, tắt Paseo: như cũ.
   - Xoay vòng sớm hơn (§7.5, §8): `rotation.contextRatio` mặc định 0.6 → 0.4, tức 400K trên cửa sổ 1M của mọi vai Claude hiện nay.
   - Không đổi: watch, cổng, nội dung checkpoint. Chưa xử lý: vì sao runtime của T8 bị mở lại mỗi giờ mà không có turn (có thể do watch đọc timeline; chưa kiểm). Sau rev này việc đó không còn tốn token.
+- **Rev 5.23 (2026-12-12): finding dính spec hay ngoài spec.** Nguồn: `research_notes/rev523-decisions.md`, Phần 1 (anh duyệt 2026-12-12). Reviewer chỉ chặn task khi ghi được dòng spec bị code vi phạm (trường `spec` của finding). Finding nặng mà không ghi được dòng spec thì là `outside_spec`: không làm review fail. Lead chốt từng finding loại này trong một ruling (`slp_rule {settle}`: sửa ngay, để sau, bỏ), Supervisor trả lời một lần bằng `slp_settle`. `slp_accept`, `slp_qa` và `slp_ship_package` chờ tới khi ruling được đồng ý. Ba loại ca lên tới anh: hai vai không thống nhất; cách sửa đổi điều anh đã chốt hoặc thêm task, vượt ước lượng; hai vai muốn để lại lỗi mất dữ liệu hoặc hở bảo mật. Gói ship có mục "Found outside the spec".
+  - Bằng chứng (`~/.slp/*/features/*/events.jsonl` và transcript của 5 feature thật: huskit `scheduling-1b3-calendar`, `scheduling-1b4-staff-hours`; grasp `p3-article-agent`, `p4-learner-quiz`, `p6-web-ui`): 216 finding chặn task, 114 trong số đó không nêu mục nào của spec (đếm bằng regex, là cận trên); 1b-4 T3 fail sáu review liên tiếp, mất 7 giờ 17 phút. Mức `critical` của rev 5.20 ("mất hay hỏng dữ liệu, lỗ bảo mật, crash") không gắn với spec, nên mọi thứ có thể mất dữ liệu đều chặn, dù hiếm đến đâu.
+  - Anh chốt: "nếu dính spec mà sai thì fix. ngoài spec thì supervisor + lead chốt với nhau trước -> ca tao cần tao quyết định thì hỏi tao". Ba loại ca lên anh ở trên là đề xuất của Claude, anh trả lời "Đúng".
+  - Ba mức finding (§6.5, §7.2): `blocking` (chỉ khi có `spec`), `outside_spec`, `non_blocking`. Verdict `fail` chỉ khi có finding `blocking`. Finding `non_blocking` (medium, low) vẫn là của riêng Lead như rev 5.20.
+  - Đúng hai lần từ chối mới (§9): `slp_review` từ chối finding `blocking` không có `spec`; `slp_accept` (và cổng review cuối của `slp_qa`, `slp_ship_package`) từ chối khi finding ngoài spec chưa được chốt và đồng ý. Kiểm quote của `slp_settle` (một tin của anh đã duyệt spec hay ship thì không dùng làm quote chốt) là kiểm trên quote, không phải cổng thứ ba.
+  - Luồng chốt (§5.3, §7.2): Lead ghi một `ruling` mang `settle: {review, findings}` (`review` là id task hoặc `final`; mỗi finding đúng một mục `{finding, do, why}`, `do` là `fix` / `later` / `drop`); plugin gửi ruling cho Supervisor; Supervisor ghi event `settle` bằng `slp_settle`, một lần cho mỗi ruling. `object` thì Lead sửa ruling một lần (ruling mới); vẫn không đồng ý thì Lead nói với Supervisor, và Supervisor hỏi anh. Mục `fix` đồng ý rồi thì Peer sửa, commit mới, review lại.
+  - Review kế tiếp của task nhận mục `## Settled outside the spec`: những mục `later` và `drop` đã đồng ý; chỉ báo lại khi diff mới làm đổi chúng (§6.5).
+  - Gói ship có mục `## Found outside the spec` (§6.7). Điểm QA ngoài bảng `E#` được Supervisor chốt với Lead theo cùng cách trước khi hỏi anh (luật prompt, plugin không kiểm).
+  - Không đổi: finding `non_blocking`, `dismiss_review`, mục `## Scope` của rev 5.20, QA. Review ghi trước rev 5.23 không có finding `outside_spec` (và finding `blocking` cũ không có `spec`), nên mọi kiểm mới trả "không có gì để chốt". Sau khi reload plugin, prompt reviewer và Peer mới có hiệu lực ở lần spawn sau; Lead và Supervisor đang chạy giữ prompt cũ tới khi có agent mới.
 - Rev 5.16 (2026-12-01, sau lần chạy thật đầu tiên trên repo grasp: feature `p2-fetch-article`, 12/12 task accept, ship local tại `82190ec`; anh chốt qua brainstorm cùng ngày). Thước đo của rev này: giảm việc của anh tới mức thấp nhất, vì đó là mục tiêu của SLP (§1). Bằng chứng từ run P2:
   - Supervisor chỉ chạy được lệnh đọc. Cài gói, merge, chạy thật đều chờ anh, mà trong Paseo anh không mở được terminal.
   - Lead không có mạng: `pnpm add better-sqlite3@12.5.0 --offline` lỗi `ERR_PNPM_NO_OFFLINE_META`. Spec chỉ ghi được "chưa có trong store của máy" và đẩy việc cài gói sang anh; gói sau đó được commit thẳng lên `main`, không qua review.
@@ -492,7 +501,7 @@ Mỗi dòng JSONL:
 | `brief` (version + sha256) | Supervisor | Bản ghi brainstorm, không có cổng duyệt (rev 5.9): goal, success criteria kiểm được, hard constraints, D#/H#, các hướng đã cân nhắc kèm lý do chọn, phạm vi được chất vấn, ngân sách, non-goals. Brief v1 tạo feature (slug do Supervisor đặt, chưa tồn tại) và gắn Supervisor với nó; Supervisor đã có feature không tạo được feature thứ hai. Supervisor ghi brief v1 ngay khi đặt được slug, để gọi được Lead sớm. Rev 5.18: brief v1 mang `request` (lời anh nguyên văn) và `goal`, để Lead khảo sát ngay (§6.1); brief mang `survey_skipped` khi bỏ qua khảo sát, và `chosen: {survey, option}` (`option` là `O#`) khi anh đã chọn phương án |
 | `survey` (version + sha256; rev 5.18) | Lead (qua `slp_survey`) | Khảo sát repo trước khi hướng được chọn (§6.1). Doc `survey.v<N>.md` do plugin dựng từ đủ các trường của tool (§7.2); event mang version, sha256, mỗi phương án `O#`, `name`, `smallest`, `size`, cùng `recommend` và `onlyOption` nếu có. Plugin gửi bản dựng cho Supervisor. Mỗi lần gọi là một version mới |
 | `premise` (D#/H# mới) | Supervisor (từ bản ghi brainstorm), Lead (từ spec) | H# phải có `verify_by` là phép đo có thể fail. Rev 5.9: `source` = `human` (anh chọn) / `supervisor` / `lead` (tự chọn), để lúc trình spec phần tự chọn hiện riêng. Chỉ Supervisor gắn được `human` (nó là vai hỏi anh); premise Lead thêm qua `slp_spec` luôn là `lead`, kể cả khi Lead ghi là anh đã xác nhận (rev 5.10, H2 smoke G1). Mọi premise chỉ ràng buộc Peer sau khi anh duyệt spec. Rev 5.10: `slp_brief` nhận **toàn bộ** premise bản ghi còn giữ, mỗi cái kèm `id` đã có (lấy từ kết quả `slp_brief` trước). Plugin giữ premise cũ khi `id` trỏ tới premise còn sống (chưa bị gạch) cùng loại và cùng tiêu đề; nếu không, plugin giữ premise còn sống có cùng loại và tiêu đề (so tiêu đề không phân biệt hoa thường, gộp khoảng trắng), kể cả khi `id` thiếu hay trỏ sai (smoke lại: nhãn D# trong brief lệch id của plugin). Mọi premise khác, kể cả premise đổi tiêu đề, thành D#/H# mới; premise cũ đó bị gạch theo §5.3. Hai mục trùng nhau trong cùng một lần gọi chỉ thành một premise. Event `brief` ghi danh sách id của version đó. Kết quả tool liệt kê id và tiêu đề của từng premise, cùng các id bị bỏ |
-| `human_decision` | Supervisor (hoặc Lead nếu anh nói thẳng với Lead; plugin báo Supervisor) | `quote`: nguyên văn lời anh; `decides`: approve spec/ship (kèm sha256 hoặc commit), supersede ID, keep ID, change goal (rev 5.9: bỏ approve brief). Plugin kiểm `quote` trong tin anh gửi (§7.6) |
+| `human_decision` | Supervisor (hoặc Lead nếu anh nói thẳng với Lead; plugin báo Supervisor) | `quote`: nguyên văn lời anh; `decides`: approve spec/ship (kèm sha256 hoặc commit), supersede ID, keep ID, change goal (rev 5.9: bỏ approve brief), settle (rev 5.23, kèm ruling R#). Plugin kiểm `quote` trong tin anh gửi (§7.6) |
 | `supersede` D#/H# | Chỉ đi kèm `human_decision` | ID bị thay phải đang hiệu lực |
 | `spec`, `plan` (version + sha256 + touch set) | Lead | plan: mỗi task có `Depends on`, task kiểm chứng có `Verifies`. Rev 5.11: `spec` mang `verify` (lệnh full suite, §6.2). Rev 5.17: `spec` mang `examples` (các mã `E#` của bảng `## Examples`) |
 | `plan_approved` | Supervisor | sha256 của plan |
@@ -501,12 +510,13 @@ Mỗi dòng JSONL:
 | `commit` | Plugin | hash, BASE, danh sách file, cờ: file ngoài touch set / file nhạy cảm bị loại |
 | `merge` | Plugin (khi Lead `slp_accept`, hoặc Lead yêu cầu merge main) | nguồn, đích, hash kết quả, conflict? |
 | `evidence` | Plugin | commit, lệnh (lấy từ plan hoặc spec đã duyệt, không lấy từ Peer), chạy qua `sandbox.runner`, exit code, thời gian |
-| `review` | Peer-review | commit được review, phát hiện (`file:line`, lệnh, mức) |
+| `review` | Peer-review | commit được review, phát hiện (`file:line`, lệnh, mức). Rev 5.23: mức là `blocking` (bắt buộc kèm `spec`: dòng spec bị code vi phạm), `outside_spec` hoặc `non_blocking`; event mang số `blocking` và số `outside` |
 | `qa` / `qa_result` (rev 5.17) | Supervisor (qua `slp_qa`) / plugin (thay QA, sau turn sạch của QA; QA nộp bằng `slp_qa_result`) | `qa`: lần thứ, commit (HEAD của `feat/<slug>`), worktree, branch, thư mục bằng chứng; không có agent id (ghi trước khi tạo QA, nối với QA qua branch). `qa_result`: lần thứ, commit, thư mục bằng chứng; `examples`: mỗi `E#` một `verdict` (`pass` / `fail` / `unclear` / `blocked`); `findings`: điểm `F#` ngoài bảng, loại `fail` / `unclear` / `blocked` / `note`; mỗi kết luận kèm câu spec, việc đã làm, điều đã thấy, file bằng chứng (ảnh, log); `checked`: điều QA rút từ spec và đã chạy. Chỉ ghi khi turn của QA kết thúc sạch, đủ mọi `E#` và worktree không đổi file tracked (§6.8) |
 | `challenge` C# | Peer-impl, Peer-review, Lead (lên Supervisor), Supervisor (lên anh) | target (T#/D#/H#/contract), claim, evidence (lệnh + output / test commit), impact, smallest_correction |
 | `challenge_resolved` | Lead (mức plan) hoặc đi kèm `human_decision` (mức brief/spec) | accepted / rejected + lý do |
 | `ask` Q# / `answer` | Peer → Lead; Lead → Supervisor | — |
-| `ruling` R# | Lead | quyết định, lý do, `cost_if_wrong`. Rev 5.14: `dismiss_review` = các task có review fail mà Lead gạt (§5.3) |
+| `ruling` R# | Lead | quyết định, lý do, `cost_if_wrong`. Rev 5.14: `dismiss_review` = các task có review fail mà Lead gạt (§5.3). Rev 5.23: có thể mang `settle: {review, findings}` (§5.3) |
+| `settle` (rev 5.23) | Supervisor (qua `slp_settle`) | trả lời một ruling có `settle`: `ruling` (R#), `verdict` (`agree` hoặc `object`), `note`, `asked_human` (true khi Supervisor đã hỏi anh và dẫn lời anh); một lần cho mỗi ruling. Khi có `quote`, Supervisor ghi thêm `human_decision` với `decides: "settle"` (§7.6) |
 | `confirms` H# | Lead | bắt buộc `evidence` |
 | `human_message` | Plugin | agent nhận, trích nội dung. Rev 5.14: `sentAt` = giờ của item timeline (giờ anh gửi), khi Paseo có trả |
 | `ops` | Plugin | limit_hit, resumed, no_report_nudge, touch_set_violation, agent_closed, reconcile, log_truncated, watch_sent, watch_skipped, watch_unanswered. Rev 5.14: thêm `report_failed` / `review_failed` (lỗi của bước sau turn, kèm `error`), và `agent_closed` mang `resumable`. Rev 5.15: thêm `turn_failed` (turn kết thúc `failed`, kèm `error`) và `messages_dropped` (feature không còn agent), `pr_failed` (`gh pr create` lỗi khi `openPr: true`, kèm `commit`, `branch`, `error`). Rev 5.17: `qa_invalid` (QA đổi file tracked, turn lỗi, hết turn không có lần nộp hợp lệ sau một lần nhắc, hay QA không tạo được), `qa_submitted` (lần nộp chờ turn kết thúc), `qa_turn_canceled`, `qa_base` (worktree của `slp_qa_base`) |
@@ -534,6 +544,12 @@ Mỗi dòng JSONL:
   - Ruling gạt review là quyết định của Lead có `cost_if_wrong`, hiện trong mục Rulings của gói ship kèm ghi chú "dismisses review of T#".
   - Spawn reviewer thứ hai trên cùng commit vẫn được; bản pass của nó không còn tự mở cổng khi bản fail kia còn đó.
   - `slp_accept` bị từ chối thì nêu reviewer nào còn bao nhiêu phát hiện chặn, và hai lối ra.
+- Rev 5.23, finding ngoài spec (thay cách tính mức của rev 5.20; "review fail" và `reviewOk` ở trên giữ nguyên, chỉ còn finding `blocking` có `spec` mới làm review fail):
+  - Một task chỉ được accept khi các finding `outside_spec` của những review đã tính trên commit hiện tại được một ruling ghi sau các review đó chốt và Supervisor đồng ý, và ruling không còn mục `fix`. Review ghi trước rev 5.23 không có finding loại này nên không bị hỏi gì thêm.
+  - "Review đã tính" là review đã chốt theo H-3 ở trên: mỗi reviewer chỉ tính bản mới nhất của nó, nên finding của mọi reviewer của commit cộng lại.
+  - Ruling "chốt" một review khi có `settle.review` bằng id task (hay `final`) và được ghi sau review đã tính mới nhất. Ruling ghi trước một review không chốt review đó. Ruling mới nhất thắng; Supervisor trả lời mỗi ruling một lần.
+  - Trạng thái của chỗ chờ: chưa có ruling → chờ Lead; có ruling mà chưa có `settle` → chờ Supervisor; `object` → Lead sửa ruling một lần, hoặc nói với Supervisor để hỏi anh; `agree` mà còn mục `fix` → sửa rồi review lại (commit mới, review cũ hết hiệu lực); `agree` không còn mục `fix` → không còn gì chờ.
+  - Review cuối (rev 5.19) theo cùng luật: review cuối sạch vẫn có thể còn finding ngoài spec chưa chốt, và khi đó `slp_qa` và `slp_ship_package` chờ.
 - Rev 5.14 (H-4), trạng thái ship: sau `ship_package` mới nhất mà có `pushed` và chưa có `shipped` thì feature ở trạng thái **đã push, PR chưa mở**. Lúc đó không còn "chờ anh duyệt ship", và plugin không nhắc anh duyệt nữa.
 - Feature chỉ nghiệm thu khi: không task `stale`/`parked`, không challenge mở, `evidence` xanh của lệnh `verify` trong spec đã duyệt mới nhất (full suite; rev 5.11, trước đó là lệnh của project) trên HEAD của `feat/<slug>`. Rev 5.12: lệnh đó phải fail khi không có test nào chạy (§6.2). Rev 5.13: trước lệnh đó, plugin chạy `setup` của cùng spec trong worktree Lead (§6.2).
 - Rev 5.17: gói ship chỉ dựng được khi có `qa_result` trên đúng HEAD của `feat/<slug>` (`flags.qa`, §6.8). Dòng không `pass` không chặn gói, nhưng đứng đầu mục QA của gói ship (mục này ngay sau Evidence).
@@ -776,6 +792,13 @@ Không phải challenge:
 - Peer có ba cách dừng có kiểu, mỗi cách kèm bằng chứng, hệ quả và quyết định hoặc dependency cần: tiền đề sai → `slp_challenge`; thiếu một tiền đề chưa ai sở hữu → `blocked` loại dependency; hết đường an toàn trong task → `blocked`.
 - Lead đóng mỗi report bằng một quyết định: accept (`slp_accept`); yêu cầu sửa cụ thể (`slp_send` tới task, nêu thiếu gì); release kèm lý do (`slp_release`); hoặc hoãn, nêu ai giữ bước tiếp và lúc quay lại. Im lặng, "DONE" hay test xanh không phải quyết định. Gói kiểm (§7.7) liệt kê mọi report còn chờ Lead.
 
+**Mức finding của review** (rev 5.23): rev 5.23 thay điều kiện chặn: không còn chặn theo mức critical/high, mà theo việc finding có chỉ ra được dòng spec hay không. Mức medium và low vẫn do Lead quyết như rev 5.20.
+- `blocking`: code vi phạm một dòng của spec (contract C#, Example E#, quyết định D#, lệnh `verify`, hay dòng spec giữ hành vi cũ); finding phải có `spec` nêu dòng đó. Một biến thể mà spec không mô tả không phải là dòng đó. Peer sửa.
+- `outside_spec`: reviewer đánh critical hoặc high mà không nêu được dòng spec. Không làm review fail. Lead và Supervisor chốt (§5.3): sửa ngay, để sau, hay bỏ. Lead cân: ai gặp ca đó và bao lâu một lần, nặng đến đâu, sửa bây giờ hay sau tốn bao nhiêu, và brief nói gì đang bị đe doạ.
+- `non_blocking`: medium và low; Lead quyết một mình (rev 5.20, không đổi).
+- Lên anh (rev 5.23), Supervisor gom một câu hỏi, chỉ trong ba ca: hai vai không thống nhất (sau khi Lead đã sửa ruling một lần); cách sửa đổi điều anh đã chốt hoặc thêm task, vượt ước lượng; hai vai muốn để lại lỗi mất dữ liệu hoặc hở bảo mật. Mọi ca khác hai vai tự chốt. Supervisor ghi lời anh bằng `slp_settle` kèm `quote` (§7.6).
+- Brief của reviewer kế tiếp có mục `## Settled outside the spec` liệt kê các mục `later` và `drop` đã đồng ý, để không mở lại khi diff không đổi chúng.
+
 **`slp_ask` / `slp_answer`** — kênh hỏi không chặn:
 - Peer → Lead, Lead → Supervisor. Plugin giao câu hỏi khi người nhận kết thúc turn (không ngắt giữa turn), giao câu trả lời ngược lại cho người hỏi.
 - Q#/answer nằm trong state. Câu trả lời làm đổi hướng → Lead ghi thêm ruling hoặc challenge tương ứng.
@@ -799,6 +822,7 @@ Rev 5.16 (run P2: ba lần anh phải hỏi "cần tao làm gì"): mỗi tin Sup
 ### 6.7 Ship
 
 - Gói ship: diff tóm tắt (file, dòng), success criteria từng cái → bằng chứng, `evidence` của plugin trên commit ship, danh sách rulings kèm `cost_if_wrong`, giả thuyết còn open, những gì khác với brief. Rev 5.16: thêm các `host_commit` của Supervisor từ khi feature bắt đầu (rev 5.17: không còn `host_run`). Rev 5.17: mục `## QA` ngay sau Evidence: điểm `fail` / `unclear` đứng đầu, rồi `blocked`, `note`, bảng `E#` và danh sách điều đã kiểm (§6.8).
+- Rev 5.23: gói ship có thêm mục `## Found outside the spec`, đứng trước `## Rulings` (sau mục QA): mỗi finding ngoài spec đã chốt và đã được đồng ý, một dòng, kèm cách xử (`fix now`, `left for later`, `dropped`), lý do, và ai quyết (Lead và Supervisor, hoặc anh khi Supervisor đã hỏi anh). Không có finding nào được chốt thì không có mục này.
 - Rev 5.16: ở local mode, sau khi ship Supervisor merge `feat/<slug>` vào base như một việc host, theo mode anh chọn (Always Ask: popup); lần merge đó thành một `host_commit`. Với remote, anh vẫn merge PR.
 - Rev 5.17, push nhánh base: ở remote mode, commit của Supervisor trên base (việc host) không đi qua `slp_ship`. Supervisor hỏi anh, và sau khi anh đồng ý một dòng thì tự push nhánh base lên `ship.remote` từ shell của mình. Luật prompt; plugin không kiểm quote và không chặn lần push này. Remote từ chối (ví dụ branch protection) thì Supervisor báo anh một dòng, kèm lệnh hay link PR để anh làm nốt. Các commit đó vẫn nằm trong `host_commit` và gói ship. Nhánh feature và PR chỉ qua `slp_ship`, như dưới; plugin không còn từ chối `git push`/`gh pr` từ shell, nên đây cũng là luật prompt.
 - Anh duyệt bằng một câu trả lời rõ (ví dụ "ship"); không cần gõ hash. Supervisor ghi `human_decision` kèm quote và commit hash của `ship_package` vừa trình; plugin kiểm (§7.6).
@@ -1025,10 +1049,15 @@ Mọi vai: `slp_state(scope?)` — đọc digest / event của feature mình. Re
 
 | Vai | Tool |
 |---|---|
-| Supervisor | `slp_brief` (ghi version; v1 tạo feature; rev 5.18: `request`, `goal`, `survey_skipped`, `chosen` tuỳ chọn), `slp_human_decision`, `slp_approve_plan`, `slp_spawn` (Lead), `slp_send` (→ Lead hay QA của mình; `mode`: `queue` mặc định / `steer` / `interrupt`), `slp_answer` (cho Lead), `slp_challenge` (→ anh, dạng câu hỏi gom), `slp_watch_result`, `slp_activity` (Lead, Peer, QA của feature mình), `slp_qa` (rev 5.17, §6.8), `slp_ship_package`, `slp_ship`, `slp_checkpoint`. Rev 5.17 bỏ `slp_host_run` (rev 5.16): việc host chạy thẳng trong shell của Supervisor (§4) |
-| Lead | `slp_survey` (rev 5.18), `slp_spec`, `slp_plan`, `slp_spawn` (Peer; `merge_base` cho task resolve), `slp_send` (→ Peer của mình, có `mode`; → Supervisor, chỉ `queue`), `slp_activity` (Peer của mình), `slp_accept`, `slp_release`, `slp_merge_main`, `slp_rule`, `slp_resolve`, `slp_confirm`, `slp_answer`, `slp_ask` (→ Supervisor), `slp_challenge` (→ Supervisor), `slp_human_decision` (khi anh nói thẳng với Lead), `slp_checkpoint` |
+| Supervisor | `slp_brief` (ghi version; v1 tạo feature; rev 5.18: `request`, `goal`, `survey_skipped`, `chosen` tuỳ chọn), `slp_human_decision`, `slp_approve_plan`, `slp_spawn` (Lead), `slp_send` (→ Lead hay QA của mình; `mode`: `queue` mặc định / `steer` / `interrupt`), `slp_answer` (cho Lead), `slp_challenge` (→ anh, dạng câu hỏi gom), `slp_watch_result`, `slp_activity` (Lead, Peer, QA của feature mình), `slp_qa` (rev 5.17, §6.8), `slp_ship_package`, `slp_ship`, `slp_checkpoint`, `slp_settle` (rev 5.23). Rev 5.17 bỏ `slp_host_run` (rev 5.16): việc host chạy thẳng trong shell của Supervisor (§4) |
+| Lead | `slp_survey` (rev 5.18), `slp_spec`, `slp_plan`, `slp_spawn` (Peer; `merge_base` cho task resolve), `slp_send` (→ Peer của mình, có `mode`; → Supervisor, chỉ `queue`), `slp_activity` (Peer của mình), `slp_accept`, `slp_release`, `slp_merge_main`, `slp_rule` (rev 5.23: thêm `settle`), `slp_resolve`, `slp_confirm`, `slp_answer`, `slp_ask` (→ Supervisor), `slp_challenge` (→ Supervisor), `slp_human_decision` (khi anh nói thẳng với Lead), `slp_checkpoint` |
 | Peer-impl | `slp_report`, `slp_challenge`, `slp_ask` |
-| Peer-review | `slp_review`, `slp_challenge`, `slp_ask` |
+| Peer-review | `slp_review` (rev 5.23: `findings[].severity` là `blocking` / `outside_spec` / `non_blocking`; `findings[].spec` tuỳ chọn, bắt buộc với `blocking`), `slp_challenge`, `slp_ask` |
+
+Rev 5.23, ba chỗ đổi của tool:
+- `slp_review {commit, verdict, findings}`: mỗi finding có `severity` (`blocking`, `outside_spec`, `non_blocking`), `spec` (dòng spec bị vi phạm: C#, E#, D#, `verify`…; bắt buộc khi `blocking`), `file`, `line`, `issue`, `command`. `verdict` `fail` chỉ khi có finding `blocking`; `pass` không được mang finding `blocking`. Event `review` mang số `blocking` và số `outside`. Thông báo cho Lead đếm riêng ba loại, và khi có finding ngoài spec thì nhắc chốt trước.
+- `slp_rule {decision, reason, cost_if_wrong, settle?}`: `settle: {review, findings: [{finding, do, why}]}`, `review` là id task hay `final`, `do` là `fix` / `later` / `drop`. Plugin kiểm đầu vào (lỗi nhập, không phải cổng): review đó phải có finding `outside_spec` đã tính trên commit hiện tại (hay trên HEAD, với `final`), và số mục `findings` phải đúng số finding đó, mỗi finding một quyết định. Ruling có `settle` được gửi cho Supervisor kèm quyết định của từng finding, lý do, `cost_if_wrong` và các finding như reviewer viết.
+- `slp_settle {ruling, verdict, note, quote?}` (Supervisor): `ruling` là R# có `settle`; `verdict` là `agree` hoặc `object`; `note` bắt buộc; `quote` là lời anh nguyên văn khi Supervisor đã hỏi anh trước. Mỗi ruling chỉ nhận một câu trả lời. Có `quote` thì plugin kiểm như ở §7.6 (tin mới nhất của anh sau ruling; câu chứa quote không phủ định, không là câu hỏi; không đòi câu đồng ý thuần) và ghi `human_decision` với `decides: "settle"`, rồi `settle` với `asked_human: true`. Kiểm quote bổ sung: một tin của anh đã dùng để duyệt spec hay ship thì bị từ chối làm quote chốt ("quote rejected: that message already approved the spec or the ship; ask the human about R# separately"); ngược lại một tin của anh được dùng cho nhiều lần chốt. Đây là kiểm trên quote, không phải cổng. Kết quả báo Lead: `agree` thì nêu số mục `fix` còn phải sửa, `object` thì bảo sửa ruling một lần.
 | QA (rev 5.17) | `slp_qa_result`, `slp_qa_base` (worktree tại base để so lỗi có từ trước), `slp_ask` (→ Supervisor) |
 
 **`slp_survey` (rev 5.18, Lead, §6.1).** Mỗi lần gọi là một version mới của doc `survey`. `where` là đường dẫn tính từ gốc repo. Trường:
@@ -1148,6 +1177,8 @@ Rev 5.16, bớt bắt anh gõ lại (run P2, ba lần bị từ chối):
 | `tao chọn B cho Medium` | "no message from the human after the item": anh trả lời trước khi Supervisor mở item | Prompt Supervisor: ghi item vào plugin trước rồi mới hỏi anh (§6.6) |
 
 Phần lõi không đổi: câu trích phải là lời anh gõ thật, nằm trong tin mới nhất, không phủ định, không là câu hỏi; ở cổng duyệt mọi mệnh đề phải là câu đồng ý thuần, nên "ok nhưng…", "chưa duyệt", "If CI passes, ship." vẫn bị từ chối.
+
+Rev 5.23, quote của `slp_settle`: lời anh về một ruling chốt finding ngoài spec được kiểm như trên (tin phải sau ruling, không phủ định, không là câu hỏi), nhưng không đòi câu đồng ý thuần, vì anh có thể chọn "sửa ngay" hay "bỏ" cho từng mục. Một tin đã duyệt spec hay ship không dùng được làm quote chốt; một tin chốt thì được dùng cho nhiều ruling.
 
 ### 7.7 Nhịp kiểm
 
@@ -1301,6 +1332,10 @@ Tắt một cờ → cơ chế đó không chạy, hệ thống quay về hành 
 | Plan chạm contract feature khác đang giữ | `slp_approve_plan` bị từ chối; Lead thêm `Waits on` hoặc bỏ contract; không xếp được → Supervisor hỏi anh thứ tự |
 | Gói kiểm tới khi Supervisor đang bận (đang chat với anh) | Chờ Supervisor rảnh; gói mới thay gói cũ |
 | Steer tới Lead đang chạy | T21: chen được vào turn, nhưng huỷ tool đang chờ (permission đang treo biến mất); Lead tự chạy lại nếu cần |
+| `slp_review` có finding `blocking` không có `spec` (rev 5.23) | Từ chối: `finding N is "blocking" but names no spec line: set spec to the contract, Example, decision or verify command the code breaks (C3, E18, D11, "verify"), or file it as "outside_spec"`. Reviewer nêu dòng spec hoặc đổi finding thành `outside_spec`. Kiểm đầu vào cùng review: `fail` mà không có finding `blocking`, hoặc `pass` mà có, cũng bị từ chối kèm cách sửa |
+| `slp_accept` khi review đã tính của task còn finding `outside_spec` chưa được chốt và đồng ý (rev 5.23) | Từ chối, nêu bước còn thiếu: chưa ruling (`... that nobody settled: decide each one (fix, later or drop) in one slp_rule with settle: ...`); có ruling mà Supervisor chưa trả lời; Supervisor `object` (sửa ruling một lần, hoặc nói với Supervisor để hỏi anh); hoặc `agree` mà còn mục `fix` (sửa rồi review lại). `slp_qa` và `slp_ship_package` từ chối vì cùng lý do với review cuối. Không phải cổng thêm cho review fail: cổng này chỉ mở khi review không còn gì chờ |
+| `slp_settle` với quote là tin đã duyệt spec hay ship (rev 5.23) | Từ chối: `quote rejected: that message already approved the spec or the ship; ask the human about R# separately`. Kiểm trên quote, không phải cổng thứ ba; một tin của anh được dùng cho nhiều lần chốt |
+| `slp_rule settle` cho review không có finding ngoài spec, hay thiếu quyết định cho finding (rev 5.23) | Lỗi nhập, kèm số finding còn mở: `settle: <review> has no counted review with findings outside the spec on its current commit`, hoặc `... has N finding(s) outside the spec; decide each one (you listed M)` |
 | Fix round 3 | Lead bắt buộc đối chiếu tiền đề (§6.5). Rev 5.20: review thứ 3 còn blocking → Lead quyết từng finding (sửa thêm, follow-up bằng `dismiss_review`, challenge); review thứ 4 trở đi chỉ xét cái còn mở và diff của lần sửa cuối; round 5 (trần Superpowers) → park / hoãn / leo thang |
 | Challenge không ai trả lời | Quá `challengeAnswerMinutes` → nhắc Lead; quá gấp đôi → báo Supervisor |
 | Anh vắng ở cổng | Việc độc lập chạy tiếp; Supervisor nhắc sau `limits.humanReminderMinutes` (rev 5.9, thay heartbeat); không gì được push |
@@ -1599,6 +1634,39 @@ Kiểm live (controller chạy qua paseo CLI; popup chỉ trả lời deny; mọ
 
 - Unit test: Lead đóng 2 lần không chạy turn, thêm một lượt đối soát phát lại ở giữa → Supervisor được báo 1 lần, 2 lần đóng sau ghi `notified: false`; sau đó Lead mất hẳn → vẫn báo "gone". Peer đóng, chạy một turn, đóng lại → Lead được báo 2 lần. Mặc định `rotation.contextRatio` là 0.4.
 - Đo lại: sau feature thật kế tiếp, chạy `~/slp-spike/token-measure/measure.py` và `by_trigger.py`, so tiền Supervisor và Lead với 4 feature đã đo ở mục Rev 5.22 đầu spec.
+- Nghiệm thu: lần anh chạy thật kế tiếp.
+
+### 11.10 Kiểm thử rev 5.23
+
+Unit test (`plugin/test/outsideSpec.test.ts`, `tools.work.test.ts`, `prompts.test.ts`, `authority.test.ts`); tên là tên `it(...)` trong code:
+- Trạng thái finding ngoài spec (`outsideSpec.test.ts`):
+  - "counts a review only after the plugin checked it, and only the latest of each reviewer";
+  - "asks for nothing when no counted review holds a finding outside the spec, old reviews included";
+  - "blocks until a ruling settles every finding and the Supervisor agrees";
+  - "keeps blocking after an objection, and after an agreed ruling that says fix";
+  - "does not let a ruling recorded before a review settle that review";
+  - "sums the findings of every reviewer of the commit";
+  - "lists agreed settlements for the ship package, and names the human when they were asked";
+  - "tells the next reviewer what was left unfixed on purpose, not what was sent back to fix".
+- Review cuối chờ chốt (`outsideSpec.test.ts`): "is missing while a clean final review holds an unsettled finding outside the spec, and clean after the agreed ruling"; "still reports an old failing final review the old way".
+- `slp_review` (`tools.work.test.ts`):
+  - "refuses a blocking finding that names no spec line, and says where else it goes (rev 5.23)";
+  - "refuses a fail verdict without a blocking finding, and a pass verdict with one (rev 5.23)";
+  - "records a passing review with findings outside the spec, and counts them (rev 5.23)";
+  - "records a failing review whose blocking finding names its spec line (rev 5.23)".
+- `slp_accept`, `slp_rule {settle}`, `slp_settle` (`tools.work.test.ts`):
+  - "accepts a task only after its findings outside the spec are settled and agreed (rev 5.23)";
+  - "keeps a task with an agreed fix out of the feature branch (rev 5.23)";
+  - "takes a settling ruling only for a review that has findings outside the spec, one decision per finding (rev 5.23)";
+  - "records the Supervisor's one answer and tells the Lead what follows (rev 5.23)";
+  - "lets only the Supervisor answer, and leaves the derived state readable (rev 5.23)";
+  - "checks the human's words when the Supervisor asked them first, and records who decided (rev 5.23)";
+  - "refuses as a settle quote a message that already approved the spec or the ship (rev 5.23)";
+  - "lets one human message back the settlements of two rulings (rev 5.23)".
+- Quyền ghi event (`authority.test.ts`): `settle` chỉ Supervisor ghi được, Lead thì không.
+- Gói ship (`tools.work.test.ts`): "lists agreed settlements of findings outside the spec, and nothing when there are none".
+- Prompt (`prompts.test.ts`): "tells the next reviewer what an agreed settlement left unfixed, so it is not reported again (rev 5.23)".
+- Đo lại: ở feature thật kế tiếp, đếm số finding `outside_spec`, số ruling `settle` bị `object`, số lần anh được hỏi vì ruling `settle`, và tỉ lệ task qua review đầu so với 20–46% ở 5 feature đã đo (mục Rev 5.23 đầu spec).
 - Nghiệm thu: lần anh chạy thật kế tiếp.
 
 ## 12. Paseo: đã kiểm và giả định

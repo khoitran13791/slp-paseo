@@ -463,6 +463,25 @@ describe("challenges, questions, messages", () => {
     await w.ctx.router.flush();
     expect(w.paseo.sent.at(-1)).toMatchObject({ agentId: "peer-1", behavior: "interrupt" });
   });
+  it('delivers a Lead\'s slp_send {to: "review <task id>"} to that task\'s reviewer (huskit scheduling-1b4, 2026-12-11: three such messages never left the queue)', async () => {
+    const w = world();
+    bound(w.ctx, { role: "peer-review", project: "demo", feature: "cache", task: "T1", worktree: "/r", reviewCommit: "abc", parentAgentId: "lead-1" }, "rev-1");
+    w.paseo.statuses.set("rev-1", "idle");
+    expect((await w.call(w.lead, "slp_send", { to: "review T1", text: "resume the review" })).isError).toBeFalsy();
+    await w.ctx.router.flush();
+    expect(w.paseo.sent.at(-1)).toMatchObject({ agentId: "rev-1", text: expect.stringContaining("resume the review") });
+    expect(w.ctx.router.pending()).toHaveLength(0);
+    expect((await w.call(w.sup, "slp_send", { to: "review T1", feature: "cache", text: "x" })).text).toMatch(/cannot message peer-review/);
+  });
+  it("refuses slp_send to a task or a reviewer that no agent holds, and queues nothing", async () => {
+    const w = world();
+    const noPeer = await w.call(w.lead, "slp_send", { to: "T9", text: "go" });
+    expect(noPeer.isError).toBe(true);
+    expect(noPeer.text).toMatch(/T9/);
+    const noReviewer = await w.call(w.lead, "slp_send", { to: "review T1", text: "resume" }); // T1 has a Peer-impl, no reviewer
+    expect(noReviewer.isError).toBe(true);
+    expect(w.ctx.router.pending()).toHaveLength(0);
+  });
   it("records rulings and confirms only open hypotheses with evidence", async () => {
     const w = world();
     await w.call(w.sup, "slp_brief", { feature: "cache", title: "C", markdown: "x", premises: [{ kind: "hypothesis", title: "h", verify_by: "bench" }] });

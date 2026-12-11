@@ -350,6 +350,31 @@ describe("permissions, archive, tick", () => {
     expect(w.ctx.identities.byAgent("peer-1")).not.toBeNull();
     expect(w.paseo.sent.filter((s) => s.agentId === "lead-1" && /runtime of peer-impl T1 closed[\s\S]*slp_release T1/.test(s.text))).toHaveLength(1);
   });
+  it("tells the Lead when a reviewer's runtime closes before its review counted", async () => {
+    const w = world();
+    bound(w.ctx, { role: "peer-review", project: "demo", feature: "cache", task: "T1", worktree: null, reviewCommit: "abc", parentAgentId: "lead-1" }, "rev-6");
+    w.paseo.statuses.set("rev-6", "closed");
+    w.paseo.persistenceOf.set("rev-6", { provider: "codex", sessionId: "s-r6" });
+    await onAgentClosed(w.ctx, "rev-6");
+    await w.ctx.router.flush();
+    expect(w.paseo.sent.filter((s) => s.agentId === "lead-1" && s.text.includes("runtime of peer-review T1 closed"))).toHaveLength(1);
+  });
+  it("does not tell the Lead when a reviewer closes after its review counted: it is an idle close of a finished reviewer (huskit scheduling-1b4, 2026-12-11: 11 such notices, 3 read as the running reviewer dying)", async () => {
+    const w = world();
+    const rwt = join(w.home, "rev7"); sh(w.repo, "git", ["-c", "core.hooksPath=/dev/null", "worktree", "add", "-q", "--detach", rwt, "main"]);
+    bound(w.ctx, { role: "peer-review", project: "demo", feature: "cache", task: "T1", worktree: rwt, reviewCommit: "abc", parentAgentId: "lead-1" }, "rev-7");
+    w.store.append({ feature: "cache", kind: "review", by_role: "peer-review", by_agent: "rev-7", data: { task: "T1", commit: "abc", verdict: "fail", blocking: 1, findings: [] } });
+    w.ctx.toolCalls.set("rev-7", Date.now() + 1);
+    await onTurnEnded(w.ctx, { agent: { id: "rev-7" }, outcome: done }); // the plugin counts the review and passes it to the Lead
+    w.paseo.statuses.set("rev-7", "closed");
+    w.paseo.persistenceOf.set("rev-7", { provider: "codex", sessionId: "s-r7" });
+    await onAgentClosed(w.ctx, "rev-7");
+    await w.ctx.router.flush();
+    expect(w.paseo.sent.filter((s) => s.agentId === "lead-1" && s.text.includes("Review of T1 @abc: fail"))).toHaveLength(1);
+    expect(w.paseo.sent.filter((s) => s.agentId === "lead-1" && s.text.includes("runtime of peer-review T1 closed"))).toHaveLength(0);
+    expect(w.store.all().filter((e) => e.kind === "ops" && e.data.type === "agent_closed" && e.data.agentId === "rev-7")).toMatchObject([{ data: { resumable: true, notified: false } }]);
+    expect(w.ctx.identities.byAgent("rev-7")).not.toBeNull(); // kept: a message from the Lead still reopens it
+  });
   it("tells the parent once while the closed agent runs no turn, records the repeat close, and still reports it gone (rev 5.22)", async () => {
     const w = world();
     w.paseo.statuses.set("lead-1", "closed");

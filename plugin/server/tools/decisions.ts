@@ -8,7 +8,7 @@ import { checkPlan, contractsOf } from "../planCheck";
 import { findHumanQuote, messageUsed, versionsIn } from "../quote";
 import { optionSummaries, renderSurvey, SurveyInput, surveyProblem } from "../survey";
 import { exampleIds, sectionOf, subsectionOf } from "../specSections";
-import type { Address } from "../router";
+import { edgeAllowed, type Address } from "../router";
 import type { Role } from "../roles";
 import { chosenOption, deriveFeature, surveyPending, taskDef, type FeatureState, type PlanTask, type PremiseState, type SurveyState } from "../store/derive";
 import { defineTool, ToolError } from "./define";
@@ -460,15 +460,22 @@ export function decisionTools(ctx: Ctx): ToolDef[] {
       },
     }),
     defineTool({
-      name: "slp_send", description: 'Send a message along an allowed edge: to "lead", "supervisor", "qa" (a Supervisor to its QA), or a task id (a Peer of your feature). mode "steer" adds it to the recipient\'s running turn, "interrupt" cancels that turn first; both only from a Supervisor to its Lead or QA, or from a Lead to its Peers.',
+      name: "slp_send", description: 'Send a message along an allowed edge: to "lead", "supervisor", "qa" (a Supervisor to its QA), a task id (the Peer-impl of that task in your feature), or "review <task id>" (its reviewer; "review final" for the final reviewer). mode "steer" adds it to the recipient\'s running turn, "interrupt" cancels that turn first; both only from a Supervisor to its Lead or QA, or from a Lead to its Peers.',
       roles: ["supervisor", "lead"],
       input: z.object({ to: z.string().min(1), feature: SLUG.optional(), text: z.string().min(1), mode: z.enum(["queue", "steer", "interrupt"]).default("queue") }),
       run(who, a) {
         const feature = requireFeature(who, a.feature);
+        const review = a.to.match(/^review (\S+)$/); // the name the watch pack and slp_activity give a reviewer
         const to: Address = a.to === "lead" ? leadAddress(who.project, feature)
           : a.to === "supervisor" ? supervisorAddress(who.project, feature)
           : a.to === "qa" ? { role: "qa", project: who.project, feature }
+          : review ? { role: "peer-review", project: who.project, feature, task: review[1]! }
           : { role: "peer-impl", project: who.project, feature, task: a.to };
+        // A Peer address that no agent holds never resolves, so the message would stay in the queue while the sender reads "Queued"
+        // (huskit scheduling-1b4, 2026-12-11: three messages to "review T4" / "review T5").
+        if ((to.role === "peer-impl" || to.role === "peer-review") && edgeAllowed(who, to) && !ctx.identities.current(to.role, to.project, to.feature, to.task)) {
+          throw new ToolError(`no ${to.role === "peer-review" ? "reviewer" : "Peer-impl"} holds ${to.task} in ${feature}, so nothing was sent. Use a task id for its Peer-impl or "review <task id>" for its reviewer.`);
+        }
         routeFrom(ctx, who, to, a.text, a.mode);
         return a.mode === "queue" ? "Queued; delivered when the recipient is idle." : `Sent with ${a.mode}: it reaches the recipient now if it is running, otherwise when it is idle.`;
       },

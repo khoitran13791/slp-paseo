@@ -306,13 +306,18 @@ export async function onAgentClosed(ctx: Ctx, agentId: string): Promise<void> {
   // Rev 5.22: the parent already heard of a close and the agent ran no turn since, so this close is not news. Each notice woke a
   // Lead or Supervisor after its cache had expired (79 of 126 notices measured were such repeats).
   const repeat = presence === "resumable" && ctx.flags.closeNotified.has(agentId);
-  appendPlugin(ctx, ident.project, ident.feature, { kind: "ops", data: { type: "agent_closed", agentId, role: ident.role, task: ident.task, resumable, ...(repeat ? { notified: false } : {}), summary: `${ident.role}${ident.task ? ` ${ident.task}` : ""} closed: ${what}` } });
+  // A reviewer whose review already counted has nothing left to deliver: this is the idle release of a finished agent. The notice woke the
+  // Lead and read like the running reviewer of the same task dying (huskit scheduling-1b4, 2026-12-11: 11 such notices, 3 false alarms).
+  const finished = presence === "resumable" && ident.role === "peer-review" && !!ident.feature
+    && ctx.stores.feature(ident.project, ident.feature).all().some((e) => e.kind === "ops" && e.data.type === "review_checked" && e.data.agentId === agentId);
+  const quiet = repeat || finished;
+  appendPlugin(ctx, ident.project, ident.feature, { kind: "ops", data: { type: "agent_closed", agentId, role: ident.role, task: ident.task, resumable, ...(quiet ? { notified: false } : {}), summary: `${ident.role}${ident.task ? ` ${ident.task}` : ""} closed: ${what}` } });
   if (presence === "gone") { retireLost(ctx, ident); return; }
   // Rev 5.15 (smoke S2): unknown is what quitting Paseo gives every agent at once. The reconcile after the restart checks each one, so a
   // notice now would only cost each Supervisor a turn.
   if (presence === "unknown") return;
   // Kept: the parent hears it, because on Paseo 0.12 a crashed agent can look the same, and a human may have closed it to stop it.
-  if (!ident.feature || repeat) return;
+  if (!ident.feature || quiet) return;
   if (ident.role === "peer-impl" || ident.role === "peer-review") { notify(ctx, leadAddress(ident.project, ident.feature), `The runtime of ${ident.role} ${ident.task} closed (its session is saved). The next message should reopen it; if a message to it fails, the plugin retires it and tells you. If it does not answer, slp_release ${ident.task} and spawn a new Peer.`); ctx.flags.closeNotified.add(agentId); }
   if (ident.role === "lead") { notify(ctx, supervisorAddress(ident.project, ident.feature), `The runtime of the lead of ${ident.feature} closed (its session is saved). The next message should reopen it; if a message to it fails, the plugin retires it and tells you, and you start a new Lead with slp_spawn {role: "lead"}.`); ctx.flags.closeNotified.add(agentId); }
 }

@@ -549,6 +549,21 @@ describe("report → review → accept", () => {
     const settle = (findings: unknown[], review = "T1") => r.call(r.lead, "slp_rule", { decision: "later: one owner per shop today", reason: "no pilot is waiting", cost_if_wrong: "one owner loses an edit", settle: { review, findings } });
     return { ...r, told, settle };
   }
+  it("accepts a task only after its findings outside the spec are settled and agreed (rev 5.23)", async () => {
+    const r = await withOutsideFinding();
+    expect(await r.told("lead", /Review of T1 @[0-9a-f]{7}: pass, 0 blocking, 1 outside the spec, 0 non-blocking[\s\S]*\[outside_spec\] src\.ts:1[\s\S]*slp_rule with settle/)).toBe(true);
+    expect(await r.call(r.lead, "slp_accept", { task: "T1" })).toMatchObject({ isError: true, text: expect.stringMatching(/T1 has 1 finding outside the spec[\s\S]*nobody settled/) });
+    await r.settle([{ finding: "two tabs overwrite", do: "later", why: "one owner per shop today" }]);
+    expect(await r.call(r.lead, "slp_accept", { task: "T1" })).toMatchObject({ isError: true, text: expect.stringMatching(/the Supervisor has not answered yet \(slp_settle \{ruling: "R1"\}\)/) });
+    await r.call(r.sup, "slp_settle", { feature: "cache", ruling: "R1", verdict: "agree", note: "ok" });
+    expect((await r.call(r.lead, "slp_accept", { task: "T1" })).text).toMatch(/T1 accepted and merged/);
+  });
+  it("keeps a task with an agreed fix out of the feature branch (rev 5.23)", async () => {
+    const r = await withOutsideFinding();
+    await r.settle([{ finding: "two tabs overwrite", do: "fix", why: "two owners share one shop" }]);
+    await r.call(r.sup, "slp_settle", { feature: "cache", ruling: "R1", verdict: "agree", note: "ok" });
+    expect(await r.call(r.lead, "slp_accept", { task: "T1" })).toMatchObject({ isError: true, text: expect.stringMatching(/R1 settles 1 finding of T1 as "fix"/) });
+  });
   it("takes a settling ruling only for a review that has findings outside the spec, one decision per finding (rev 5.23)", async () => {
     const r = await withOutsideFinding();
     expect(await r.settle([{ finding: "two tabs", do: "later", why: "rare" }], "T2")).toMatchObject({ isError: true, text: expect.stringMatching(/settle: T2 has no counted review with findings outside the spec/) });

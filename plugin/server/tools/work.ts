@@ -16,6 +16,7 @@ import { finalReviewBrief, leadKickoff, reviewBrief, surveyKickoff, taskBrief, t
 import { latestQaResult, qaBases, renderQa, type QaResult } from "../qa";
 import type { SlpEvent } from "../store/events";
 import { findHumanQuote, messageUsed, verifyShipApproval } from "../quote";
+import { countedTaskReviews, outsideSpecBlocker } from "../outsideSpec";
 import { sectionOf } from "../specSections";
 import { missingProfileError, missingProviderError, normalizeModel, providerString, type Role } from "../roles";
 import { acceptanceBlockers, deriveFeature, evidencePassed, fullSuiteCommand, surveyPending, taskDef, type FeatureState } from "../store/derive";
@@ -342,14 +343,18 @@ export function finalizeReview(ctx: Ctx, rev: Identity): boolean {
   const review = [...events].reverse().find((e) => e.kind === "review" && e.by_agent === rev.agentId && e.data.commit === rev.reviewCommit);
   if (!review || events.some((e) => e.kind === "ops" && e.data.type === "review_checked" && e.data.reviewSeq === review.seq)) return false;
   appendPlugin(ctx, rev.project, rev.feature, { kind: "ops", data: { type: "review_checked", task: rev.task, commit: review.data.commit, agentId: rev.agentId, reviewSeq: review.seq } });
-  const findings = (review.data.findings as Array<{ severity: string; file: string; line?: number; issue: string; command?: string }> | undefined) ?? [];
+  const findings = (review.data.findings as Array<{ severity: string; spec?: string; file: string; line?: number; issue: string; command?: string }> | undefined) ?? [];
   const blocking = Number(review.data.blocking ?? 0);
+  const outside = findings.filter((f) => f.severity === "outside_spec").length;
   const final = rev.task === FINAL;
+  const clean = review.data.verdict === "pass" && blocking === 0;
+  const settleFirst = outside ? `\nFindings outside the spec do not block. Decide each one (fix, later or drop) in one slp_rule with settle: {review: "${rev.task}", findings: [...]}; the Supervisor answers with slp_settle, and ${final ? "QA" : "slp_accept"} waits for it.` : "";
   // Rev 5.19: a final review ends in a step of the Lead's that no task review has.
-  const next = !final ? "" : review.data.verdict === "pass" && blocking === 0
-    ? "\nTell the Supervisor the feature is ready for QA (slp_send to \"supervisor\")."
+  const next = !final ? "" : clean
+    ? `\n${outside ? "Once that is settled, tell" : "Tell"} the Supervisor the feature is ready for QA (slp_send to "supervisor").`
     : "\nFix it with new tasks (a new plan version), accept them, then run the final review again; or overrule it with slp_rule dismiss_review: [\"final\"] and your reason (it shows in the ship package).";
-  notify(ctx, leadAddress(rev.project, rev.feature!), `${final ? "Final review" : `Review of ${rev.task}`} @${String(review.data.commit).slice(0, 7)}: ${String(review.data.verdict)}, ${blocking} blocking, ${findings.length - blocking} non-blocking.\n${findings.map((f) => `- [${f.severity}] ${f.file}${f.line ? `:${f.line}` : ""} ${f.issue}${f.command ? ` (ran: ${f.command})` : ""}`).join("\n")}${next}`);
+  const label = (f: { severity: string; spec?: string }) => (f.severity === "blocking" && f.spec ? `blocking ${f.spec}` : f.severity);
+  notify(ctx, leadAddress(rev.project, rev.feature!), `${final ? "Final review" : `Review of ${rev.task}`} @${String(review.data.commit).slice(0, 7)}: ${String(review.data.verdict)}, ${blocking} blocking, ${outside} outside the spec, ${findings.length - blocking - outside} non-blocking.\n${findings.map((f) => `- [${label(f)}] ${f.file}${f.line ? `:${f.line}` : ""} ${f.issue}${f.command ? ` (ran: ${f.command})` : ""}`).join("\n")}${settleFirst}${next}`);
   refreshDigest(ctx, rev.project, rev.feature!);
   return true;
 }
@@ -670,6 +675,10 @@ export function workTools(ctx: Ctx): ToolDef[] {
         if (ctx.config.flags.evidenceCheck && !t.evidenceOk) throw new ToolError(`${a.task} has no green evidence on ${t.lastCommit.slice(0, 7)}`);
         if (t.reviewFails.length) throw new ToolError(`${a.task} has no clean review on ${t.lastCommit.slice(0, 7)}: ${t.reviewFails.map((f) => `reviewer ${f.agentId} still has a failing review (${f.blocking} blocking)`).join("; ")}. A later pass by another reviewer does not cancel it. Have the Peer fix it and review again, have that reviewer review again, or, if you overrule it, record slp_rule with dismiss_review: ["${a.task}"] and your reason (it shows in the ship package).`);
         if (!t.reviewOk) throw new ToolError(`${a.task} has no clean review on ${t.lastCommit.slice(0, 7)}; spawn a peer-review first (a review counts once the reviewer's turn has ended)`);
+        // Rev 5.23: findings outside the spec do not fail a review, but the Lead and the Supervisor settle them before the merge.
+        const events = ctx.stores.feature(who.project, who.feature!).all();
+        const outside = outsideSpecBlocker(events, t.id, countedTaskReviews(events, t.id, t.lastCommit), t.lastCommit);
+        if (outside) throw new ToolError(outside);
         if ([...st.challenges.values()].some((c) => c.open && c.target === a.task)) throw new ToolError(`${a.task} has an open challenge`);
         if (t.worktree && existsSync(t.worktree)) {
           const hookDir = hooksDir(t.worktree);

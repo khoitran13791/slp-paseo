@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { finalReviewMissing } from "../server/finalReview";
 import { countedTaskReviews, outsideSpecBlocker, outsideSpecLines, outsideSpecState, settledForBrief } from "../server/outsideSpec";
 import type { SlpEvent } from "../server/store/events";
 
@@ -79,5 +80,18 @@ describe("findings outside the spec (rev 5.23)", () => {
     ];
     expect(settledForBrief(events, "T1")).toEqual(["- later (R1): a"]);
     expect(settledForBrief(events, "T2")).toEqual([]);
+  });
+});
+
+describe("the final review waits for the settlement (rev 5.23)", () => {
+  it("is missing while a clean final review holds an unsettled finding outside the spec, and clean after the agreed ruling", () => {
+    const events = [review("rev-9", "h1", [outside("deploy hook prints a key")], "final"), checked("rev-9", "h1", "final")];
+    expect(finalReviewMissing(events, "h1")).toMatch(/the final review has 1 finding outside the spec on h1[\s\S]*nobody settled/);
+    events.push(ruling("R1", [{ finding: "deploy hook prints a key", do: "later", why: "single operator" }], "final"), answer("R1", "agree"));
+    expect(finalReviewMissing(events, "h1")).toBeNull();
+  });
+  it("still reports an old failing final review the old way", () => {
+    const failing = ev("review", { task: "final", commit: "h1", verdict: "fail", blocking: 1, findings: [{ severity: "blocking", file: "a.ts", issue: "old" }] }, "rev-9");
+    expect(finalReviewMissing([failing, checked("rev-9", "h1", "final")], "h1")).toMatch(/still has a failing final review \(1 blocking\)/);
   });
 });

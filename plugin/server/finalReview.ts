@@ -1,3 +1,4 @@
+import { outsideSpecBlocker } from "./outsideSpec";
 import { sameHeads } from "./repos";
 import type { FeatureState } from "./store/derive";
 import type { SlpEvent } from "./store/events";
@@ -51,7 +52,8 @@ export function finalReviewOn(events: readonly SlpEvent[], head: string, heads: 
 /** Why slp_qa and slp_ship_package wait on the final review of `head`, or null when it is clean. */
 export function finalReviewMissing(events: readonly SlpEvent[], head: string, heads: Record<string, string> | null = null): string | null {
   const s = finalReviewOn(events, head, heads);
-  if (s.ok) return null;
+  // Rev 5.23: a clean final review can still hold findings outside the spec that nobody settled.
+  if (s.ok) return outsideSpecBlocker(events, FINAL, s.reviews.map((r) => r.review), head);
   const at = head.slice(0, 7);
   if (s.fails.length) return `no clean final review on ${at}: ${s.fails.map((f) => `reviewer ${f.agentId} still has a failing final review (${f.blocking} blocking)`).join("; ")}. The Lead fixes it with new tasks and runs the final review again, or overrules it with slp_rule dismiss_review: ["final"]`;
   return `no clean final review on ${at}: the Lead runs it with slp_spawn {role: "peer-review", final: true} once every task is accepted, and again after any later commit`;

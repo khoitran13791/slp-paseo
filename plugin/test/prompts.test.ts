@@ -200,6 +200,13 @@ describe("re-review carries the earlier blocking findings (P2: T9 failed review 
     expect(peerReviewPrompt("f", "T9", "eeeeeee1")).toContain("Find every blocking issue in this one pass");
     expect(peerReviewPrompt("f", "T9", "eeeeeee1")).toContain("check each earlier blocking finding first");
   });
+  it("tells the next reviewer what an agreed settlement left unfixed, so it is not reported again (rev 5.23)", () => {
+    const task = { id: "T9", title: "Demo CLI", touchSet: ["src/cli/demo.ts"], verify: "npm test" } as never;
+    const brief = reviewBrief("cache", task, "eeeeeee1", "lead says", [], ["- later (R1): two tabs overwrite"]);
+    expect(brief).toMatch(/## Settled outside the spec\n[\s\S]*- later \(R1\): two tabs overwrite/);
+    expect(brief).toMatch(/Report one of these again only if this diff changes it/);
+    expect(reviewBrief("cache", task, "eeeeeee1", "lead says")).not.toMatch(/Settled outside the spec/);
+  });
 });
 
 describe("rev 5.20: reviews block critical and high only, and the fourth review of a task is scoped (calendar T3 5 reviews, T5 4)", () => {
@@ -207,7 +214,9 @@ describe("rev 5.20: reviews block critical and high only, and the fourth review 
   const fail = (c: string) => ({ commit: c, findings: [{ file: "src/c.ts", line: 1, issue: "[high] x" }] });
   it("task and final reviewers rate findings by level; only critical and high are blocking; rare cases at most medium", () => {
     for (const p of [peerReviewPrompt("f", "T3", "abc"), finalReviewPrompt("f", "abc")]) {
-      expect(p).toContain('Severity "blocking" is for critical and high findings only; medium and low are "non_blocking", and the Lead decides them');
+      expect(p).toContain('"outside_spec": you rate it critical or high and cannot name a spec line');
+      expect(p).toContain("The plugin refuses a blocking finding without spec");
+      expect(p).toContain('"non_blocking": medium and low. The Lead decides them.');
       expect(p).toMatch(/rare case is at most medium, unless it loses data or opens a security hole/);
       expect(p).toContain("do not clean up with rm");
     }
@@ -222,11 +231,13 @@ describe("rev 5.20: reviews block critical and high only, and the fourth review 
   });
   it("the Lead decides medium and low findings, and decides each blocking one after a third failed review", () => {
     const lead = leadPrompt("f");
-    expect(lead).toContain("Medium and low findings, rare cases included, are yours to decide");
+    expect(lead).toContain("Medium and low findings are yours to decide: fix now, note as follow-up work, or drop");
+    expect(lead).toContain("slp_settle");
     expect(lead).toMatch(/third review still has blocking findings, decide each one before another round/);
   });
   it("a Peer fixes the rule behind a finding; the Supervisor explains a manual step before asking for it (p4 T8)", () => {
     expect(peerImplPrompt("f", "T1", "/w", "npm test")).toContain("fix the rule behind it, not only the case it shows");
+    expect(supervisorPrompt("demo", "f")).toContain("slp_settle");
     expect(supervisorPrompt("demo", "f")).toMatch(/Before you ask the human to run a command or do a step by hand/);
   });
 });

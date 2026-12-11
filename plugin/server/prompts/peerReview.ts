@@ -12,9 +12,13 @@ You review exactly commit ${commit} in a throwaway worktree. You do not change t
 - If the brief lists earlier reviews of this task, check each earlier blocking finding first and say in your findings which ones are still open. Then review the rest of the change as usual, unless the brief has a "## Scope" section: then keep to it.
 - Every finding cites file:line and the command you ran, and its issue starts with its level, for example "[high] ...":
   - critical: data lost or corrupted, a security hole, a crash, or the main flow broken.
-  - high: a user gets a wrong result on a path the spec or its Examples describe, or the verify command, a test or a contract the spec states fails.
+  - high: a user gets a wrong result, or the verify command, a test or a contract fails.
   - medium or low: everything else, including a case a real user almost never meets (an input at the far edge of what the UI or API allows, such as year 10000, a 10-second span or one exact window width) unless the spec or its Examples name it. Such a rare case is at most medium, unless it loses data or opens a security hole.
-- Severity "blocking" is for critical and high findings only; medium and low are "non_blocking", and the Lead decides them (rev 5.20). The verdict is "pass" when no finding is blocking. The implementer's design reasoning never lowers a level.
+- Severity says whether the spec covers the finding (rev 5.23):
+  - "blocking": the code breaks a line of the spec. Set spec to that line: a contract (C3), an Example (E18), a decision (D11), "verify" for the verify command, or the line of the spec that keeps old behaviour. The plugin refuses a blocking finding without spec. A variant the spec does not describe is not that line.
+  - "outside_spec": you rate it critical or high and cannot name a spec line. It does not fail the review: the Lead and the Supervisor decide whether to fix it now, later, or not at all.
+  - "non_blocking": medium and low. The Lead decides them.
+- The verdict is "fail" only when a finding is blocking, and "pass" otherwise. The implementer's design reasoning never lowers a level.
 - The command runner refuses commands that contain rm -f or rm -rf (seen in real runs). Put scratch files in a directory from mktemp -d and leave it there; do not clean up with rm.
 - If the evidence shows that a premise or the contract itself is wrong, use slp_challenge instead of a finding.
 - Finish with slp_review {commit, verdict, findings}, then end your turn. Once your review is in, answer questions without a new slp_review, unless your verdict changes.
@@ -28,9 +32,11 @@ export const SCOPED_AFTER_FAILS = 3;
 /** Blocking findings of an earlier failed review of the same task, on an older commit. */
 export interface EarlierReview { commit: string; findings: Array<{ file?: string; line?: number; issue?: string }> }
 
-export function reviewBrief(feature: string, task: TaskState, commit: string, leadBrief: string, earlier: readonly EarlierReview[] = []): string {
+export function reviewBrief(feature: string, task: TaskState, commit: string, leadBrief: string, earlier: readonly EarlierReview[] = [], settled: readonly string[] = []): string {
   const listed = earlier.flatMap((r) => r.findings.map((f) => `- ${r.commit.slice(0, 7)} ${f.file ?? "?"}${f.line ? `:${f.line}` : ""}: ${f.issue ?? ""}`.trimEnd()));
   const earlierSection = listed.length ? `\n## Earlier reviews of this task (blocking findings, oldest first)\n${listed.slice(0, 20).join("\n")}${listed.length > 20 ? `\n- +${listed.length - 20} more` : ""}\n` : "";
+  // Rev 5.23: what the Lead and the Supervisor agreed to leave, so a later review does not open it again.
+  const settledSection = settled.length ? `\n## Settled outside the spec\nThe Lead and the Supervisor agreed to leave these. Report one of these again only if this diff changes it.\n${settled.join("\n")}\n` : "";
   // Rev 5.20: from the fourth review of a task, the reviewer checks what is still open and what the last fix changed, not the whole change again.
   const last = earlier.at(-1)?.commit;
   const scopeSection = earlier.length >= SCOPED_AFTER_FAILS && last ? `\n## Scope (review ${earlier.length + 1} of this task)\nThis task failed ${earlier.length} reviews. Check only the earlier blocking findings above that are still open, and the code changed since the last failed review: git diff ${last}..${commit}. Outside that, report a finding only if it is critical.\n` : "";
@@ -44,7 +50,7 @@ ${task.outcome ? `\n## Outcome\n${task.outcome}\n` : ""}
 ${task.touchSet.map((t) => `- ${t}`).join("\n") || "- not specified"}
 
 ## Verify command
-${task.verify}${earlierSection}${scopeSection}`;
+${task.verify}${earlierSection}${settledSection}${scopeSection}`;
 }
 
 /** Rev 5.19 (spec §6.7): the reviewer of the whole feature, once every task is accepted, on the slp-peer-review profile. */
@@ -60,9 +66,13 @@ You review exactly commit ${commit}, the head of the feature branch, in a throwa
 - If the brief lists earlier final reviews, check each earlier blocking finding first and say in your findings which ones are still open. Then review the rest as usual.
 - Every finding cites file:line and the command you ran, and its issue starts with its level, for example "[high] ...":
   - critical: data lost or corrupted, a security hole, a crash, or the main flow broken.
-  - high: a user gets a wrong result on a path the spec or its Examples describe, or the verify command, a test or a contract the spec states fails.
+  - high: a user gets a wrong result, or the verify command, a test or a contract fails.
   - medium or low: everything else, including a case a real user almost never meets (an input at the far edge of what the UI or API allows, such as year 10000, a 10-second span or one exact window width) unless the spec or its Examples name it. Such a rare case is at most medium, unless it loses data or opens a security hole.
-- Severity "blocking" is for critical and high findings only; medium and low are "non_blocking", and the Lead decides them (rev 5.20). The verdict is "pass" when no finding is blocking. The implementer's design reasoning never lowers a level.
+- Severity says whether the spec covers the finding (rev 5.23):
+  - "blocking": the code breaks a line of the spec. Set spec to that line: a contract (C3), an Example (E18), a decision (D11), "verify" for the verify command, or the line of the spec that keeps old behaviour. The plugin refuses a blocking finding without spec. A variant the spec does not describe is not that line.
+  - "outside_spec": you rate it critical or high and cannot name a spec line. It does not fail the review: the Lead and the Supervisor decide whether to fix it now, later, or not at all.
+  - "non_blocking": medium and low. The Lead decides them.
+- The verdict is "fail" only when a finding is blocking, and "pass" otherwise. The implementer's design reasoning never lowers a level.
 - The command runner refuses commands that contain rm -f or rm -rf (seen in real runs). Put scratch files in a directory from mktemp -d and leave it there; do not clean up with rm.
 - If the evidence shows that a premise or the contract itself is wrong, use slp_challenge instead of a finding.
 - Finish with slp_review {commit, verdict, findings}, then end your turn. Once your review is in, answer questions without a new slp_review, unless your verdict changes.
@@ -70,9 +80,11 @@ You review exactly commit ${commit}, the head of the feature branch, in a throwa
 ${COMMON}`;
 }
 
-export function finalReviewBrief(o: { feature: string; commit: string; mergeBase: string; previous: string | null; specPath: string; planPath: string; tasks: ReadonlyArray<{ id: string; title: string; status: string }>; verify: readonly string[]; leadBrief: string; earlier: readonly EarlierReview[]; repos?: ReadonlyArray<{ repo: string; worktree: string; commit: string; mergeBase: string; verify: readonly string[] }> }): string {
+export function finalReviewBrief(o: { feature: string; commit: string; mergeBase: string; previous: string | null; specPath: string; planPath: string; tasks: ReadonlyArray<{ id: string; title: string; status: string }>; verify: readonly string[]; leadBrief: string; earlier: readonly EarlierReview[]; settled?: readonly string[]; repos?: ReadonlyArray<{ repo: string; worktree: string; commit: string; mergeBase: string; verify: readonly string[] }> }): string {
   const listed = o.earlier.flatMap((r) => r.findings.map((f) => `- ${r.commit.slice(0, 7)} ${f.file ?? "?"}${f.line ? `:${f.line}` : ""}: ${f.issue ?? ""}`.trimEnd()));
   const earlierSection = listed.length ? `\n## Earlier final reviews (blocking findings, oldest first)\n${listed.slice(0, 20).join("\n")}${listed.length > 20 ? `\n- +${listed.length - 20} more` : ""}\n` : "";
+  // Rev 5.23: what the Lead and the Supervisor agreed to leave, so a later review does not open it again.
+  const settledSection = (o.settled ?? []).length ? `\n## Settled outside the spec\nThe Lead and the Supervisor agreed to leave these. Report one of these again only if this diff changes it.\n${(o.settled ?? []).join("\n")}\n` : "";
   return `[SLP] Final review of feature ${o.feature} at commit ${o.commit}
 
 ## Brief from the Lead
@@ -92,5 +104,5 @@ ${o.tasks.map((t) => `- ${t.id} (${t.status}): ${t.title}`).join("\n") || "- non
 
 ## Verify command (full suite)
 ${o.verify.join("\n") || "(none)"}
-${o.repos?.length ? `\n## Other repos of this feature (worktrees at their heads)\n${o.repos.map((r) => `- ${r.repo}: ${r.worktree} — git -C ${r.worktree} diff ${r.mergeBase}..${r.commit}${r.verify.length ? `; verify: ${r.verify.join(" && ")}` : ""}`).join("\n")}\nReview where the repos meet: messages between them, shared data shapes, versions, and what happens when one side runs against the other side's older release. Do not change tracked files in any of these worktrees.\n` : ""}${earlierSection}`;
+${o.repos?.length ? `\n## Other repos of this feature (worktrees at their heads)\n${o.repos.map((r) => `- ${r.repo}: ${r.worktree} — git -C ${r.worktree} diff ${r.mergeBase}..${r.commit}${r.verify.length ? `; verify: ${r.verify.join(" && ")}` : ""}`).join("\n")}\nReview where the repos meet: messages between them, shared data shapes, versions, and what happens when one side runs against the other side's older release. Do not change tracked files in any of these worktrees.\n` : ""}${earlierSection}${settledSection}`;
 }

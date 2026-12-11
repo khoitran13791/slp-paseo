@@ -426,6 +426,8 @@ export function decisionTools(ctx: Ctx): ToolDef[] {
         if (a.quote) {
           const q = findHumanQuote(humanMessagesFor(ctx, who), { agentId: who.agentId!, quote: a.quote, after: ruling.ts, affirm: false, extraWords: [feature] });
           if (!q.ok) throw new ToolError(`quote rejected: ${q.reason}`);
+          // A gate's approval keeps its own message; a message may back several settlements (rev 5.23).
+          if (events.some((e) => e.kind === "human_decision" && e.data.messageId === q.messageId && (e.data.decides === "approve_spec" || e.data.decides === "approve_ship"))) throw new ToolError(`quote rejected: that message already approved the spec or the ship; ask the human about ${a.ruling} separately`);
           appendAs(ctx, who, feature, { kind: "human_decision", data: { decides: "settle", target: a.ruling, quote: a.quote, reason: a.note, messageSeq: q.seq, messageId: q.messageId } });
         }
         appendAs(ctx, who, feature, { kind: "settle", data: { ruling: a.ruling, verdict: a.verdict, note: a.note, asked_human: Boolean(a.quote) } });

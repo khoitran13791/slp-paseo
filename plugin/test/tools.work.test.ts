@@ -1,7 +1,7 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { releaseContracts } from "../server/context";
+import { humanMessagesFor, releaseContracts } from "../server/context";
 import { addWorktree, headOf, resolveBaseBranch } from "../server/git";
 import { tick } from "../server/hooks";
 import { checkHostCommits } from "../server/hostCommits";
@@ -584,6 +584,26 @@ describe("report → review → accept", () => {
     expect((await r.call(r.sup, "slp_settle", { feature: "cache", ruling: "R1", verdict: "agree", note: "the human accepts the risk", quote: "bỏ qua cái đó đi" })).isError).toBeFalsy();
     expect(r.events().find((e) => e.kind === "human_decision" && e.data.decides === "settle")!.data).toMatchObject({ target: "R1", quote: "bỏ qua cái đó đi" });
     expect(r.events().find((e) => e.kind === "settle")!.data).toMatchObject({ verdict: "agree", asked_human: true });
+  });
+  it("refuses as a settle quote a message that already approved the spec or the ship (rev 5.23)", async () => {
+    const r = await withOutsideFinding();
+    await r.settle([{ finding: "two tabs overwrite", do: "drop", why: "rare" }]);
+    await r.human("bỏ qua cái đó đi");
+    await r.call(r.sup, "slp_settle", { feature: "cache", ruling: "R1", verdict: "agree", note: "n", quote: "words nobody said" }); // syncs the message into the log
+    const msg = humanMessagesFor(r.ctx, r.sup).at(-1)!;
+    r.ctx.stores.feature("demo", "cache").append({ feature: "cache", kind: "human_decision", by_role: "supervisor", by_agent: r.sup.agentId, data: { decides: "approve_ship", target: "abc", quote: "x", messageSeq: msg.seq, messageId: msg.data.messageId } });
+    expect(await r.call(r.sup, "slp_settle", { feature: "cache", ruling: "R1", verdict: "agree", note: "n", quote: "bỏ qua cái đó đi" })).toMatchObject({ isError: true, text: expect.stringMatching(/quote rejected: that message already approved the spec or the ship; ask the human about R1 separately/) });
+    expect(r.events().some((e) => e.kind === "settle")).toBe(false);
+    expect(r.events().some((e) => e.kind === "human_decision" && e.data.decides === "settle")).toBe(false);
+  });
+  it("lets one human message back the settlements of two rulings (rev 5.23)", async () => {
+    const r = await withOutsideFinding();
+    await r.settle([{ finding: "two tabs overwrite", do: "drop", why: "rare" }]);
+    await r.settle([{ finding: "two tabs overwrite", do: "later", why: "rare" }]);
+    await r.human("bỏ qua cái đó đi");
+    expect((await r.call(r.sup, "slp_settle", { feature: "cache", ruling: "R1", verdict: "agree", note: "n", quote: "bỏ qua cái đó đi" })).isError).toBeFalsy();
+    expect((await r.call(r.sup, "slp_settle", { feature: "cache", ruling: "R2", verdict: "agree", note: "n", quote: "bỏ qua cái đó đi" })).isError).toBeFalsy();
+    expect(r.events().filter((e) => e.kind === "human_decision" && e.data.decides === "settle")).toHaveLength(2);
   });
   it("refuses a blocking finding that names no spec line, and says where else it goes (rev 5.23)", async () => {
     const r = await withReviewer();

@@ -17,8 +17,7 @@ export interface OutsideState {
 
 type Settle = { review?: string; findings?: SettleItem[] };
 const settleOf = (e: SlpEvent): Settle | undefined => (e.kind === "ruling" ? (e.data.settle as Settle | undefined) : undefined);
-// "settle" joins EVENT_KINDS in Task 3; the cast keeps this module typechecking until then.
-const answerTo = (events: readonly SlpEvent[], ruling: string): SlpEvent | undefined => events.find((e) => (e.kind as string) === "settle" && e.data.ruling === ruling);
+const answerTo = (events: readonly SlpEvent[], ruling: string): SlpEvent | undefined => events.find((e) => e.kind === "settle" && e.data.ruling === ruling);
 
 /** Each reviewer's latest review of `commit` for `task` that the plugin checked after the reviewer's turn (spec §5.3). */
 export function countedTaskReviews(events: readonly SlpEvent[], task: string, commit: string): SlpEvent[] {

@@ -541,6 +541,50 @@ describe("report → review → accept", () => {
     const rev = r.ctx.identities.byAgent(r.paseo.created.at(-1)!.id)!;
     return { ...r, commit, rev };
   }
+  async function withOutsideFinding() {
+    const r = await withReviewer();
+    await r.call(r.rev, "slp_review", { commit: r.commit, verdict: "pass", findings: [{ severity: "outside_spec", file: "src.ts", line: 1, issue: "[critical] two tabs overwrite" }] });
+    finalizeReview(r.ctx, r.rev);
+    const told = async (role: string, re: RegExp) => { await r.ctx.router.flush(); return [...r.paseo.sent.map((s) => s.text), ...r.ctx.router.pending().filter((p) => p.to.role === role).map((p) => p.text)].some((t) => re.test(t)); };
+    const settle = (findings: unknown[], review = "T1") => r.call(r.lead, "slp_rule", { decision: "later: one owner per shop today", reason: "no pilot is waiting", cost_if_wrong: "one owner loses an edit", settle: { review, findings } });
+    return { ...r, told, settle };
+  }
+  it("takes a settling ruling only for a review that has findings outside the spec, one decision per finding (rev 5.23)", async () => {
+    const r = await withOutsideFinding();
+    expect(await r.settle([{ finding: "two tabs", do: "later", why: "rare" }], "T2")).toMatchObject({ isError: true, text: expect.stringMatching(/settle: T2 has no counted review with findings outside the spec/) });
+    expect(await r.settle([{ finding: "a", do: "later", why: "w" }, { finding: "b", do: "drop", why: "w" }])).toMatchObject({ isError: true, text: expect.stringMatching(/settle: T1 has 1 finding outside the spec; decide each one \(you listed 2\)/) });
+    const ok = await r.settle([{ finding: "two tabs overwrite", do: "later", why: "one owner per shop today" }]);
+    expect(ok.text).toMatch(/Recorded R1\.[\s\S]*slp_settle/);
+    expect(await r.told("supervisor", /R1 settles the findings outside the spec of T1[\s\S]*later: two tabs overwrite[\s\S]*src\.ts:1 \[critical\] two tabs overwrite[\s\S]*slp_settle \{ruling: "R1"/)).toBe(true);
+  });
+  it("records the Supervisor's one answer and tells the Lead what follows (rev 5.23)", async () => {
+    const r = await withOutsideFinding();
+    await r.settle([{ finding: "two tabs overwrite", do: "later", why: "one owner per shop today" }]);
+    expect(await r.call(r.sup, "slp_settle", { feature: "cache", ruling: "R9", verdict: "agree", note: "ok" })).toMatchObject({ isError: true, text: expect.stringMatching(/R9 is not a ruling that settles findings outside the spec/) });
+    expect((await r.call(r.sup, "slp_settle", { feature: "cache", ruling: "R1", verdict: "object", note: "the brief says two owners share one shop" })).isError).toBeFalsy();
+    expect(r.events().find((e) => e.kind === "settle")!.data).toEqual({ ruling: "R1", verdict: "object", note: "the brief says two owners share one shop", asked_human: false });
+    expect(await r.told("lead", /The Supervisor objected to R1: the brief says two owners share one shop[\s\S]*Revise it once/)).toBe(true);
+    expect(await r.call(r.sup, "slp_settle", { feature: "cache", ruling: "R1", verdict: "agree", note: "changed my mind" })).toMatchObject({ isError: true, text: expect.stringMatching(/R1 already has an answer/) });
+    await r.settle([{ finding: "two tabs overwrite", do: "fix", why: "two owners share one shop" }]);
+    await r.call(r.sup, "slp_settle", { feature: "cache", ruling: "R2", verdict: "agree", note: "matches the brief" });
+    expect(await r.told("lead", /The Supervisor agreed to R2[\s\S]*1 finding[\s\S]*fixed and reviewed again/)).toBe(true);
+  });
+  it("lets only the Supervisor answer, and leaves the derived state readable (rev 5.23)", async () => {
+    const r = await withOutsideFinding();
+    await r.settle([{ finding: "two tabs overwrite", do: "later", why: "rare" }]);
+    expect((await r.call(r.lead, "slp_settle", { ruling: "R1", verdict: "agree", note: "x" })).isError).toBe(true);
+    await r.call(r.sup, "slp_settle", { feature: "cache", ruling: "R1", verdict: "agree", note: "ok" });
+    expect(deriveFeature("cache", r.events()).tasks.get("T1")).toMatchObject({ status: "reported", reviewOk: true });
+  });
+  it("checks the human's words when the Supervisor asked them first, and records who decided (rev 5.23)", async () => {
+    const r = await withOutsideFinding();
+    await r.settle([{ finding: "two tabs overwrite", do: "drop", why: "rare" }]);
+    expect(await r.call(r.sup, "slp_settle", { feature: "cache", ruling: "R1", verdict: "agree", note: "the human accepts the risk", quote: "words nobody said" })).toMatchObject({ isError: true, text: expect.stringMatching(/quote rejected/) });
+    await r.human("bỏ qua cái đó đi");
+    expect((await r.call(r.sup, "slp_settle", { feature: "cache", ruling: "R1", verdict: "agree", note: "the human accepts the risk", quote: "bỏ qua cái đó đi" })).isError).toBeFalsy();
+    expect(r.events().find((e) => e.kind === "human_decision" && e.data.decides === "settle")!.data).toMatchObject({ target: "R1", quote: "bỏ qua cái đó đi" });
+    expect(r.events().find((e) => e.kind === "settle")!.data).toMatchObject({ verdict: "agree", asked_human: true });
+  });
   it("refuses a blocking finding that names no spec line, and says where else it goes (rev 5.23)", async () => {
     const r = await withReviewer();
     const out = await r.call(r.rev, "slp_review", { commit: r.commit, verdict: "fail", findings: [{ severity: "blocking", file: "src.ts", issue: "[critical] two tabs overwrite" }] });

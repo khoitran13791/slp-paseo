@@ -14,6 +14,7 @@ import { chosenOption, deriveFeature, surveyPending, taskDef, type FeatureState,
 import { defineTool, ToolError } from "./define";
 import { checkRepo, joinRepo } from "./repoWork";
 import { qualify } from "../touch";
+import { countedTaskReviews, outsideSpecState, type OutsideFinding, type SettleItem } from "../outsideSpec";
 
 const haltedMessage = (feature: string): string => `feature ${feature} is halted: the human changed the goal; start a new feature`;
 const SLUG = z.string().regex(/^[a-z0-9][a-z0-9-]*$/);
@@ -115,6 +116,21 @@ function briefNext(ctx: Ctx, project: string, st: FeatureState): string {
   if (ctx.identities.last("lead", project, st.slug)) return 'Keep brainstorming with the human; the Lead stopped: call it in again with slp_spawn {role: "lead"}, and the new Lead takes over from the recorded state.';
   if (st.brief?.request && st.brief.goal) return 'Call the Lead in now with slp_spawn {role: "lead"}: the plugin sends it the survey kickoff, only the request and the goal of this brief, so your prompt does not reach it.';
   return BRIEF_NEXT_OLD;
+}
+
+/** What the Supervisor reads before it answers a settling ruling (rev 5.23). */
+function settleRequest(id: string, a: { reason: string; cost_if_wrong: string; settle: { review: string; findings: SettleItem[] } }, open: OutsideFinding[]): string {
+  return [
+    `${id} settles the findings outside the spec of ${a.settle.review === FINAL ? "the final review" : a.settle.review}.`,
+    "The Lead's decision for each:",
+    ...a.settle.findings.map((i) => `- ${i.do}: ${i.finding}. Why: ${i.why}`),
+    `Reason: ${a.reason}`,
+    `Cost if wrong: ${a.cost_if_wrong}`,
+    "The findings as the reviewer wrote them:",
+    ...open.map((f) => `- ${f.file ?? "?"}${f.line ? `:${f.line}` : ""} ${f.issue ?? ""}`),
+    `Answer once: slp_settle {ruling: "${id}", verdict: "agree" | "object", note}. Judge from the human's side: the brief, what the human decided, the budget.`,
+    "Ask the human first, in one question, when the fix changes something the human decided, adds a task or goes over the estimate, or when the ruling leaves lost data or a security hole unfixed; then pass their exact words as quote.",
+  ].join("\n");
 }
 
 export function decisionTools(ctx: Ctx): ToolDef[] {
@@ -361,9 +377,9 @@ export function decisionTools(ctx: Ctx): ToolDef[] {
       },
     }),
     defineTool({
-      name: "slp_rule", description: 'Record a plan-level ruling R# (and optionally drop tasks). dismiss_review: tasks whose failing reviews on their current commit you overrule, or "final" for the failing final review of the feature head; the ruling shows in the ship package.',
+      name: "slp_rule", description: 'Record a plan-level ruling R# (and optionally drop tasks). dismiss_review: tasks whose failing reviews on their current commit you overrule, or "final" for the failing final review of the feature head; the ruling shows in the ship package. settle: decide every finding outside the spec of one review (a task id or "final"): fix, later or drop; the Supervisor answers with slp_settle.',
       roles: ["lead"],
-      input: z.object({ decision: z.string().min(1), reason: z.string().min(1), cost_if_wrong: z.string().min(1), drop: z.array(z.string()).default([]), dismiss_review: z.array(z.string()).default([]), about: z.string().optional() }),
+      input: z.object({ decision: z.string().min(1), reason: z.string().min(1), cost_if_wrong: z.string().min(1), drop: z.array(z.string()).default([]), dismiss_review: z.array(z.string()).default([]), about: z.string().optional(), settle: z.object({ review: z.string().min(1), findings: z.array(z.object({ finding: z.string().min(1), do: z.enum(["fix", "later", "drop"]), why: z.string().min(1) })).min(1) }).optional() }),
       run(who, a) {
         // Input check of dismiss_review (rev 5.14 review fix), not a gate: a typo must not print a dismissal of nothing in the ship package.
         if (a.dismiss_review.length) {
@@ -379,7 +395,46 @@ export function decisionTools(ctx: Ctx): ToolDef[] {
             if (!failing.includes(id)) throw new ToolError(`dismiss_review: ${id} has no failing checked review on its current commit; ${choices}`);
           }
         }
-        return `Recorded ${appendAs(ctx, who, who.feature!, { kind: "ruling", idPrefix: "R", data: a }).id}.`;
+        let open: OutsideFinding[] = [];
+        if (a.settle) {
+          const events = ctx.stores.feature(who.project, who.feature!).all();
+          const review = a.settle.review;
+          const counted = review === FINAL
+            ? (who.worktree ? finalReviewOn(events, headOf(who.worktree)).reviews.map((r) => r.review) : [])
+            : countedTaskReviews(events, review, deriveFeature(who.feature!, events).tasks.get(review)?.lastCommit ?? "");
+          open = outsideSpecState(events, review, counted).findings;
+          if (!open.length) throw new ToolError(`settle: ${review} has no counted review with findings outside the spec on its current commit`);
+          if (a.settle.findings.length !== open.length) throw new ToolError(`settle: ${review} has ${open.length} finding${open.length > 1 ? "s" : ""} outside the spec; decide each one (you listed ${a.settle.findings.length})`);
+        }
+        const id = appendAs(ctx, who, who.feature!, { kind: "ruling", idPrefix: "R", data: a }).id!;
+        if (a.settle) notify(ctx, supervisorAddress(who.project, who.feature!), settleRequest(id, { reason: a.reason, cost_if_wrong: a.cost_if_wrong, settle: a.settle }, open));
+        return `Recorded ${id}.${a.settle ? " The Supervisor answers with slp_settle; slp_accept waits for its answer." : ""}`;
+      },
+    }),
+    defineTool({
+      name: "slp_settle", description: 'Answer a ruling that settles review findings outside the spec: "agree" or "object", once per ruling. quote: the human\'s exact words, when you asked them first.',
+      roles: ["supervisor"],
+      input: z.object({ feature: SLUG.optional(), ruling: z.string().regex(/^R\d+$/), verdict: z.enum(["agree", "object"]), note: z.string().min(1), quote: z.string().min(1).optional() }),
+      async run(who, a) {
+        if (a.quote) await syncHumanMessages(ctx, who);
+        const feature = requireFeature(who, a.feature);
+        const events = ctx.stores.feature(who.project, feature).all();
+        const ruling = events.find((e) => e.kind === "ruling" && e.id === a.ruling);
+        const settle = ruling?.data.settle as { review: string; findings: SettleItem[] } | undefined;
+        if (!ruling || !settle) throw new ToolError(`${a.ruling} is not a ruling that settles findings outside the spec`);
+        if (events.some((e) => e.kind === "settle" && e.data.ruling === a.ruling)) throw new ToolError(`${a.ruling} already has an answer; a revised ruling from the Lead gets its own`);
+        if (a.quote) {
+          const q = findHumanQuote(humanMessagesFor(ctx, who), { agentId: who.agentId!, quote: a.quote, after: ruling.ts, affirm: false, extraWords: [feature] });
+          if (!q.ok) throw new ToolError(`quote rejected: ${q.reason}`);
+          appendAs(ctx, who, feature, { kind: "human_decision", data: { decides: "settle", target: a.ruling, quote: a.quote, reason: a.note, messageSeq: q.seq, messageId: q.messageId } });
+        }
+        appendAs(ctx, who, feature, { kind: "settle", data: { ruling: a.ruling, verdict: a.verdict, note: a.note, asked_human: Boolean(a.quote) } });
+        const fix = settle.findings.filter((i) => i.do === "fix").length;
+        const where = settle.review === FINAL ? "the final review" : settle.review;
+        routeFrom(ctx, who, leadAddress(who.project, feature), a.verdict === "agree"
+          ? `The Supervisor agreed to ${a.ruling}${a.quote ? " (the human decided)" : ""}: ${a.note}. ${fix ? `${fix} finding${fix > 1 ? "s" : ""} of ${where} ${fix > 1 ? "are" : "is"} marked fix: have ${fix > 1 ? "them" : "it"} fixed and reviewed again.` : `Nothing outside the spec is open on ${where}.`}`
+          : `The Supervisor objected to ${a.ruling}: ${a.note}. Revise it once (a new slp_rule with settle for ${settle.review}); if you still disagree, say so and the Supervisor asks the human.`);
+        return `Recorded ${a.verdict} on ${a.ruling}.`;
       },
     }),
     defineTool({

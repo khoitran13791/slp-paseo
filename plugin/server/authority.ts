@@ -20,6 +20,7 @@ const WRITERS: Record<EventKind, readonly Actor[]> = {
   ask: ["peer-impl", "peer-review", "lead", "qa"],
   answer: ["lead", "supervisor"],
   ruling: ["lead"],
+  settle: ["supervisor"], // rev 5.23: the Supervisor's answer to a ruling that settles findings outside the spec
   confirms: ["lead"],
   human_message: ["plugin"],
   ops: ["plugin"],

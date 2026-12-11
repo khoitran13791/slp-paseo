@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { finalReviewMissing } from "../server/finalReview";
-import { countedTaskReviews, outsideSpecBlocker, outsideSpecLines, outsideSpecState, settledForBrief } from "../server/outsideSpec";
+import { agreedFixesForBrief, countedTaskReviews, outsideSpecBlocker, outsideSpecLines, outsideSpecState, settledForBrief } from "../server/outsideSpec";
 import type { SlpEvent } from "../server/store/events";
 
 let seq = 0;
@@ -31,9 +31,9 @@ describe("findings outside the spec (rev 5.23)", () => {
   });
   it("blocks until a ruling settles every finding and the Supervisor agrees", () => {
     const events = [review("rev-1", "c1", [outside("two tabs overwrite")]), checked("rev-1", "c1")];
-    expect(blocker(events)).toMatch(/T1 has 1 finding outside the spec on c1 that nobody settled[\s\S]*slp_rule with settle[\s\S]*slp_settle/);
+    expect(blocker(events)).toMatch(/T1 has 1 finding outside the spec on c1 that nobody settled: the Lead decides each one[\s\S]*slp_rule with settle[\s\S]*the Supervisor then answers with slp_settle/);
     events.push(ruling("R1", [{ finding: "two tabs overwrite", do: "later", why: "one owner per shop today" }]));
-    expect(blocker(events)).toMatch(/R1 settles them, and the Supervisor has not answered yet[\s\S]*slp_settle \{ruling: "R1"\}[\s\S]*slp_send/);
+    expect(blocker(events)).toMatch(/R1 settles them, and the Supervisor has not answered yet \(slp_settle \{ruling: "R1"\}\); the Lead can remind it with slp_send$/);
     events.push(answer("R1", "agree"));
     expect(state(events)).toMatchObject({ answer: "agree", fix: 0 });
     expect(blocker(events)).toBeNull();
@@ -41,7 +41,7 @@ describe("findings outside the spec (rev 5.23)", () => {
   it("keeps blocking after an objection, and after an agreed ruling that says fix", () => {
     const base = [review("rev-1", "c1", [outside("prints a key")]), checked("rev-1", "c1")];
     const objected = [...base, ruling("R1", [{ finding: "prints a key", do: "drop", why: "rare" }]), answer("R1", "object")];
-    expect(blocker(objected)).toMatch(/the Supervisor objected to R1[\s\S]*Revise it once[\s\S]*asks the human/);
+    expect(blocker(objected)).toMatch(/; the Supervisor objected to R1\. The Lead records a revised ruling \(slp_rule with settle\); if the two still disagree, the Supervisor asks the human and the Lead records the ruling that follows the answer$/);
     const revised = [...objected, ruling("R2", [{ finding: "prints a key", do: "fix", why: "a credential must not reach a log" }]), answer("R2", "agree")];
     expect(state(revised)).toMatchObject({ answer: "agree", fix: 1 });
     expect(blocker(revised)).toMatch(/R2 settles 1 finding of T1 as "fix"[\s\S]*reviewed again/);
@@ -80,6 +80,26 @@ describe("findings outside the spec (rev 5.23)", () => {
     ];
     expect(settledForBrief(events, "T1")).toEqual(["- later (R1): a"]);
     expect(settledForBrief(events, "T2")).toEqual([]);
+  });
+  it("tells the next reviewer what an agreed settlement sent back to fix, and nothing from a ruling not agreed", () => {
+    const events = [
+      review("rev-1", "c1", [outside("a"), outside("b")]), checked("rev-1", "c1"),
+      ruling("R1", [{ finding: "a", do: "later", why: "rare" }, { finding: "b", do: "fix", why: "data" }]), answer("R1", "agree"),
+      ruling("R2", [{ finding: "a", do: "fix", why: "w" }, { finding: "b", do: "fix", why: "w" }]), answer("R2", "object"),
+      ruling("R3", [{ finding: "a", do: "fix", why: "w" }, { finding: "b", do: "fix", why: "w" }]),
+    ];
+    expect(agreedFixesForBrief(events, "T1")).toEqual(["- fix (R1): b"]);
+    expect(agreedFixesForBrief(events, "T2")).toEqual([]);
+  });
+  it("does not let a ruling settle findings it never listed: a second reviewer's review checked after the ruling", () => {
+    const events = [
+      review("rev-1", "c1", [outside("a")]), checked("rev-1", "c1"),
+      review("rev-2", "c1", [outside("b"), outside("c")]),
+      ruling("R1", [{ finding: "a", do: "later", why: "rare" }]), answer("R1", "agree"),
+      checked("rev-2", "c1"),
+    ];
+    expect(state(events)).toMatchObject({ ruling: null, answer: null });
+    expect(blocker(events)).toMatch(/T1 has 3 findings outside the spec on c1 that nobody settled/);
   });
 });
 

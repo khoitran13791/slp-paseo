@@ -384,6 +384,16 @@ describe("the final review across repos (rev 5.21)", () => {
     expect(r.ctx.identities.byAgent(rev.agentId!)).toBeNull();
     expect(existsSync(oldApiWt)).toBe(false);
   });
+  it("settles the final review's findings outside the spec only while every repo's head holds (rev 5.23)", async () => {
+    const r = await started();
+    const rev = r.ctx.identities.byAgent(r.paseo.created.at(-1)!.id)!;
+    await r.call(rev, "slp_review", { commit: rev.reviewCommit, verdict: "pass", findings: [{ severity: "outside_spec", file: "src.ts", issue: "[high] api retries forever" }] });
+    finalizeReview(r.ctx, rev);
+    const settle = () => r.call(r.lead, "slp_rule", { decision: "later", reason: "r", cost_if_wrong: "c", settle: { review: "final", findings: [{ finding: "api retries forever", do: "later", why: "w" }] } });
+    expect((await settle()).text).toMatch(/^Recorded R\d+\. The Supervisor answers with slp_settle; QA waits for its answer\.$/);
+    commitIn(r.apiWt, "late.ts");
+    expect(await settle()).toMatchObject({ isError: true, text: expect.stringMatching(/settle: final has no counted review with findings outside the spec/) });
+  });
   it("leaves no worktree or branch behind and starts no reviewer when an extra repo's setup fails (Review Focus 4)", async () => {
     const r = await started({}, { spec: { markdown: multiSpec("`false`\n"), repos: [{ repo: "api", verify: ["test -f README.md"], setup: "false" }] } });
     expect(r.out.isError).toBe(true);

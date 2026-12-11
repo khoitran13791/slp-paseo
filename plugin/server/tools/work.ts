@@ -16,7 +16,7 @@ import { finalReviewBrief, leadKickoff, reviewBrief, surveyKickoff, taskBrief, t
 import { latestQaResult, qaBases, renderQa, type QaResult } from "../qa";
 import type { SlpEvent } from "../store/events";
 import { findHumanQuote, messageUsed, verifyShipApproval } from "../quote";
-import { countedTaskReviews, outsideSpecBlocker, outsideSpecLines, settledForBrief } from "../outsideSpec";
+import { agreedFixesForBrief, countedTaskReviews, outsideSpecBlocker, outsideSpecLines, settledForBrief } from "../outsideSpec";
 import { sectionOf } from "../specSections";
 import { missingProfileError, missingProviderError, normalizeModel, providerString, type Role } from "../roles";
 import { acceptanceBlockers, deriveFeature, evidencePassed, fullSuiteCommand, surveyPending, taskDef, type FeatureState } from "../store/derive";
@@ -406,7 +406,7 @@ async function spawnFinalReview(ctx: Ctx, who: Identity, feature: string, st: Fe
   // The worktrees just made go again if anything before the reviewer starts throws (a failing merge-base included).
   try { prompt = finalReviewBrief({
     feature, commit: head, mergeBase, previous: previous ? String(previous.data.commit) : null, specPath: st.spec!.path, planPath: st.plan!.path,
-    tasks: [...st.tasks.values()].map((t) => ({ id: t.id, title: t.title, status: t.status })), verify: st.approvedVerify ?? [], leadBrief, earlier: earlierReviews(events, FINAL, head), settled: settledForBrief(events, FINAL),
+    tasks: [...st.tasks.values()].map((t) => ({ id: t.id, title: t.title, status: t.status })), verify: st.approvedVerify ?? [], leadBrief, earlier: earlierReviews(events, FINAL, head), settled: settledForBrief(events, FINAL), agreedFixes: agreedFixesForBrief(events, FINAL),
     repos: extras.map((x) => { const rj = st.repos.get(x.repo)!; return { repo: x.repo, worktree: x.worktree, commit: x.commit, mergeBase: git(rj.path, ["merge-base", x.commit, rj.baseBranch]).stdout.trim(), verify: st.repoVerify.get(x.repo)?.verify ?? [] }; }),
   }); } catch (error) { removeRepoWorktrees(ctx, extras); throw error; }
   const branch = `slp/${feature}/review-final-${head.slice(0, 7)}-${randomUUID().slice(0, 8)}`;
@@ -625,7 +625,7 @@ export function workTools(ctx: Ctx): ToolDef[] {
         const branch = `slp/${feature}/review-${task.id}-${task.lastCommit.slice(0, 7)}-${randomUUID().slice(0, 8)}`;
         // Rev 5.19: review.task sets a lighter model or thinking for a task's reviewer; the final review keeps the profile's.
         const light = ctx.config.review.task;
-        const { agentId } = await createAgent(ctx, "peer-review", { project: who.project, feature, task: task.id, placement: { kind: "worktree", branch, base: task.lastCommit }, reviewCommit: task.lastCommit, parent: who.agentId, title: `[Review ${task.id}] ${feature}`, prompt: reviewBrief(feature, task, task.lastCommit, a.prompt, earlierReviews(ctx.stores.feature(who.project, feature).all(), task.id, task.lastCommit), settledForBrief(ctx.stores.feature(who.project, feature).all(), task.id)), setup: setupFor(st, who.project, repoName), repo: rj ? repoName : null, ...(light.model ? { model: light.model } : {}), ...(light.thinkingOptionId ? { thinking: light.thinkingOptionId } : {}) });
+        const { agentId } = await createAgent(ctx, "peer-review", { project: who.project, feature, task: task.id, placement: { kind: "worktree", branch, base: task.lastCommit }, reviewCommit: task.lastCommit, parent: who.agentId, title: `[Review ${task.id}] ${feature}`, prompt: reviewBrief(feature, task, task.lastCommit, a.prompt, earlierReviews(ctx.stores.feature(who.project, feature).all(), task.id, task.lastCommit), settledForBrief(ctx.stores.feature(who.project, feature).all(), task.id), agreedFixesForBrief(ctx.stores.feature(who.project, feature).all(), task.id)), setup: setupFor(st, who.project, repoName), repo: rj ? repoName : null, ...(light.model ? { model: light.model } : {}), ...(light.thinkingOptionId ? { thinking: light.thinkingOptionId } : {}) });
         return `Reviewer ${agentId} started on ${task.lastCommit.slice(0, 7)}.`;
       }),
     }),

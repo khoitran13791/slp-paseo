@@ -12,7 +12,7 @@ import { edgeAllowed, type Address } from "../router";
 import type { Role } from "../roles";
 import { chosenOption, deriveFeature, surveyPending, taskDef, type FeatureState, type PlanTask, type PremiseState, type SurveyState } from "../store/derive";
 import { defineTool, ToolError } from "./define";
-import { checkRepo, joinRepo } from "./repoWork";
+import { checkRepo, headsOf, joinRepo } from "./repoWork";
 import { qualify } from "../touch";
 import { countedTaskReviews, outsideSpecState, type OutsideFinding, type SettleItem } from "../outsideSpec";
 
@@ -399,8 +399,9 @@ export function decisionTools(ctx: Ctx): ToolDef[] {
         if (a.settle) {
           const events = ctx.stores.feature(who.project, who.feature!).all();
           const review = a.settle.review;
+          // With several repos, the same heads the gates (slp_qa, slp_ship_package) count the final review on.
           const counted = review === FINAL
-            ? (who.worktree ? finalReviewOn(events, headOf(who.worktree)).reviews.map((r) => r.review) : [])
+            ? (who.worktree ? finalReviewOn(events, headOf(who.worktree), headsOf(ctx, who.project, deriveFeature(who.feature!, events))).reviews.map((r) => r.review) : [])
             : countedTaskReviews(events, review, deriveFeature(who.feature!, events).tasks.get(review)?.lastCommit ?? "");
           open = outsideSpecState(events, review, counted).findings;
           if (!open.length) throw new ToolError(`settle: ${review} has no counted review with findings outside the spec on its current commit`);
@@ -408,7 +409,7 @@ export function decisionTools(ctx: Ctx): ToolDef[] {
         }
         const id = appendAs(ctx, who, who.feature!, { kind: "ruling", idPrefix: "R", data: a }).id!;
         if (a.settle) notify(ctx, supervisorAddress(who.project, who.feature!), settleRequest(id, { reason: a.reason, cost_if_wrong: a.cost_if_wrong, settle: a.settle }, open));
-        return `Recorded ${id}.${a.settle ? " The Supervisor answers with slp_settle; slp_accept waits for its answer." : ""}`;
+        return `Recorded ${id}.${a.settle ? ` The Supervisor answers with slp_settle; ${a.settle.review === FINAL ? "QA" : "slp_accept"} waits for its answer.` : ""}`;
       },
     }),
     defineTool({
@@ -424,7 +425,11 @@ export function decisionTools(ctx: Ctx): ToolDef[] {
         if (!ruling || !settle) throw new ToolError(`${a.ruling} is not a ruling that settles findings outside the spec`);
         if (events.some((e) => e.kind === "settle" && e.data.ruling === a.ruling)) throw new ToolError(`${a.ruling} already has an answer; a revised ruling from the Lead gets its own`);
         if (a.quote) {
-          const q = findHumanQuote(humanMessagesFor(ctx, who), { agentId: who.agentId!, quote: a.quote, after: ruling.ts, affirm: false, extraWords: [feature] });
+          // After an objection the human answers before the Lead records the ruling that follows the answer: the quote may come
+          // after the first ruling that settles this review since its last review (rev 5.23 final review F1).
+          const lastReview = [...events].reverse().find((e) => e.kind === "review" && e.data.task === settle.review && e.seq < ruling.seq)?.seq ?? 0;
+          const first = events.find((e) => e.seq > lastReview && e.seq <= ruling.seq && e.kind === "ruling" && (e.data.settle as { review?: string } | undefined)?.review === settle.review) ?? ruling;
+          const q = findHumanQuote(humanMessagesFor(ctx, who), { agentId: who.agentId!, quote: a.quote, after: first.ts, affirm: false, extraWords: [feature] });
           if (!q.ok) throw new ToolError(`quote rejected: ${q.reason}`);
           // A gate's approval keeps its own message; a message may back several settlements (rev 5.23).
           if (events.some((e) => e.kind === "human_decision" && e.data.messageId === q.messageId && (e.data.decides === "approve_spec" || e.data.decides === "approve_ship"))) throw new ToolError(`quote rejected: that message already approved the spec or the ship; ask the human about ${a.ruling} separately`);
@@ -434,8 +439,8 @@ export function decisionTools(ctx: Ctx): ToolDef[] {
         const fix = settle.findings.filter((i) => i.do === "fix").length;
         const where = settle.review === FINAL ? "the final review" : settle.review;
         routeFrom(ctx, who, leadAddress(who.project, feature), a.verdict === "agree"
-          ? `The Supervisor agreed to ${a.ruling}${a.quote ? " (the human decided)" : ""}: ${a.note}. ${fix ? `${fix} finding${fix > 1 ? "s" : ""} of ${where} ${fix > 1 ? "are" : "is"} marked fix: have ${fix > 1 ? "them" : "it"} fixed and reviewed again.` : `Nothing outside the spec is open on ${where}.`}`
-          : `The Supervisor objected to ${a.ruling}: ${a.note}. Revise it once (a new slp_rule with settle for ${settle.review}); if you still disagree, say so and the Supervisor asks the human.`);
+          ? `The Supervisor agreed to ${a.ruling}${a.quote ? " (the human decided)" : ""}: ${a.note}. ${fix ? `${fix} finding${fix > 1 ? "s" : ""} of ${where} ${fix > 1 ? "are" : "is"} marked fix: have ${fix > 1 ? "them" : "it"} fixed and reviewed again.` : `No finding of ${a.ruling} is marked fix.`}`
+          : `The Supervisor objected to ${a.ruling}: ${a.note}. Record a revised ruling (a new slp_rule with settle for ${settle.review}); if you still disagree, say so: the Supervisor asks the human, and you then record the ruling that follows the answer.`);
         return `Recorded ${a.verdict} on ${a.ruling}.`;
       },
     }),

@@ -4,7 +4,7 @@ import { leadKickoff, promptFor, reviewBrief, taskBrief } from "../server/prompt
 import { COMMON } from "../server/prompts/common";
 import { leadPrompt } from "../server/prompts/lead";
 import { peerImplPrompt } from "../server/prompts/peerImpl";
-import { finalReviewPrompt, peerReviewPrompt } from "../server/prompts/peerReview";
+import { finalReviewBrief, finalReviewPrompt, peerReviewPrompt } from "../server/prompts/peerReview";
 import { qaBrief, qaPrompt } from "../server/prompts/qa";
 import { earlierReviews } from "../server/tools/work";
 import { supervisorPrompt } from "../server/prompts/supervisor";
@@ -207,6 +207,16 @@ describe("re-review carries the earlier blocking findings (P2: T9 failed review 
     expect(brief).toMatch(/Report one of these again only if this diff changes it/);
     expect(reviewBrief("cache", task, "eeeeeee1", "lead says")).not.toMatch(/Settled outside the spec/);
   });
+  it("tells the next reviewer what an agreed settlement sent back to fix, right after what it left (rev 5.23)", () => {
+    const task = { id: "T9", title: "Demo CLI", touchSet: ["src/cli/demo.ts"], verify: "npm test" } as never;
+    const section = "## Agreed to fix\nThe Lead and the Supervisor agreed these are fixed in this commit. Check each one; one that is not fixed is a finding.\n- fix (R1): prints a key\n";
+    const brief = reviewBrief("cache", task, "eeeeeee1", "lead says", [], ["- later (R1): two tabs overwrite"], ["- fix (R1): prints a key"]);
+    expect(brief).toContain(`- later (R1): two tabs overwrite\n\n${section}`);
+    expect(reviewBrief("cache", task, "eeeeeee1", "lead says", [], ["- later (R1): two tabs overwrite"])).not.toMatch(/Agreed to fix/);
+    const final = (agreedFixes?: string[]) => finalReviewBrief({ feature: "cache", commit: "h1", mergeBase: "m1", previous: null, specPath: "s.md", planPath: "p.md", tasks: [], verify: ["npm test"], leadBrief: "x", earlier: [], settled: ["- drop (R2): a"], ...(agreedFixes ? { agreedFixes } : {}) });
+    expect(final(["- fix (R1): prints a key"])).toContain(`- drop (R2): a\n\n${section}`);
+    expect(final()).not.toMatch(/Agreed to fix/);
+  });
 });
 
 describe("rev 5.20: reviews block critical and high only, and the fourth review of a task is scoped (calendar T3 5 reviews, T5 4)", () => {
@@ -238,6 +248,7 @@ describe("rev 5.20: reviews block critical and high only, and the fourth review 
   it("a Peer fixes the rule behind a finding; the Supervisor explains a manual step before asking for it (p4 T8)", () => {
     expect(peerImplPrompt("f", "T1", "/w", "npm test")).toContain("fix the rule behind it, not only the case it shows");
     expect(supervisorPrompt("demo", "f")).toContain("slp_settle");
+    expect(supervisorPrompt("demo", "f")).toContain("Then tell the Lead what the human decided; the Lead records a ruling that follows it, and you answer that ruling with slp_settle, passing the human's exact words as quote.");
     expect(supervisorPrompt("demo", "f")).toMatch(/Before you ask the human to run a command or do a step by hand/);
   });
 });

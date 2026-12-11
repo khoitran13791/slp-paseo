@@ -29,10 +29,13 @@ ${COMMON}`;
 /** Rev 5.20: failed reviews of a task after which the next review is scoped to what is still open. */
 export const SCOPED_AFTER_FAILS = 3;
 
+/** Rev 5.23: what the Lead and the Supervisor agreed to fix, so the next reviewer checks each one. */
+const agreedFixesSection = (lines: readonly string[]): string => lines.length ? `\n## Agreed to fix\nThe Lead and the Supervisor agreed these are fixed in this commit. Check each one; one that is not fixed is a finding.\n${lines.join("\n")}\n` : "";
+
 /** Blocking findings of an earlier failed review of the same task, on an older commit. */
 export interface EarlierReview { commit: string; findings: Array<{ file?: string; line?: number; issue?: string }> }
 
-export function reviewBrief(feature: string, task: TaskState, commit: string, leadBrief: string, earlier: readonly EarlierReview[] = [], settled: readonly string[] = []): string {
+export function reviewBrief(feature: string, task: TaskState, commit: string, leadBrief: string, earlier: readonly EarlierReview[] = [], settled: readonly string[] = [], agreedFixes: readonly string[] = []): string {
   const listed = earlier.flatMap((r) => r.findings.map((f) => `- ${r.commit.slice(0, 7)} ${f.file ?? "?"}${f.line ? `:${f.line}` : ""}: ${f.issue ?? ""}`.trimEnd()));
   const earlierSection = listed.length ? `\n## Earlier reviews of this task (blocking findings, oldest first)\n${listed.slice(0, 20).join("\n")}${listed.length > 20 ? `\n- +${listed.length - 20} more` : ""}\n` : "";
   // Rev 5.23: what the Lead and the Supervisor agreed to leave, so a later review does not open it again.
@@ -50,7 +53,7 @@ ${task.outcome ? `\n## Outcome\n${task.outcome}\n` : ""}
 ${task.touchSet.map((t) => `- ${t}`).join("\n") || "- not specified"}
 
 ## Verify command
-${task.verify}${earlierSection}${settledSection}${scopeSection}`;
+${task.verify}${earlierSection}${settledSection}${agreedFixesSection(agreedFixes)}${scopeSection}`;
 }
 
 /** Rev 5.19 (spec §6.7): the reviewer of the whole feature, once every task is accepted, on the slp-peer-review profile. */
@@ -80,7 +83,7 @@ You review exactly commit ${commit}, the head of the feature branch, in a throwa
 ${COMMON}`;
 }
 
-export function finalReviewBrief(o: { feature: string; commit: string; mergeBase: string; previous: string | null; specPath: string; planPath: string; tasks: ReadonlyArray<{ id: string; title: string; status: string }>; verify: readonly string[]; leadBrief: string; earlier: readonly EarlierReview[]; settled?: readonly string[]; repos?: ReadonlyArray<{ repo: string; worktree: string; commit: string; mergeBase: string; verify: readonly string[] }> }): string {
+export function finalReviewBrief(o: { feature: string; commit: string; mergeBase: string; previous: string | null; specPath: string; planPath: string; tasks: ReadonlyArray<{ id: string; title: string; status: string }>; verify: readonly string[]; leadBrief: string; earlier: readonly EarlierReview[]; settled?: readonly string[]; agreedFixes?: readonly string[]; repos?: ReadonlyArray<{ repo: string; worktree: string; commit: string; mergeBase: string; verify: readonly string[] }> }): string {
   const listed = o.earlier.flatMap((r) => r.findings.map((f) => `- ${r.commit.slice(0, 7)} ${f.file ?? "?"}${f.line ? `:${f.line}` : ""}: ${f.issue ?? ""}`.trimEnd()));
   const earlierSection = listed.length ? `\n## Earlier final reviews (blocking findings, oldest first)\n${listed.slice(0, 20).join("\n")}${listed.length > 20 ? `\n- +${listed.length - 20} more` : ""}\n` : "";
   // Rev 5.23: what the Lead and the Supervisor agreed to leave, so a later review does not open it again.
@@ -104,5 +107,5 @@ ${o.tasks.map((t) => `- ${t.id} (${t.status}): ${t.title}`).join("\n") || "- non
 
 ## Verify command (full suite)
 ${o.verify.join("\n") || "(none)"}
-${o.repos?.length ? `\n## Other repos of this feature (worktrees at their heads)\n${o.repos.map((r) => `- ${r.repo}: ${r.worktree} — git -C ${r.worktree} diff ${r.mergeBase}..${r.commit}${r.verify.length ? `; verify: ${r.verify.join(" && ")}` : ""}`).join("\n")}\nReview where the repos meet: messages between them, shared data shapes, versions, and what happens when one side runs against the other side's older release. Do not change tracked files in any of these worktrees.\n` : ""}${earlierSection}${settledSection}`;
+${o.repos?.length ? `\n## Other repos of this feature (worktrees at their heads)\n${o.repos.map((r) => `- ${r.repo}: ${r.worktree} — git -C ${r.worktree} diff ${r.mergeBase}..${r.commit}${r.verify.length ? `; verify: ${r.verify.join(" && ")}` : ""}`).join("\n")}\nReview where the repos meet: messages between them, shared data shapes, versions, and what happens when one side runs against the other side's older release. Do not change tracked files in any of these worktrees.\n` : ""}${earlierSection}${settledSection}${agreedFixesSection(o.agreedFixes ?? [])}`;
 }

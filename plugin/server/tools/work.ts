@@ -640,11 +640,17 @@ export function workTools(ctx: Ctx): ToolDef[] {
     defineTool({
       name: "slp_review", description: "Submit your review of the commit you were assigned.",
       roles: ["peer-review"],
-      input: z.object({ commit: z.string(), verdict: z.enum(["pass", "fail"]), findings: z.array(z.object({ severity: z.enum(["blocking", "non_blocking"]), file: z.string(), line: z.number().int().optional(), issue: z.string(), command: z.string().optional() })).default([]) }),
+      input: z.object({ commit: z.string(), verdict: z.enum(["pass", "fail"]), findings: z.array(z.object({ severity: z.enum(["blocking", "outside_spec", "non_blocking"]), spec: z.string().min(1).optional(), file: z.string(), line: z.number().int().optional(), issue: z.string(), command: z.string().optional() })).default([]) }),
       run(who, a) {
         if (a.commit !== who.reviewCommit) throw new ToolError(`you were assigned commit ${who.reviewCommit}, not ${a.commit}`);
+        // Rev 5.23: a finding blocks only when it names the spec line the code breaks.
+        const unnamed = a.findings.findIndex((f) => f.severity === "blocking" && !f.spec);
+        if (unnamed >= 0) throw new ToolError(`finding ${unnamed + 1} is "blocking" but names no spec line: set spec to the contract, Example, decision or verify command the code breaks (C3, E18, D11, "verify"), or file it as "outside_spec"`);
         const blocking = a.findings.filter((f) => f.severity === "blocking").length;
-        appendAs(ctx, who, who.feature!, { kind: "review", data: { task: who.task, commit: a.commit, verdict: a.verdict, blocking, findings: a.findings } });
+        const outside = a.findings.filter((f) => f.severity === "outside_spec").length;
+        if (a.verdict === "fail" && blocking === 0) throw new ToolError('verdict "fail" needs at least one blocking finding (one that names the spec line it breaks). Findings outside the spec do not fail a review: file them as "outside_spec" and send verdict "pass"; the Lead and the Supervisor settle them');
+        if (a.verdict === "pass" && blocking > 0) throw new ToolError('verdict "pass" cannot carry a blocking finding: send verdict "fail", or change the finding to "outside_spec" when no spec line covers it');
+        appendAs(ctx, who, who.feature!, { kind: "review", data: { task: who.task, commit: a.commit, verdict: a.verdict, blocking, outside, findings: a.findings } });
         if (who.agentId) ctx.toolCalls.set(who.agentId, Date.now());
         return "Review recorded. End your turn: the plugin checks your worktree, then passes the review to the Lead.";
       },

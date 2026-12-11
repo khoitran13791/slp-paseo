@@ -492,7 +492,7 @@ describe("report → review → accept", () => {
     const commit = deriveFeature("cache", r.events()).tasks.get("T1")!.lastCommit!;
     await r.call(r.lead, "slp_spawn", { role: "peer-review", task: "T1", prompt: "review" });
     const rev = r.ctx.identities.byAgent(r.paseo.created[2]!.id)!;
-    await r.call(rev, "slp_review", { commit, verdict: "fail", findings: [] });
+    await r.call(rev, "slp_review", { commit, verdict: "fail", findings: [{ severity: "blocking", spec: "C1", file: "src.ts", issue: "wrong" }] });
     finalizeReview(r.ctx, rev);
     expect((await r.call(r.lead, "slp_accept", { task: "T1" })).text).toMatch(/no clean review/);
     await r.call(rev, "slp_review", { commit, verdict: "pass", findings: [] });
@@ -510,7 +510,7 @@ describe("report → review → accept", () => {
     const commit = deriveFeature("cache", r.events()).tasks.get("T1")!.lastCommit!;
     await r.call(r.lead, "slp_spawn", { role: "peer-review", task: "T1", prompt: "a" });
     const a = r.ctx.identities.byAgent(r.paseo.created.at(-1)!.id)!;
-    await r.call(a, "slp_review", { commit, verdict: "fail", findings: [{ severity: "blocking", file: "src.ts", issue: "wrong" }] });
+    await r.call(a, "slp_review", { commit, verdict: "fail", findings: [{ severity: "blocking", spec: "C1", file: "src.ts", issue: "wrong" }] });
     finalizeReview(r.ctx, a);
     await r.call(r.lead, "slp_spawn", { role: "peer-review", task: "T1", prompt: "b" });
     const b = r.ctx.identities.byAgent(r.paseo.created.at(-1)!.id)!;
@@ -532,6 +532,41 @@ describe("report → review → accept", () => {
     expect((await r.call(r.lead, "slp_spawn", { role: "peer-review", task: "T1", prompt: "a" })).isError).toBeFalsy();
     expect((await r.call(r.lead, "slp_spawn", { role: "peer-review", task: "T1", prompt: "b" })).isError).toBeFalsy();
     expect(r.paseo.created[2]!.cwd).not.toBe(r.paseo.created[3]!.cwd);
+  });
+  async function withReviewer() {
+    const r = await reported();
+    await processReportFor(r.ctx, r.peer);
+    const commit = deriveFeature("cache", r.events()).tasks.get("T1")!.lastCommit!;
+    await r.call(r.lead, "slp_spawn", { role: "peer-review", task: "T1", prompt: "review" });
+    const rev = r.ctx.identities.byAgent(r.paseo.created.at(-1)!.id)!;
+    return { ...r, commit, rev };
+  }
+  it("refuses a blocking finding that names no spec line, and says where else it goes (rev 5.23)", async () => {
+    const r = await withReviewer();
+    const out = await r.call(r.rev, "slp_review", { commit: r.commit, verdict: "fail", findings: [{ severity: "blocking", file: "src.ts", issue: "[critical] two tabs overwrite" }] });
+    expect(out).toMatchObject({ isError: true, text: expect.stringMatching(/finding 1 is "blocking" but names no spec line[\s\S]*outside_spec/) });
+    expect(r.events().some((e) => e.kind === "review")).toBe(false);
+  });
+  it("refuses a fail verdict without a blocking finding, and a pass verdict with one (rev 5.23)", async () => {
+    const r = await withReviewer();
+    const onlyOutside = await r.call(r.rev, "slp_review", { commit: r.commit, verdict: "fail", findings: [{ severity: "outside_spec", file: "src.ts", issue: "[high] hangs on a stuck request" }] });
+    expect(onlyOutside).toMatchObject({ isError: true, text: expect.stringMatching(/verdict "fail" needs at least one blocking finding[\s\S]*verdict "pass"/) });
+    const passWithBlocking = await r.call(r.rev, "slp_review", { commit: r.commit, verdict: "pass", findings: [{ severity: "blocking", spec: "C1", file: "src.ts", issue: "[high] wrong" }] });
+    expect(passWithBlocking).toMatchObject({ isError: true, text: expect.stringMatching(/verdict "pass" cannot carry a blocking finding/) });
+  });
+  it("records a passing review with findings outside the spec, and counts them (rev 5.23)", async () => {
+    const r = await withReviewer();
+    const out = await r.call(r.rev, "slp_review", { commit: r.commit, verdict: "pass", findings: [
+      { severity: "outside_spec", file: "src.ts", line: 1, issue: "[critical] two tabs overwrite" },
+      { severity: "non_blocking", file: "src.ts", issue: "[low] name" },
+    ] });
+    expect(out.isError).toBeFalsy();
+    expect(r.events().find((e) => e.kind === "review")!.data).toMatchObject({ verdict: "pass", blocking: 0, outside: 1 });
+  });
+  it("records a failing review whose blocking finding names its spec line (rev 5.23)", async () => {
+    const r = await withReviewer();
+    await r.call(r.rev, "slp_review", { commit: r.commit, verdict: "fail", findings: [{ severity: "blocking", spec: "C3", file: "src.ts", issue: "[high] Save sends the wrong revision" }] });
+    expect(r.events().find((e) => e.kind === "review")!.data).toMatchObject({ verdict: "fail", blocking: 1, outside: 0, findings: [{ spec: "C3" }] });
   });
 });
 
@@ -576,7 +611,7 @@ describe("review models and the final review (rev 5.19)", () => {
     expect(await rule()).toMatchObject({ isError: true, text: expect.stringMatching(/dismiss_review: final has no failing checked review/) });
     await r.call(r.lead, "slp_spawn", { role: "peer-review", final: true, prompt: "x" });
     const rev = r.ctx.identities.byAgent(r.paseo.created.at(-1)!.id)!;
-    await r.call(rev, "slp_review", { commit: head, verdict: "fail", findings: [{ severity: "blocking", file: "src.ts", line: 3, issue: "T1 and T2 disagree on the key" }] });
+    await r.call(rev, "slp_review", { commit: head, verdict: "fail", findings: [{ severity: "blocking", spec: "C1", file: "src.ts", line: 3, issue: "T1 and T2 disagree on the key" }] });
     expect(await pkg()).toMatchObject({ isError: true, text: expect.stringMatching(/no clean final review/) }); // counted only after the turn-end check
     expect(finalizeReview(r.ctx, rev)).toBe(true);
     await r.ctx.router.flush();

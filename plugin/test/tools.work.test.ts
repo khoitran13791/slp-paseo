@@ -1074,6 +1074,18 @@ async function shipPackageText(r: Awaited<ReturnType<typeof withLeadAndPlan>>): 
   return pkg.text;
 }
 
+describe("ship package: found outside the spec (rev 5.23)", () => {
+  it("lists agreed settlements of findings outside the spec, and nothing when there are none", async () => {
+    const plain = await withLeadAndPlan();
+    expect(await shipPackageText(plain)).not.toMatch(/Found outside the spec/);
+    const r = await withLeadAndPlan();
+    const store = r.ctx.stores.feature("demo", "cache");
+    store.append({ feature: "cache", kind: "ruling", by_role: "lead", by_agent: r.lead.agentId, idPrefix: "R", data: { decision: "later", reason: "r", cost_if_wrong: "c", settle: { review: "T1", findings: [{ finding: "two tabs overwrite", do: "later", why: "one owner per shop today" }] } } });
+    store.append({ feature: "cache", kind: "settle", by_role: "supervisor", by_agent: r.sup.agentId, data: { ruling: "R1", verdict: "agree", note: "ok", asked_human: false } });
+    expect(await shipPackageText(r)).toMatch(/## Found outside the spec\n- T1 \(R1, Lead and Supervisor\): left for later: two tabs overwrite\. Why: one owner per shop today\n\n## Rulings/);
+  });
+});
+
 describe("checkHostCommits (rev 5.16)", () => {
   /** What a role was told: delivered sends to its current agent plus what still waits in the router. */
   const told = (r: Awaited<ReturnType<typeof withLeadAndPlan>>, role: "supervisor" | "lead") => {

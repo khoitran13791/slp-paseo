@@ -24,6 +24,13 @@ export function exampleIds(markdown: string): string[] {
   return s ? [...new Set([...s.matchAll(/^\s*\|\s*(E\d+)\s*\|/gm)].map((m) => m[1]!))] : [];
 }
 
+/** The cells after the id of each "## Examples" row, whitespace collapsed, by id (the first row of an id counts), to compare two versions. */
+export function exampleRows(markdown: string): Map<string, string> {
+  const rows = new Map<string, string>();
+  for (const m of (sectionOf(markdown, "Examples") ?? "").matchAll(/^\s*\|\s*(E\d+)\s*\|(.*)$/gm)) if (!rows.has(m[1]!)) rows.set(m[1]!, m[2]!.replace(/\s+/g, " ").trim());
+  return rows;
+}
+
 /** Rev 5.21 (spec §6.9): the body of "### <name>" (the name may sit in backticks) inside a section's body, up to the next "### "; null when absent. */
 export function subsectionOf(section: string, name: string): string | null {
   const all = section.split("\n");

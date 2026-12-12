@@ -12,7 +12,7 @@ import { edgeAllowed, type Address } from "../router";
 import type { Role } from "../roles";
 import type { SlpEvent } from "../store/events";
 import { chosenOption, deriveFeature, specBlocker, surveyPending, taskDef, type ChallengeState, type FeatureState, type PlanTask, type PremiseState, type SurveyState } from "../store/derive";
-import { LINE_A, supervisorAccepted } from "../decidedAlone";
+import { changedGates, LINE_A, supervisorAccepted } from "../decidedAlone";
 import { defineTool, ToolError } from "./define";
 import { checkRepo, headsOf, joinRepo } from "./repoWork";
 import { qualify } from "../touch";
@@ -384,9 +384,12 @@ export function decisionTools(ctx: Ctx): ToolDef[] {
         const sha = st.spec.sha256;
         const listed = ([...events].reverse().find((e) => e.kind === "spec" && e.data.sha256 === sha)?.data.premises as string[] | undefined) ?? [];
         const activated = listed.filter((id) => st.premises.get(id)?.status === "proposed");
-        appendAs(ctx, who, feature, { kind: "spec_approved", data: { sha256: sha, version: v, changes: a.changes, amendments: known, activated } });
+        // Not a refusal: what this version changes in the verify and setup commands or the Examples, which the human approved explicitly,
+        // is recorded and printed in the ship package (rev 5.24 final review F3).
+        const gates = changedGates(st, (path) => { try { return ctx.stores.readDoc(path); } catch { return null; } });
+        appendAs(ctx, who, feature, { kind: "spec_approved", data: { sha256: sha, version: v, changes: a.changes, amendments: known, activated, ...(gates.length ? { changedGates: gates } : {}) } });
         routeFrom(ctx, who, leadAddress(who.project, feature), `The Supervisor approved spec v${v} as amended: ${a.changes}. Carry on; write a new plan version only if the amendment changes a task.`);
-        return `Approved spec v${v} (${st.spec.sha256.slice(0, 12)}) as amended${known.length ? ` (challenges ${known.join(", ")})` : ""}.${activated.length ? ` It puts ${activated.join(", ")} in force.` : ""} The ship package lists it under "Decided without you".${unknown.length ? ` Left out of amendments: ${unknown.join(", ")} (not a spec-level challenge you accepted with slp_resolve; a contract of the spec is also written C#: name it in changes instead).` : ""}`;
+        return `Approved spec v${v} (${st.spec.sha256.slice(0, 12)}) as amended${known.length ? ` (challenges ${known.join(", ")})` : ""}.${activated.length ? ` It puts ${activated.join(", ")} in force.` : ""} The ship package lists it under "Decided without you".${gates.length ? ` It changes what the human approved: ${gates.join("; ")}. The human sees this in the ship package, under "Decided without you".` : ""}${unknown.length ? ` Left out of amendments: ${unknown.join(", ")} (not a spec-level challenge you accepted with slp_resolve; a contract of the spec is also written C#: name it in changes instead).` : ""}`;
       },
     }),
     defineTool({

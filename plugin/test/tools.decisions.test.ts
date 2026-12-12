@@ -7,7 +7,7 @@ import { contractQueues, holderOf } from "../server/planCheck";
 import { chosenOption, deriveFeature } from "../server/store/derive";
 import { EVENT_KINDS } from "../server/store/events";
 import { decisionTools } from "../server/tools/decisions";
-import { LINE_A } from "../server/decidedAlone";
+import { decidedAloneLines, LINE_A } from "../server/decidedAlone";
 import { bound, EXAMPLES, humanSays, makeCtx, specArgs, surveyArgs } from "./helpers";
 
 function world() {
@@ -1014,6 +1014,7 @@ describe("the Supervisor approves an amended spec version (rev 5.24)", () => {
     const out = await w.call(w.sup, "slp_approve_spec", { feature: "cache", version: 2, changes: "contract auth-api: the field is token, as T2 shipped", amendments: ["C1", "C9", "contract 3"] });
     expect(out.isError).toBeFalsy();
     expect(out.text).toMatch(/^Approved spec v2 \([0-9a-f]{12}\) as amended \(challenges C1\)\. It puts D1 in force\.[\s\S]*Left out of amendments: C9, contract 3 \(not a spec-level challenge you accepted/);
+    expect(out.text).not.toMatch(/changes what the human approved/);
     const st = deriveFeature("cache", w.events());
     expect(w.events().find((e) => e.kind === "spec_approved")!.data).toEqual({ sha256: st.spec!.sha256, version: 2, changes: "contract auth-api: the field is token, as T2 shipped", amendments: ["C1"], activated: ["D1"] });
     expect(st.approvedSpec).toEqual({ version: 2, by: "supervisor", path: st.spec!.path });
@@ -1023,6 +1024,18 @@ describe("the Supervisor approves an amended spec version (rev 5.24)", () => {
     expect((await w.call(w.sup, "slp_approve_spec", { feature: "cache", version: 2, changes: "again" })).text).toBe("Spec v2 is already approved; nothing to do.");
     expect(w.events().filter((e) => e.kind === "spec_approved")).toHaveLength(1);
     expect(w.events().filter((e) => e.kind === "human_decision")).toHaveLength(1);
+  });
+  it("records and reports a change to the approved verify command, setup or Examples, without refusing it", async () => {
+    const w = world();
+    await v1Approved(w);
+    await w.call(w.lead, "slp_spec", { markdown: "# Spec v2\n## Decisions added by the Lead\nNone.\n## Examples\n| id | do | see |\n|---|---|---|\n| E1 | run it twice | it works |\n| E2 | stop it | it stops |\n## Verify\n`npm test -- --run`\n`npm ci`\n", verify: ["npm test -- --run"], setup: "npm ci" });
+    const out = await w.call(w.sup, "slp_approve_spec", { feature: "cache", version: 2, changes: "the suite runs once" });
+    expect(out.isError).toBeFalsy();
+    const gates = ["verify: `true` → `npm test -- --run`", "setup: none → `npm ci`", "examples added: E2", "examples changed: E1"];
+    expect(w.events().find((e) => e.kind === "spec_approved")!.data.changedGates).toEqual(gates);
+    expect(out.text).toContain(`It changes what the human approved: ${gates.join("; ")}. The human sees this in the ship package, under "Decided without you".`);
+    const st = deriveFeature("cache", w.events());
+    expect(decidedAloneLines(w.events(), st)).toContain(`- Spec changed without your approval: v2, the suite runs once; changes what you approved: ${gates.join("; ")}`);
   });
   it("leaves a later version with a change from the human's side to the human, whose approval works as before", async () => {
     const w = world();

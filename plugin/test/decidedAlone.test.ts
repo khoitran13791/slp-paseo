@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { decidedAloneLines, LINE_A, supervisorAccepted } from "../server/decidedAlone";
+import { changedGates, decidedAloneLines, LINE_A, supervisorAccepted } from "../server/decidedAlone";
 import { deriveFeature } from "../server/store/derive";
 import type { SlpEvent } from "../server/store/events";
 
@@ -58,6 +58,40 @@ describe("what the Supervisor decided without the human (rev 5.24)", () => {
       "- Spec changed without your approval: v3, the verify command gained --run; put in force: D1 retries use a token bucket; H1 p95 under 50 ms",
       "- Spec changed without your approval: v4, typo",
     ]);
+  });
+  it("prints what an approval by the Supervisor changed in verify, setup or the Examples on that version's line; an old event reads as before", () => {
+    const events = [
+      spec(1, "s1"), humanOk("s1"),
+      spec(2, "s2"), ev("spec_approved", { sha256: "s2", version: 2, changes: "the suite runs once", amendments: [], activated: [], changedGates: ["verify: `npm test` → `npm test -- --run`", "examples added: E7"] }),
+      spec(3, "s3"), ev("spec_approved", { sha256: "s3", version: 3, changes: "typo", amendments: [], activated: [] }),
+    ];
+    expect(lines(events)).toEqual([
+      "- Spec changed without your approval: v2, the suite runs once; changes what you approved: verify: `npm test` → `npm test -- --run`; examples added: E7",
+      "- Spec changed without your approval: v3, typo",
+    ]);
+  });
+  it("compares the latest spec version's verify, setup and Examples, the extra repos' included, with the approved ones", () => {
+    const md = (rows: string) => `# Spec\n## Examples\n| id | do | see |\n|---|---|---|\n${rows}## Verify\n`;
+    const docs = new Map([["v1.md", md("| E1 | run it | it works |\n| E2 | stop it | it stops |\n| E3 | x | y |\n")], ["v2.md", md("| E1 | run  it | it works |\n| E2 | stop it | it stops at once |\n| E7 | a | b |\n")]]);
+    const read = (path: string) => docs.get(path) ?? null;
+    const v = (version: number, sha: string, path: string, data: Record<string, unknown>) => ev("spec", { version, sha256: sha, path, premises: [], ...data }, { by_role: "lead" });
+    const v1 = v(1, "s1", "v1.md", { verify: ["npm test"], examples: ["E1", "E2", "E3"], repos: [{ repo: "web", verify: ["pnpm test"], setup: "pnpm i" }, { repo: "old", verify: ["make"] }] });
+    const same = v(2, "s2", "v1.md", { verify: ["npm test"], examples: ["E1", "E2", "E3"], repos: [{ repo: "web", verify: ["pnpm test"], setup: "pnpm i" }, { repo: "old", verify: ["make"] }] });
+    expect(changedGates(deriveFeature("cache", [v1, humanOk("s1"), same]), read)).toEqual([]);
+    const v2 = v(2, "s2", "v2.md", { verify: ["npm test -- --run"], setup: "npm ci", examples: ["E1", "E2", "E7"], repos: [{ repo: "web", verify: ["pnpm test", "pnpm lint"] }, { repo: "api", verify: ["go test ./..."] }] });
+    expect(changedGates(deriveFeature("cache", [v1, humanOk("s1"), v2]), read)).toEqual([
+      "verify: `npm test` → `npm test -- --run`",
+      "setup: none → `npm ci`",
+      "web verify: `pnpm test` → `pnpm test`; `pnpm lint`",
+      "web setup: `pnpm i` → none",
+      "repo api added: verify `go test ./...`",
+      "repo old removed",
+      "examples added: E7",
+      "examples removed: E3",
+      "examples changed: E2",
+    ]);
+    expect(changedGates(deriveFeature("cache", [v1, humanOk("s1"), v2]), () => null)).toContain("examples: rows not compared, a spec file could not be read");
+    expect(changedGates(deriveFeature("cache", [v1, v2]), read)).toEqual([]); // nothing approved yet: nothing to compare with
   });
   it("lists a brainstorm choice of the Supervisor's only while it is in force: not the human's, not a dropped or replaced one, not the Lead's", () => {
     const events = [

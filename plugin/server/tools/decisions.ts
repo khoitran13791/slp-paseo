@@ -10,6 +10,7 @@ import { optionSummaries, renderSurvey, SurveyInput, surveyProblem } from "../su
 import { exampleIds, sectionOf, subsectionOf } from "../specSections";
 import { edgeAllowed, type Address } from "../router";
 import type { Role } from "../roles";
+import type { SlpEvent } from "../store/events";
 import { chosenOption, deriveFeature, specBlocker, surveyPending, taskDef, type ChallengeState, type FeatureState, type PlanTask, type PremiseState, type SurveyState } from "../store/derive";
 import { LINE_A, supervisorAccepted } from "../decidedAlone";
 import { defineTool, ToolError } from "./define";
@@ -135,27 +136,39 @@ function settleRequest(id: string, a: { reason: string; cost_if_wrong: string; s
 }
 
 /**
+ * The human decided premise `id`: it was recorded with source "human", the human put it in force by supersede (slp_human_decision
+ * records the quote on that event), or the human told the Supervisor to keep it. Line A gives a change to any of these to the human.
+ */
+function humanDecided(events: readonly SlpEvent[], st: FeatureState, id: string): boolean {
+  return st.premises.get(id)?.source === "human" || events.some((e) =>
+    (e.kind === "supersede" && e.refs[0] === id && e.data.quote !== undefined) || (e.kind === "human_decision" && e.data.decides === "keep" && e.data.target === id));
+}
+
+/**
  * Rev 5.24: the Supervisor closes a spec-level challenge of the Lead or a Peer, together with every other open one of theirs on the same
  * target (as slp_human_decision does). A challenge the Supervisor raised is its question to the human, so it stays open: only the human's
  * answer closes it. decided_by marks the event for the ship package's "Decided without you".
  */
-function resolveSpecLevel(ctx: Ctx, who: Identity, feature: string, st: FeatureState, c: ChallengeState, a: { outcome: "accepted" | "rejected"; reason: string; replacement?: z.infer<typeof SpecPremise> }): string {
+function resolveSpecLevel(ctx: Ctx, who: Identity, feature: string, events: readonly SlpEvent[], st: FeatureState, c: ChallengeState, a: { outcome: "accepted" | "rejected"; reason: string; replacement?: z.infer<typeof SpecPremise> }): string {
   const old = st.premises.get(c.target);
   const replacement = a.outcome === "accepted" ? a.replacement : undefined;
   // Line A: a change to what the human decided is the human's. Checked before anything is written.
-  if (replacement && old?.source === "human") throw new ToolError(`${c.target} is a decision the human made: replacing it is theirs. Raise your own slp_challenge on ${c.target}, so that the wait on the human shows and is reminded, ask them, and record slp_human_decision {decides: "supersede"}; or accept the amendment without replacement when ${c.target} itself stands`);
+  if (replacement && humanDecided(events, st, c.target)) throw new ToolError(`${c.target} is a decision the human made: replacing it is theirs. Raise your own slp_challenge on ${c.target}, so that the wait on the human shows and is reminded, ask them, and record slp_human_decision {decides: "supersede"}; or accept the amendment without replacement when ${c.target} itself stands`);
+  const open = [...st.challenges.values()].filter((x) => x.open && x.level === "spec" && x.target === c.target);
+  const same = open.filter((x) => x.byRole !== "supervisor");
+  const askedIds = open.filter((x) => x.byRole === "supervisor").map((x) => x.id);
+  const asked = askedIds.join(", ");
   let newId: string | undefined;
   let note = "";
-  if (replacement) {
+  // The Supervisor's own question to the human on this target is open: their answer decides the replacement, so none is written now.
+  if (replacement && askedIds.length) note = ` Replacement held: ${asked} wait${askedIds.length > 1 ? "" : "s"} on the human about ${c.target}; their answer decides it.`;
+  else if (replacement) {
     [newId] = addPremises(ctx, who, feature, [replacement], undefined, "amendment");
     if (old && old.status !== "superseded") {
       appendAs(ctx, who, feature, { kind: "supersede", supersedes: c.target, refs: [newId!], data: { by: "supervisor", reason: a.reason } });
       note = ` ${c.target} is replaced by ${newId} (${replacement.title}); accepted tasks that depend on ${c.target} are stale.`;
     } else note = ` New premise ${newId} (${replacement.title}), in force once an approved spec version names it.`;
   } else if (a.replacement) note = " Replacement ignored: a rejected challenge changes no premise.";
-  const open = [...st.challenges.values()].filter((x) => x.open && x.level === "spec" && x.target === c.target);
-  const same = open.filter((x) => x.byRole !== "supervisor");
-  const asked = open.filter((x) => x.byRole === "supervisor").map((x) => x.id).join(", ");
   for (const x of same) appendAs(ctx, who, feature, { kind: "challenge_resolved", refs: [x.id], data: { outcome: a.outcome, reason: a.reason, decided_by: "supervisor", ...(newId ? { replacement: newId } : {}) } });
   const ids = same.map((x) => x.id).join(", ");
   const waits = asked ? `${asked} on ${c.target} still waits for the human's answer, so tasks parked on ${c.target} stay parked.` : null;
@@ -558,7 +571,7 @@ export function decisionTools(ctx: Ctx): ToolDef[] {
         if (c.level === "spec") {
           if (who.role !== "supervisor") throw new ToolError(`${a.challenge} is spec-level: the Supervisor decides it, or the human when it touches their side. If the Supervisor has not seen it, escalate it with slp_challenge {target: "${c.target}", level: "spec"}`);
           if (c.byRole === "supervisor") throw new ToolError(`${a.challenge} is a question you put to the human: only their answer closes it (slp_human_decision). For a correction of your own, raise no challenge: send it to the Lead and approve the spec version the Lead writes`);
-          return resolveSpecLevel(ctx, who, feature, st, c, a);
+          return resolveSpecLevel(ctx, who, feature, events, st, c, a);
         }
         // Only the raiser's parent role resolves it, and that is checked before anything is written.
         const ev = events.find((e) => e.kind === "challenge" && e.id === a.challenge)!;

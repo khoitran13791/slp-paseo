@@ -909,6 +909,64 @@ describe("the Supervisor decides spec-level challenges (rev 5.24)", () => {
     expect(w.events().some((e) => e.kind === "premise")).toBe(false);
     expect(w.events().find((e) => e.kind === "challenge_resolved")!.data).toEqual({ outcome: "accepted", reason: "reproduced" });
   });
+  /** The Lead challenges `target`, the Supervisor tries to replace it (refused, nothing written), then accepts without a replacement. */
+  async function replaceRefusedThenAmend(w: ReturnType<typeof world>, target: string, challenge: string) {
+    await w.call(w.lead, "slp_challenge", { target, level: "spec", ...CH });
+    const before = w.events().length;
+    expect(await w.call(w.sup, "slp_resolve", { feature: "cache", challenge, outcome: "accepted", reason: "r", replacement: { kind: "decision", title: "debounce 100 ms" } }))
+      .toMatchObject({ isError: true, text: expect.stringMatching(new RegExp(`^${target} is a decision the human made: replacing it is theirs`)) });
+    expect(w.events()).toHaveLength(before);
+    expect((await w.call(w.sup, "slp_resolve", { feature: "cache", challenge, outcome: "accepted", reason: "wording only" })).text).toMatch(new RegExp(`^${challenge} accepted\\.`));
+    expect(deriveFeature("cache", w.events()).premises.get(target)!.status).toBe("active");
+  }
+  it("counts a premise the human put in force by supersede as the human's, though it was recorded without source human", async () => {
+    const w = world();
+    await approved(w);
+    await w.call(w.sup, "slp_challenge", { feature: "cache", target: "D2", level: "spec", ...CH }); // C1
+    await w.human(w.sup, "đổi sang 200 ms");
+    expect((await w.call(w.sup, "slp_human_decision", { feature: "cache", decides: "supersede", target: "D2", quote: "đổi sang 200 ms", replacement: { kind: "decision", title: "debounce 200 ms" } })).isError).toBeFalsy();
+    expect(deriveFeature("cache", w.events()).premises.get("D3")).toMatchObject({ status: "active", source: "supervisor" });
+    await replaceRefusedThenAmend(w, "D3", "C2");
+  });
+  it("counts a premise the human told the Supervisor to keep as the human's", async () => {
+    const w = world();
+    await approved(w);
+    await w.call(w.sup, "slp_challenge", { feature: "cache", target: "D2", level: "spec", ...CH }); // C1
+    await w.human(w.sup, "giữ D2");
+    expect((await w.call(w.sup, "slp_human_decision", { feature: "cache", decides: "keep", target: "D2", quote: "giữ D2", reason: "r" })).isError).toBeFalsy();
+    expect(deriveFeature("cache", w.events()).premises.get("D2")!.source).toBe("supervisor");
+    await replaceRefusedThenAmend(w, "D2", "C2");
+  });
+  it("holds a replacement while its own question to the human on the same premise is open: the challenge closes, the premise stays", async () => {
+    const w = world();
+    await approved(w);
+    await w.call(w.sup, "slp_challenge", { feature: "cache", target: "D2", level: "spec", ...CH }); // C1: the Supervisor asks the human
+    await w.call(w.lead, "slp_challenge", { target: "D2", level: "spec", ...CH });                 // C2
+    const before = w.events().length;
+    const out = await w.call(w.sup, "slp_resolve", { feature: "cache", challenge: "C2", outcome: "accepted", reason: "the bench ran 200 ms", replacement: { kind: "decision", title: "debounce 200 ms" } });
+    expect(out.isError).toBeFalsy();
+    expect(out.text).toMatch(/^C2 accepted\. Replacement held: C1 waits on the human about D2; their answer decides it\./);
+    expect(w.events().slice(before).map((e) => e.kind)).toEqual(["challenge_resolved"]);
+    expect(w.events().at(-1)!.data).toEqual({ outcome: "accepted", reason: "the bench ran 200 ms", decided_by: "supervisor" });
+    const st = deriveFeature("cache", w.events());
+    expect(st.premises.get("D2")!.status).toBe("active");
+    expect(st.challenges.get("C1")).toMatchObject({ open: true });
+    expect(st.challenges.get("C2")).toMatchObject({ open: false, outcome: "accepted" });
+    expect(toLead(w).at(-1)).toMatch(/Replacement held: C1 waits on the human about D2/);
+    // The human's answer can still be recorded truthfully.
+    await w.human(w.sup, "đổi sang 200 ms");
+    expect((await w.call(w.sup, "slp_human_decision", { feature: "cache", decides: "supersede", target: "D2", quote: "đổi sang 200 ms", replacement: { kind: "decision", title: "debounce 200 ms" } })).isError).toBeFalsy();
+    expect(deriveFeature("cache", w.events()).premises.get("D2")).toMatchObject({ status: "superseded", supersededBy: "D3" });
+  });
+  it("adds a replacement for a target that is not a premise as a new premise, in force once an approved spec version names it", async () => {
+    const w = world();
+    await approved(w);
+    await w.call(w.lead, "slp_challenge", { target: "contract:auth-api", ...CH });
+    const out = await w.call(w.sup, "slp_resolve", { feature: "cache", challenge: "C1", outcome: "accepted", reason: "T2 shipped token", replacement: { kind: "decision", title: "the field is token" } });
+    expect(out.text).toMatch(/^C1 accepted\. New premise D3 \(the field is token\), in force once an approved spec version names it\./);
+    expect(w.events().some((e) => e.kind === "supersede")).toBe(false);
+    expect(deriveFeature("cache", w.events()).premises.get("D3")).toMatchObject({ status: "proposed", source: "supervisor" });
+  });
 });
 
 describe("the Supervisor approves an amended spec version (rev 5.24)", () => {

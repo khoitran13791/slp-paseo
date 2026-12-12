@@ -790,6 +790,23 @@ describe("slp_spec design check (rev 5.25)", () => {
   });
 });
 
+describe("visible tasks in slp_plan (rev 5.25)", () => {
+  it("saves a plan whose visible task runs late, with a visible_late warning for the Lead and the Supervisor", async () => {
+    const w = world();
+    await w.call(w.sup, "slp_brief", { feature: "cache", title: "C", markdown: "x", premises: [] });
+    await w.call(w.lead, "slp_spec", specArgs("# Spec\n## Decisions added by the Lead\nNone."));
+    await w.human(w.sup, "spec ok");
+    expect((await w.call(w.sup, "slp_human_decision", { feature: "cache", decides: "approve_spec", quote: "spec ok" })).isError).toBeFalsy();
+    const task = (id: string, over: Record<string, unknown> = {}) => ({ id, title: id, dependsOn: [], verifies: [], touchSet: [], verify: "true", ...over });
+    const r = await w.call(w.lead, "slp_plan", { markdown: "# P", tasks: [task("T1"), task("T2", { visible: true })] });
+    expect(r.isError, r.text).toBeFalsy();
+    expect(r.text).toMatch(/- visible_late: T2 could run before T1: a task that shows something a person sees comes as early as its dependencies allow/);
+    expect(w.ctx.router.pending().some((p) => p.to.role === "supervisor" && p.text.includes("Plan v1") && p.text.includes("visible_late"))).toBe(true);
+    expect(deriveFeature("cache", w.events()).tasks.get("T2")!.visible).toBe(true);
+    expect((await w.call(w.lead, "slp_plan", { markdown: "# P2", tasks: [task("T2", { visible: true }), task("T1")] })).text).not.toMatch(/visible_late/);
+  });
+});
+
 describe("slp_survey (rev 5.18)", () => {
   const surveyOf = (w: ReturnType<typeof world>) => w.events().filter((e) => e.kind === "survey").at(-1)!;
   it("saves a new survey version, records O# by position with name, smallest and size, and sends the render to the Supervisor", async () => {

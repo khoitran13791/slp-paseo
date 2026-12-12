@@ -102,3 +102,24 @@ describe("repos (rev 5.21)", () => {
     expect(issues.filter((i) => i.code === "repo_not_in_spec").map((i) => i.task)).toEqual(["T4"]);
   });
 });
+
+describe("visible tasks (rev 5.25)", () => {
+  const bare = (id: string, o: Partial<PlanTask> = {}) => t(id, { touchSet: [], ...o });
+  const late = (tasks: PlanTask[], accepted: string[] = []) => checkPlan(tasks, { premises, others: [], modelsAllowed: [], accepted: new Set(accepted) }).filter((i) => i.code === "visible_late");
+  it("warns, never refuses, when a task a person can see runs after tasks it does not need", () => {
+    expect(late([bare("T1"), bare("T2"), bare("T3", { visible: true, dependsOn: ["T1"] })])).toEqual([
+      { severity: "warning", code: "visible_late", message: "T3 could run before T2: a task that shows something a person sees comes as early as its dependencies allow. Move it up, or say in the plan why it stays." },
+    ]);
+    expect(late([bare("T1"), bare("T2", { visible: true }), bare("T3"), bare("T4", { visible: true })])[0]!.message).toMatch(/^T2 could run before T1; T4 could run before T1, T3: /);
+  });
+  it("is silent when a visible task follows only what it needs: a task, a task behind that task, or the task that verifies its hypothesis", () => {
+    expect(late([bare("T1"), bare("T2", { dependsOn: ["T1"] }), bare("T3", { visible: true, dependsOn: ["T2"] })])).toEqual([]);
+    expect(late([bare("T1", { verifies: ["H1"] }), bare("T2", { visible: true, dependsOn: ["H1"] })])).toEqual([]);
+    expect(late([bare("T1", { visible: true }), bare("T2", { visible: true })])).toEqual([]);
+    expect(late([bare("T1"), bare("T2")])).toEqual([]);
+  });
+  it("does not count tasks that are already accepted", () => {
+    expect(late([bare("T1"), bare("T2", { visible: true })], ["T1"])).toEqual([]);
+    expect(late([bare("T1"), bare("T2", { visible: true })], ["T2"])).toEqual([]);
+  });
+});

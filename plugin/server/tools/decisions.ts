@@ -80,7 +80,7 @@ function matchBriefPremises(known: readonly PremiseState[], input: readonly z.in
   }
   return { kept, fresh };
 }
-const Task = z.object({ id: z.string().regex(/^T\d+[a-z]?$/), title: z.string().min(1), outcome: z.string().min(1).optional(), dependsOn: z.array(z.string()).default([]), verifies: z.array(z.string()).default([]), touchSet: z.array(z.string()).default([]), verify: z.string(), model: z.string().optional(), waitsOn: z.array(SLUG).default([]), repo: SLUG.optional() });
+const Task = z.object({ id: z.string().regex(/^T\d+[a-z]?$/), title: z.string().min(1), outcome: z.string().min(1).optional(), visible: z.boolean().optional(), dependsOn: z.array(z.string()).default([]), verifies: z.array(z.string()).default([]), touchSet: z.array(z.string()).default([]), verify: z.string(), model: z.string().optional(), waitsOn: z.array(SLUG).default([]), repo: SLUG.optional() });
 
 function addPremises(ctx: Ctx, who: Identity, feature: string, premises: z.infer<typeof Premise>[], spec?: string, origin?: "brief" | "amendment"): string[] {
   for (const p of premises) if (p.kind === "hypothesis" && !p.verify_by) throw new ToolError(`hypothesis "${p.title}" needs verify_by: a measurement that can fail`);
@@ -498,7 +498,7 @@ export function decisionTools(ctx: Ctx): ToolDef[] {
       },
     }),
     defineTool({
-      name: "slp_plan", description: "Save a new plan version: markdown plus structured tasks. Rejected if structural checks fail. Warns (size_over_estimate) when it has more than 1.5 × the tasks the chosen survey option estimated, counting only tasks not yet accepted.",
+      name: "slp_plan", description: "Save a new plan version: markdown plus structured tasks. Rejected if structural checks fail. Warns (size_over_estimate) when it has more than 1.5 × the tasks the chosen survey option estimated, counting only tasks not yet accepted. Rev 5.25: visible: true marks a task that produces something a person sees; the plugin warns (visible_late) when one runs after tasks it does not need.",
       roles: ["lead"],
       input: z.object({ markdown: z.string().min(1), tasks: z.array(Task).min(1) }),
       run(who, a) {
@@ -509,7 +509,9 @@ export function decisionTools(ctx: Ctx): ToolDef[] {
         if (held) throw new ToolError(held);
         const tasks = a.tasks as PlanTask[];
         const pick = ctx.config.flags.survey ? chosenOption(st) : null;
-        const issues = checkPlan(qualified(tasks, who.project), { premises: st.premises, others: otherFeatures(ctx, who.project, feature), repos: { home: who.project, allowed: st.approvedRepos ?? [] }, modelsAllowed: ctx.config.models.allowed, heldBy: heldByOthers(ctx, who.project, feature), feature, waits: waitsOfOthers(ctx, who.project, feature), ...(pick ? { sizeEstimate: { tasks: pick.size.tasks, option: `v${st.chosen!.survey}/${pick.id}`, accepted: new Set(tasks.filter((t) => { const old = st.tasks.get(t.id); return old?.status === "accepted" && JSON.stringify(taskDef(old)) === JSON.stringify(taskDef(t)); }).map((t) => t.id)) } } : {}) });
+        // Tasks accepted under an unchanged definition: they do not count against the size estimate (rev 5.18) nor as running "before" a visible task (rev 5.25).
+        const done = new Set(tasks.filter((t) => { const old = st.tasks.get(t.id); return old?.status === "accepted" && JSON.stringify(taskDef(old)) === JSON.stringify(taskDef(t)); }).map((t) => t.id));
+        const issues = checkPlan(qualified(tasks, who.project), { premises: st.premises, accepted: done, others: otherFeatures(ctx, who.project, feature), repos: { home: who.project, allowed: st.approvedRepos ?? [] }, modelsAllowed: ctx.config.models.allowed, heldBy: heldByOthers(ctx, who.project, feature), feature, waits: waitsOfOthers(ctx, who.project, feature), ...(pick ? { sizeEstimate: { tasks: pick.size.tasks, option: `v${st.chosen!.survey}/${pick.id}`, accepted: done } } : {}) });
         const errors = issues.filter((i) => i.severity === "error");
         if (errors.length) throw new ToolError(`plan rejected:\n${errors.map((i) => `- ${i.code}: ${i.message}`).join("\n")}`);
         // The approved hash must cover what runs, not only the prose (review Codex 2026-10-22): the tasks go into the file.

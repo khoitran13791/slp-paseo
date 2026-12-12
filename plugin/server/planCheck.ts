@@ -34,7 +34,7 @@ export const holderOf = (queues: Map<string, string[]>, contract: string): strin
 
 const unapproved = (task: string, id: string) => `${task} relies on ${id}, which no approved spec version activated`;
 
-export function checkPlan(tasks: PlanTask[], ctx: { premises: Map<string, PremiseState>; others: Array<{ slug: string; touchSet: string[] }>; modelsAllowed: string[]; heldBy?: Map<string, string>; feature?: string; waits?: Map<string, string[]>; repos?: { home: string; allowed: readonly string[] }; sizeEstimate?: { tasks: number; option: string; accepted?: ReadonlySet<string> } }): PlanIssue[] {
+export function checkPlan(tasks: PlanTask[], ctx: { premises: Map<string, PremiseState>; others: Array<{ slug: string; touchSet: string[] }>; modelsAllowed: string[]; heldBy?: Map<string, string>; accepted?: ReadonlySet<string>; feature?: string; waits?: Map<string, string[]>; repos?: { home: string; allowed: readonly string[] }; sizeEstimate?: { tasks: number; option: string; accepted?: ReadonlySet<string> } }): PlanIssue[] {
   const issues: PlanIssue[] = [];
   const err = (code: string, task: string, message: string) => issues.push({ severity: "error", code, task, message });
   const seen = new Set<string>();
@@ -94,5 +94,23 @@ export function checkPlan(tasks: PlanTask[], ctx: { premises: Map<string, Premis
   if (est && open > 1.5 * est.tasks) {
     issues.push({ severity: "warning", code: "size_over_estimate", message: `the plan has ${open} tasks not yet accepted, more than 1.5 × the ${est.tasks} the chosen option ${est.option} estimated. Which task moves the outcome?` });
   }
+  // Rev 5.25: a warning, never a refusal. A task that shows something a person sees runs as early as its dependencies allow,
+  // so the human sees a real screen long before the last task. Tasks already accepted do not count.
+  const byId = new Map(tasks.map((t) => [t.id, t]));
+  const needs = (t: PlanTask, seen = new Set<string>()): Set<string> => {
+    for (const d of t.dependsOn) {
+      // A task it depends on, or the tasks that verify a hypothesis it depends on.
+      const ids = byId.has(d) ? [d] : tasks.filter((x) => x.verifies.includes(d)).map((x) => x.id);
+      for (const id of ids) if (!seen.has(id)) { seen.add(id); needs(byId.get(id)!, seen); }
+    }
+    return seen;
+  };
+  const late = tasks.flatMap((t, i) => {
+    if (!t.visible || ctx.accepted?.has(t.id)) return [];
+    const need = needs(t);
+    const before = tasks.slice(0, i).filter((x) => !x.visible && !need.has(x.id) && !ctx.accepted?.has(x.id)).map((x) => x.id);
+    return before.length ? [`${t.id} could run before ${before.join(", ")}`] : [];
+  });
+  if (late.length) issues.push({ severity: "warning", code: "visible_late", message: `${late.join("; ")}: a task that shows something a person sees comes as early as its dependencies allow. Move it up, or say in the plan why it stays.` });
   return issues;
 }

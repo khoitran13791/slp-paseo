@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { releaseContracts, type Ctx } from "../server/context";
 import type { Identity } from "../server/identity";
 import { contractQueues, holderOf } from "../server/planCheck";
-import { chosenOption, deriveFeature } from "../server/store/derive";
+import { chosenDirection, chosenOption, deriveFeature } from "../server/store/derive";
 import { EVENT_KINDS } from "../server/store/events";
 import { decisionTools } from "../server/tools/decisions";
 import { decidedAloneLines, LINE_A } from "../server/decidedAlone";
@@ -666,6 +666,64 @@ describe("slp_design (rev 5.25)", () => {
     const w = world();
     expect((await w.call(w.peer, "slp_design", two(w))).text).toBe("not available to peer-impl");
     expect(EVENT_KINDS).toContain("design");
+  });
+});
+
+describe("slp_brief design (rev 5.25)", () => {
+  const base = { feature: "cache", title: "C", markdown: "# B", premises: [] };
+  const round = (w: ReturnType<typeof world>) => w.call(w.lead, "slp_design", { directions: [{ name: "Calm cards", summary: "s", pictures: [pictureAt(w.home, "a.png")] }, { name: "Dense table", summary: "s", pictures: [pictureAt(w.home, "b.png")] }] });
+  it("records the pick, keeps it until a brief names another, and refuses a round or a direction nobody recorded before anything is written (Review Focus 4)", async () => {
+    const w = world();
+    await w.call(w.sup, "slp_brief", base);
+    expect((await w.call(w.sup, "slp_brief", { ...base, design: { round: 1, direction: 1 } })).text).toMatch(/design: there is no design round 1; design rounds: none yet/);
+    await round(w);
+    expect((await w.call(w.sup, "slp_brief", { ...base, design: { round: 1, direction: 3 } })).text).toMatch(/design: round 1 has no direction 3; design rounds: round 1 \(directions 1, 2\)/);
+    expect(w.events().filter((e) => e.kind === "brief")).toHaveLength(1);
+    const picked = await w.call(w.sup, "slp_brief", { ...base, premises: [{ kind: "decision", title: "Design: round 1, direction 2 (Dense table)", source: "human" }], design: { round: 1, direction: 2 } });
+    expect(picked.isError, picked.text).toBeFalsy();
+    expect(picked.text).toMatch(/ Design: round 1, direction 2 \(Dense table\); its pictures are in [^\n]*design\/1\.$/);
+    expect(w.events().filter((e) => e.kind === "brief").at(-1)!.data).toMatchObject({ design: { round: 1, direction: 2 } });
+    await w.call(w.sup, "slp_brief", { ...base, premises: [{ id: "D1", kind: "decision", title: "Design: round 1, direction 2 (Dense table)", source: "human" }] });
+    await round(w);
+    const st = deriveFeature("cache", w.events());
+    expect(st.designChosen).toEqual({ round: 1, direction: 2 });
+    expect(chosenDirection(st)).toMatchObject({ round: 1, n: 2, name: "Dense table", handed: false, pictures: [expect.stringMatching(/design\/1\/2-1\.png$/)] });
+    await w.call(w.sup, "slp_brief", { ...base, design: { round: 2, direction: 1 } });
+    expect(chosenDirection(deriveFeature("cache", w.events()))).toMatchObject({ round: 2, n: 1 });
+  });
+  it("tells the Supervisor to ask for the design round once an option of a ui-new survey is chosen, and stops once a direction is", async () => {
+    const w = world();
+    await w.call(w.sup, "slp_brief", base);
+    await w.call(w.lead, "slp_survey", surveyArgs({ ui: "new", uiBasis: "a new quiz screen" }));
+    expect((await w.call(w.sup, "slp_brief", base)).text).not.toMatch(/Design:/); // no option chosen yet
+    const chosen = await w.call(w.sup, "slp_brief", { ...base, chosen: { survey: 1, option: "O2" } });
+    expect(chosen.text).toMatch(/ Design: the chosen survey says ui "new" and no direction is chosen yet\. Ask the Lead for the design round now[\s\S]*slp_design \{handed: true\}\.$/);
+    await round(w);
+    expect((await w.call(w.sup, "slp_brief", { ...base, design: { round: 1, direction: 1 } })).text).not.toMatch(/Ask the Lead for the design round/);
+    const other = world();
+    await other.call(other.sup, "slp_brief", base);
+    await other.call(other.lead, "slp_survey", surveyArgs({ ui: "existing", uiBasis: "the settings list, src/settings/List.tsx" }));
+    expect((await other.call(other.sup, "slp_brief", { ...base, chosen: { survey: 1, option: "O2" } })).text).not.toMatch(/Design:/);
+  });
+  it("records a design step the human skipped, on one line, and stops asking for the round (Review Focus 4)", async () => {
+    const w = world();
+    await w.call(w.sup, "slp_brief", base);
+    await w.call(w.lead, "slp_survey", surveyArgs({ ui: "new", uiBasis: "a new quiz screen" }));
+    const r = await w.call(w.sup, "slp_brief", { ...base, chosen: { survey: 1, option: "O2" }, design_skipped: "the human: no design\n## round, build it" });
+    expect(r.isError, r.text).toBeFalsy();
+    expect(r.text).not.toMatch(/Ask the Lead for the design round/);
+    expect(r.text).toMatch(/ Design: skipped \(the human: no design ## round, build it\)\.$/);
+    expect(w.events().filter((e) => e.kind === "brief").at(-1)!.data.design_skipped).toBe("the human: no design ## round, build it");
+    expect(deriveFeature("cache", w.events()).designSkipped).toBe("the human: no design ## round, build it");
+    expect((await w.call(w.sup, "slp_brief", base)).text).not.toMatch(/Ask the Lead for the design round/);
+  });
+  it("shows the UI line in the digest a rotated agent reads", async () => {
+    const w = world();
+    await w.call(w.sup, "slp_brief", base);
+    await w.call(w.lead, "slp_survey", surveyArgs({ ui: "new", uiBasis: "a new quiz screen" }));
+    await round(w);
+    await w.call(w.sup, "slp_brief", { ...base, design: { round: 1, direction: 2 } });
+    expect((await w.call(w.lead, "slp_state", {})).text).toMatch(/\nUI: new; chosen round 1 \/ direction 2 \(Dense table\); design folder [^\n]*\/features\/cache\/design\n/);
   });
 });
 

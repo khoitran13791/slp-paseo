@@ -65,6 +65,10 @@ export interface FeatureState {
   designs: Map<number, DesignRound>;
   /** Rev 5.25: the latest design round, or null. */
   design: DesignRound | null;
+  /** Rev 5.25: the direction the human chose: design of the latest brief that has it. */
+  designChosen: { round: number; direction: number } | null;
+  /** Rev 5.25: why the human skipped the design step (latest brief with design_skipped), like surveySkipped; null when not skipped. */
+  designSkipped: string | null;
 }
 
 const TASK_KINDS = new Set(["assign", "report", "commit", "evidence", "review", "release", "ops"]);
@@ -115,8 +119,16 @@ export function uiOf(st: FeatureState): UiKind | null {
   return (st.chosen ? st.surveys.get(st.chosen.survey) : st.survey)?.ui ?? null;
 }
 
+/** Rev 5.25: the direction the human chose, with its round's folder; null when none is chosen or its round is not in the log. */
+export function chosenDirection(st: FeatureState): (DesignDirection & { round: number; handed: boolean; dir: string }) | null {
+  if (!st.designChosen) return null;
+  const r = st.designs.get(st.designChosen.round);
+  const d = r?.directions.find((x) => x.n === st.designChosen!.direction);
+  return r && d ? { ...d, round: r.round, handed: r.handed, dir: r.dir } : null;
+}
+
 export function deriveFeature(slug: string, events: readonly SlpEvent[]): FeatureState {
-  const st: FeatureState = { slug, brief: null, spec: null, plan: null, survey: null, surveys: new Map(), surveySkipped: null, chosen: null, premises: new Map(), tasks: new Map(), challenges: new Map(), halted: false, waitingOnHuman: [], lastWatch: null, approvedVerify: null, approvedExamples: null, approvedSetup: null, baseBranch: null, baseWarning: null, pushedNotShipped: null, leadKickoff: null, repos: new Map(), repoVerify: new Map(), approvedRepos: null, approvedSpec: null, designs: new Map(), design: null };
+  const st: FeatureState = { slug, brief: null, spec: null, plan: null, survey: null, surveys: new Map(), surveySkipped: null, chosen: null, premises: new Map(), tasks: new Map(), challenges: new Map(), halted: false, waitingOnHuman: [], lastWatch: null, approvedVerify: null, approvedExamples: null, approvedSetup: null, baseBranch: null, baseWarning: null, pushedNotShipped: null, leadKickoff: null, repos: new Map(), repoVerify: new Map(), approvedRepos: null, approvedSpec: null, designs: new Map(), design: null, designChosen: null, designSkipped: null };
   let planTasks: PlanTask[] = [];
   const specPremises = new Map<string, string[]>(); // spec sha256 → Lead premises that version relies on
   const dropped = new Set<string>();
@@ -152,6 +164,9 @@ export function deriveFeature(slug: string, events: readonly SlpEvent[]): Featur
           if (typeof e.data.survey_skipped === "string") st.surveySkipped = e.data.survey_skipped;
           const c = e.data.chosen as { survey?: unknown; option?: unknown } | undefined;
           if (c && typeof c.option === "string") st.chosen = { survey: Number(c.survey), option: c.option };
+          const pick = e.data.design as { round?: unknown; direction?: unknown } | undefined;
+          if (pick && Number.isInteger(pick.round) && Number.isInteger(pick.direction)) st.designChosen = { round: Number(pick.round), direction: Number(pick.direction) };
+          if (typeof e.data.design_skipped === "string") st.designSkipped = e.data.design_skipped;
         }
         break;
       case "design": {

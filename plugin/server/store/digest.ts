@@ -1,4 +1,5 @@
-import type { FeatureState } from "./derive";
+import { dirname, join } from "node:path";
+import { chosenDirection, uiOf, type FeatureState } from "./derive";
 import type { SlpEvent } from "./events";
 
 export function phaseOf(st: FeatureState): string {
@@ -38,6 +39,17 @@ export function renderDigest(st: FeatureState, ops: readonly SlpEvent[], now: Da
   // Rev 5.18 (spec §5.4): a rotated Supervisor reads the chosen version with slp_state {doc: "survey", version}.
   if (st.survey) lines.push(`Survey: v${st.survey.version} (latest)${st.chosen ? `, chosen v${st.chosen.survey}/${one(st.chosen.option)}` : ""}`);
   else if (st.surveySkipped !== null) lines.push("Survey: skipped");
+  // Rev 5.25: what a person sees of the change, where the design step stands, and the design folder (its work/ subfolder is the Lead's scratch space).
+  const ui = uiOf(st);
+  if (ui || st.design) {
+    const pick = chosenDirection(st);
+    const state = pick ? `chosen round ${pick.round} / direction ${pick.n} (${one(pick.name)})${pick.handed ? ", handed in by the human" : ""}`
+      : st.designSkipped !== null ? `design step skipped (${one(st.designSkipped)})`
+      : st.design ? `round ${st.design.round} is in, no direction chosen yet`
+      : ui === "new" ? "no design round yet" : null;
+    const folder = st.design ? dirname(st.design.dir) : ui === "new" && st.survey ? join(dirname(st.survey.path), "design") : null;
+    lines.push([`UI: ${ui ?? "not stated"}`, ...(state ? [state] : []), ...(folder ? [`design folder ${folder}`] : [])].join("; "));
+  }
   // Rev 5.21 (spec §6.9): a replacement Lead or Supervisor finds every extra repo's worktree and main checkout here.
   if (st.repos.size) lines.push(`Repos: ${[...st.repos.values()].map((r) => `${one(r.repo)} → ${r.worktree} (${r.branch} from ${one(r.baseBranch)}; main checkout ${r.path})`).join("; ")}`);
   field("Owners", tasks.filter((t) => t.status === "assigned" || t.status === "reported").map((t) => `${one(t.id)} → ${t.agentId} (${t.status})`));

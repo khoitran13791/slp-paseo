@@ -127,4 +127,19 @@ describe("renderDigest", () => {
     expect(digest([brief({ survey_skipped: "one place: src/a.ts" })])).toContain("\nSurvey: skipped\n");
     expect(digest([brief()])).not.toContain("Survey:");
   });
+  it("prints one UI line: the survey's ui, the design state and the design folder; none for a survey from before rev 5.25", () => {
+    const opt = { id: "O1", name: "a", smallest: true, size: { tasks: 3, newArtifacts: 0 } };
+    const survey = (ui?: string) => ev("survey", { version: 1, sha256: "s", path: "/h/f/survey.v1.md", options: [opt], recommend: { option: "O1", reason: "r" }, ...(ui ? { ui } : {}) });
+    const brief = (data: Record<string, unknown> = {}) => ev("brief", { version: 1, sha256: "b", path: "/h/f/brief.v1.md", ...data }, { by_role: "supervisor" });
+    const round = (handed = false) => ev("design", { round: 1, dir: "/h/f/design/1", handed, directions: [{ n: 1, name: "Calm cards", summary: "s", pictures: ["/h/f/design/1/1-1.png"] }] });
+    const digest = (events: SlpEvent[]) => renderDigest(deriveFeature("f", events), [], new Date());
+    expect(digest([brief(), survey()])).not.toContain("UI:");
+    expect(digest([brief(), survey("none")])).toContain("\nUI: none\n");
+    expect(digest([brief(), survey("existing")])).toContain("\nUI: existing\n");
+    expect(digest([brief(), survey("new")])).toContain("\nUI: new; no design round yet; design folder /h/f/design\n");
+    expect(digest([brief(), survey("new"), brief({ design_skipped: "the human: no design" })])).toContain("\nUI: new; design step skipped (the human: no design); design folder /h/f/design\n");
+    expect(digest([brief(), survey("new"), round()])).toContain("\nUI: new; round 1 is in, no direction chosen yet; design folder /h/f/design\n");
+    expect(digest([brief(), survey("new"), round(), brief({ design: { round: 1, direction: 1 } })])).toContain("\nUI: new; chosen round 1 / direction 1 (Calm cards); design folder /h/f/design\n");
+    expect(digest([brief(), round(true), brief({ design: { round: 1, direction: 1 } })])).toContain("\nUI: not stated; chosen round 1 / direction 1 (Calm cards), handed in by the human; design folder /h/f/design\n");
+  });
 });

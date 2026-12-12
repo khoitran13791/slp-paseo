@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { z } from "zod";
 import { appendAs, claimContracts, heldByOthers, humanMessagesFor, leadAddress, notify, refreshDigest, releaseContracts, repoOf, requireFeature, routeFrom, supervisorAddress, syncHumanMessages, waitsOfOthers, type Ctx } from "../context";
 import { FINAL, finalReviewOn } from "../finalReview";
-import { DesignInput, designFlags, designProblem, renderDesign, storeDesign, type DesignDirection } from "../design";
+import { DesignInput, designFlags, designProblem, renderDesign, storeDesign, type DesignDirection, type DesignRound } from "../design";
 import { changedFiles, headOf } from "../git";
 import type { Identity } from "../identity";
 import type { ToolDef } from "../mcp/server";
@@ -14,7 +14,7 @@ import { exampleIds, sectionOf, subsectionOf } from "../specSections";
 import { edgeAllowed, type Address } from "../router";
 import type { Role } from "../roles";
 import type { SlpEvent } from "../store/events";
-import { chosenOption, deriveFeature, specBlocker, surveyPending, taskDef, type ChallengeState, type FeatureState, type PlanTask, type PremiseState, type SurveyState } from "../store/derive";
+import { chosenDirection, chosenOption, deriveFeature, specBlocker, surveyPending, taskDef, uiOf, type ChallengeState, type FeatureState, type PlanTask, type PremiseState, type SurveyState } from "../store/derive";
 import { changedGates, LINE_A, supervisorAccepted } from "../decidedAlone";
 import { defineTool, ToolError } from "./define";
 import { checkRepo, headsOf, joinRepo } from "./repoWork";
@@ -106,6 +106,24 @@ function parentAddress(ident: Identity): Address | null {
   if (ident.role === "lead") return supervisorAddress(ident.project, ident.feature!);
   if (ident.role === "qa") return supervisorAddress(ident.project, ident.feature!);
   return null;
+}
+
+/** Rev 5.25: an input check of slp_brief's design, like chosenProblem; not a gate. */
+function designPickProblem(designs: ReadonlyMap<number, DesignRound>, pick: { round: number; direction: number }): string | null {
+  const valid = [...designs.values()].map((r) => `round ${r.round} (directions ${r.directions.map((d) => d.n).join(", ")})`).join("; ") || "none yet";
+  const r = designs.get(pick.round);
+  if (!r) return `design: there is no design round ${pick.round}; design rounds: ${valid}`;
+  if (!r.directions.some((d) => d.n === pick.direction)) return `design: round ${pick.round} has no direction ${pick.direction}; design rounds: ${valid}`;
+  return null;
+}
+
+/** Rev 5.25: the last sentence of slp_brief's result about the design step, with a leading space; "" when nothing is to be said. */
+function designNext(st: FeatureState): string {
+  const pick = chosenDirection(st);
+  if (pick) return ` Design: round ${pick.round}, direction ${pick.n} (${pick.name}); its pictures are in ${pick.dir}.`;
+  if (st.designSkipped !== null) return ` Design: skipped (${st.designSkipped}).`;
+  if (uiOf(st) === "new" && st.chosen) return ' Design: the chosen survey says ui "new" and no direction is chosen yet. Ask the Lead for the design round now (slp_send: 2–3 directions for the chosen option; it answers with slp_design), unless the human handed in a design: record that one with slp_design {handed: true}.';
+  return "";
 }
 
 const BRIEF_NEXT_OLD = 'Keep brainstorming with the human; for a hard question, or once the record is complete, call the Lead in with slp_spawn {role: "lead"}.';
@@ -234,11 +252,12 @@ export function decisionTools(ctx: Ctx): ToolDef[] {
       },
     }),
     defineTool({
-      name: "slp_brief", description: "Save a new brief version. List every premise D#/H# the record still holds, each with the id the last slp_brief result gave it; a premise you leave out is dropped. Your first brief names a new feature slug and binds you to that feature. Rev 5.18: request (the human's request, verbatim) and goal start the Lead's survey; survey_skipped: \"<reason citing repo paths>\" skips it; chosen: {survey, option: \"O#\"} records the option the human picked. Rev 5.21: repos: main checkout paths of other repos this feature must change or read; each joins the feature and the Lead gets a worktree in it.",
+      name: "slp_brief", description: "Save a new brief version. List every premise D#/H# the record still holds, each with the id the last slp_brief result gave it; a premise you leave out is dropped. Your first brief names a new feature slug and binds you to that feature. Rev 5.18: request (the human's request, verbatim) and goal start the Lead's survey; survey_skipped: \"<reason citing repo paths>\" skips it; chosen: {survey, option: \"O#\"} records the option the human picked. Rev 5.21: repos: main checkout paths of other repos this feature must change or read; each joins the feature and the Lead gets a worktree in it. Rev 5.25: design: {round, direction} records the design direction the human picked, or the design they handed in; design_skipped: \"<the human's words>\" records that the human skipped the design step.",
       roles: ["supervisor"],
       input: z.object({ feature: SLUG.optional(), title: z.string().min(1), markdown: z.string().min(1), premises: z.array(BriefPremise).default([]),
         request: z.string().min(1).optional(), goal: z.string().min(1).optional(), survey_skipped: z.string().min(1).optional(),
         chosen: z.object({ survey: z.number().int().positive(), option: z.string().min(1) }).optional(),
+        design: z.object({ round: z.number().int().positive(), direction: z.number().int().positive() }).optional(), design_skipped: z.string().min(1).optional(),
         repos: z.array(z.string().min(1)).default([]) }),
       async run(who, a) {
         await syncHumanMessages(ctx, who); // a reply the human already sent belongs before this version
@@ -248,6 +267,7 @@ export function decisionTools(ctx: Ctx): ToolDef[] {
         if (!who.feature && ctx.stores.features(who.project).includes(feature)) throw new ToolError(`feature ${feature} already exists; pick a new slug`);
         const before = deriveFeature(feature, ctx.stores.feature(who.project, feature).all());
         if (a.chosen) { const problem = chosenProblem(before.surveys, a.chosen); if (problem) throw new ToolError(problem); } // before anything is written
+        if (a.design) { const problem = designPickProblem(before.designs, a.design); if (problem) throw new ToolError(problem); } // before anything is written
         const known = [...before.premises.values()];
         const { kept, fresh } = matchBriefPremises(known, a.premises);
         // Only a new hypothesis needs verify_by: a kept one already has it, and a resend by id may leave it out (final review 2026-10-24).
@@ -259,17 +279,18 @@ export function decisionTools(ctx: Ctx): ToolDef[] {
           who.feature = feature;
         }
         const skipped = a.survey_skipped?.replace(/\s+/g, (m) => (/[\r\n]/.test(m) ? " " : m)); // one line: it cannot start a heading of its own (review 2 F6)
+        const designSkip = a.design_skipped?.replace(/\s+/g, (m) => (/[\r\n]/.test(m) ? " " : m)); // one line, like survey_skipped (rev 5.25)
         const doc = ctx.stores.writeDoc(who.project, feature, "brief", skipped ? `${closeOpenFence(a.markdown.trimEnd())}\n\nsurvey: skipped — ${skipped}\n` : a.markdown);
         const ids = addPremises(ctx, who, feature, fresh, undefined, "brief");
         const listed = [...kept, ...ids];
         const dropped = known.filter((p) => p.status === "proposed" && p.fromBrief && !listed.includes(p.id)).map((p) => p.id);
-        appendAs(ctx, who, feature, { kind: "brief", data: { ...doc, title: a.title, premises: listed, ...(a.request ? { request: a.request } : {}), ...(a.goal ? { goal: a.goal } : {}), ...(skipped ? { survey_skipped: skipped } : {}), ...(a.chosen ? { chosen: a.chosen } : {}), ...(checked.length ? { repos: [...new Set(checked.map((c) => c.name).filter((n) => n !== who.project))] } : {}) } });
+        appendAs(ctx, who, feature, { kind: "brief", data: { ...doc, title: a.title, premises: listed, ...(a.request ? { request: a.request } : {}), ...(a.goal ? { goal: a.goal } : {}), ...(skipped ? { survey_skipped: skipped } : {}), ...(a.chosen ? { chosen: a.chosen } : {}), ...(a.design ? { design: a.design } : {}), ...(designSkip ? { design_skipped: designSkip } : {}), ...(checked.length ? { repos: [...new Set(checked.map((c) => c.name).filter((n) => n !== who.project))] } : {}) } });
         const joined = checked.map((c) => joinRepo(ctx, who.project, feature, c.input).join).filter((j): j is NonNullable<typeof j> => j !== null);
         const repoLine = joined.length ? ` Repos: ${[...new Map(joined.map((j) => [j.repo, j])).values()].map((j) => `${j.repo} → ${j.worktree}`).join("; ")}.` : "";
         const after = deriveFeature(feature, ctx.stores.feature(who.project, feature).all());
         const titles = new Map<string, string>([...known.map((p) => [p.id, p.title] as const), ...fresh.map((p, i) => [ids[i]!, p.title] as const)]);
         const shown = listed.map((id) => `${id} ${titles.get(id) ?? ""}`.trimEnd()).join("; ") || "none";
-        return `Saved brief v${doc.version} (${doc.sha256.slice(0, 12)}) at ${doc.path}. Premises in this version: ${shown}.${dropped.length ? ` Dropped: ${dropped.join(", ")}.` : ""} Use these ids in the record, and pass every premise you keep, with its id, in your next slp_brief.${repoLine} This is the brainstorm record: there is no approval step. ${briefNext(ctx, who.project, after)}`;
+        return `Saved brief v${doc.version} (${doc.sha256.slice(0, 12)}) at ${doc.path}. Premises in this version: ${shown}.${dropped.length ? ` Dropped: ${dropped.join(", ")}.` : ""} Use these ids in the record, and pass every premise you keep, with its id, in your next slp_brief.${repoLine} This is the brainstorm record: there is no approval step. ${briefNext(ctx, who.project, after)}${designNext(after)}`;
       },
     }),
     defineTool({

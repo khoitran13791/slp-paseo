@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { SlpEvent } from "../server/store/events";
-import { acceptanceBlockers, deriveFeature, specBlocker, specWait, surveyPending, uiOf, type PlanTask } from "../server/store/derive";
+import { acceptanceBlockers, chosenDirection, deriveFeature, specBlocker, specWait, surveyPending, uiOf, type PlanTask } from "../server/store/derive";
 
 let seq = 0;
 function ev(kind: SlpEvent["kind"], data: Record<string, unknown> = {}, extra: Partial<SlpEvent> = {}): SlpEvent {
@@ -20,6 +20,17 @@ const accepted = (t: string, commit: string) => [
 ];
 
 describe("deriveFeature", () => {
+  it("takes the chosen direction from the latest brief that names one, and finds it in its round (rev 5.25)", () => {
+    const brief = (data: Record<string, unknown> = {}) => ev("brief", { version: 1, sha256: "b", path: "p", ...data }, { by_role: "supervisor" });
+    const round = (n: number) => ev("design", { round: n, dir: `/h/f/design/${n}`, handed: false, directions: [{ n: 1, name: "Calm cards", summary: "s", pictures: [`/h/f/design/${n}/1-1.png`] }, { n: 2, name: "Dense table", summary: "s", pictures: [`/h/f/design/${n}/2-1.png`] }] });
+    expect(chosenDirection(deriveFeature("f", [brief(), round(1)]))).toBeNull();
+    const st = deriveFeature("f", [brief(), round(1), brief({ design: { round: 1, direction: 2 } }), round(2), brief({})]);
+    expect(st.designChosen).toEqual({ round: 1, direction: 2 }); // a new round and a brief without design do not move the pick (Review Focus 4)
+    expect(chosenDirection(st)).toEqual({ n: 2, name: "Dense table", summary: "s", pictures: ["/h/f/design/1/2-1.png"], round: 1, handed: false, dir: "/h/f/design/1" });
+    expect(chosenDirection(deriveFeature("f", [brief({ design: { round: 9, direction: 1 } })]))).toBeNull(); // a pick whose round is not in the log
+    expect(st.designSkipped).toBeNull();
+    expect(deriveFeature("f", [brief(), brief({ design_skipped: "the human: build it as is" }), brief()]).designSkipped).toBe("the human: build it as is");
+  });
   it("keeps every design round and the latest one; a design the human handed in is a round (rev 5.25)", () => {
     const round = (n: number, handed = false) => ev("design", { round: n, dir: `/h/f/design/${n}`, handed, directions: [{ n: 1, name: "Calm cards", summary: "s", pictures: [`/h/f/design/${n}/1-1.png`] }] });
     expect(deriveFeature("f", []).design).toBeNull();

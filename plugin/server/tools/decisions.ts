@@ -483,7 +483,7 @@ export function decisionTools(ctx: Ctx): ToolDef[] {
       },
     }),
     defineTool({
-      name: "slp_survey", description: "Submit your survey of the repo before a direction is chosen (rev 5.18): fixed fields; 2–3 options, numbered O1, O2… by position, at least one the smallest that works (or one option with onlyOption); recommend names one O#. Each call is a new survey version. The plugin records it and sends it to the Supervisor; it never runs the commands in searched. Rev 5.25: ui (\"none\", \"existing\" or \"new\") says what a person sees of the change, and uiBasis is its evidence in one line. Give both. concerns (rev 5.26): one line for each of security, scale, operations and data; with it the plugin numbers your gaps G1, G2…, and the plan gives each one a status.",
+      name: "slp_survey", description: "Submit your survey of the repo before a direction is chosen (rev 5.18): fixed fields; 2–3 options, numbered O1, O2… by position, at least one the smallest that works (or one option with onlyOption); recommend names one O#. Each call is a new survey version. The plugin records it and sends it to the Supervisor; it never runs the commands in searched. Rev 5.25: ui (\"none\", \"existing\" or \"new\") says what a person sees of the change, and uiBasis is its evidence in one line. Give both. concerns (rev 5.26): always send it, one line for each of security, scale, operations and data; the plugin then numbers your gaps G1, G2…, and the plan gives each one a status.",
       roles: ["lead"],
       input: SurveyInput,
       run(who, a) {

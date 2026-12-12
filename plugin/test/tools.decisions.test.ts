@@ -1350,6 +1350,11 @@ describe("survey gaps, concerns and the plan (rev 5.26)", () => {
     expect(toSupervisor(w, "Survey v2")[0]!.text).not.toMatch(/leaves out/);
     expect(deriveFeature("cache", w.events()).survey!.gaps).toEqual([]);
   });
+  it("describes concerns in slp_survey as always sent, not as an opt-out (final review M4)", () => {
+    const d = decisionTools(world().ctx).find((t) => t.name === "slp_survey")!.description;
+    expect(d).toContain("concerns (rev 5.26): always send it, one line for each of security, scale, operations and data; the plugin then numbers your gaps G1, G2…, and the plan gives each one a status.");
+    expect(d).not.toMatch(/with it the plugin/);
+  });
   it("records no gap ids for a survey without the concerns field (a Lead started before the reload), and tells the Supervisor to ask for the lines by message (pre-flight I2)", async () => {
     const w = world();
     await w.call(w.sup, "slp_brief", brief);

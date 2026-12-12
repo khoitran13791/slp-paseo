@@ -53,10 +53,11 @@ export function changedGates(st: FeatureState, read: (path: string) => string | 
     }
   }
   // Rev 5.25: "## Design" holds the direction the human picked; a later version that changes it is printed like the gates above, never
-  // refused (pre-flight review I5). Whitespace does not count. Nothing is said when a spec file cannot be read.
+  // refused (pre-flight review I5). Whitespace does not count. Nothing is said when a spec file cannot be read, nor when the approved
+  // version had no section: a Lead on a feature from before the reload adds one, and that is not a change of what the human picked (final review M2).
   const oldDoc = read(was.path), newDoc = read(spec.path);
   const design = (doc: string) => (sectionOf(doc, "Design") ?? "").replace(/\s+/g, " ").trim();
-  if (oldDoc !== null && newDoc !== null && design(oldDoc) !== design(newDoc)) out.push("design section changed");
+  if (oldDoc !== null && newDoc !== null && sectionOf(oldDoc, "Design") !== null && design(oldDoc) !== design(newDoc)) out.push("design section changed");
   return out;
 }
 

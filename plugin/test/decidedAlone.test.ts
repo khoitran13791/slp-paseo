@@ -117,8 +117,14 @@ describe("changedGates: the Design section (rev 5.25)", () => {
     const gates = (from: string, to: string, r = read) => changedGates(deriveFeature("cache", [v(1, from), humanOk("s1"), v(2, to)]), r);
     expect(gates("v1.md", "v2.md")).toEqual([]);
     expect(gates("v1.md", "v3.md")).toEqual(["design section changed"]);
-    expect(gates("none.md", "v1.md")).toEqual(["design section changed"]);
     expect(gates("none.md", "none.md")).toEqual([]);
     expect(gates("v1.md", "v3.md", () => null)).toEqual([]);
+  });
+  it("prints nothing when the approved version had no Design section (a Lead on a feature from before the reload adds it), and a removed section as changed (rev 5.25 final review M2)", () => {
+    const docs = new Map([["v1.md", "# Spec\n## Design\nDirection 2, Dense table [D4].\n## Examples\n"], ["none.md", "# Spec\n## Examples\n"]]);
+    const v = (version: number, path: string) => ev("spec", { version, sha256: `s${version}`, path, premises: [] }, { by_role: "lead" });
+    const gates = (from: string, to: string) => changedGates(deriveFeature("cache", [v(1, from), humanOk("s1"), v(2, to)]), (path) => docs.get(path) ?? null);
+    expect(gates("none.md", "v1.md")).toEqual([]);
+    expect(gates("v1.md", "none.md")).toEqual(["design section changed"]);
   });
 });

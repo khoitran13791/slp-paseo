@@ -149,7 +149,7 @@ describe("survey gaps (rev 5.26)", () => {
   it("warns, and does not refuse, when a carried gap has no H# that a task of the plan verifies", () => {
     const rest = { gap: "G2", status: "accepted" as const, note: "n" };
     const warned = (statuses: Parameters<typeof run>[1]) => run([t("T1")], [...statuses, rest]);
-    expect(warned([{ gap: "G1", status: "carried", note: "n", hypothesis: "H1" }])).toEqual([{ severity: "warning", code: "gap_carried_unverified", message: "G1 is carried but no task of this plan verifies H1: a carried gap names an H# that an early task verifies" }]);
+    expect(warned([{ gap: "G1", status: "carried", note: "n", hypothesis: "H1" }])).toEqual([{ severity: "warning", code: "gap_carried_unverified", message: "G1 is carried but no task of this plan verifies H1: a carried gap names an H# that a task of the plan verifies" }]);
     expect(warned([{ gap: "G1", status: "carried", note: "n" }])[0]).toMatchObject({ severity: "warning", message: expect.stringMatching(/G1 is carried but names no hypothesis/) });
     expect(warned([{ gap: "G1", status: "carried", note: "n", hypothesis: "D1" }])[0]).toMatchObject({ severity: "warning", message: expect.stringMatching(/G1 is carried but D1 is not a hypothesis of this feature/) });
     expect(warned([{ gap: "G1", status: "carried", note: "n", hypothesis: "H9" }])[0]).toMatchObject({ severity: "warning", message: expect.stringMatching(/H9 is not a hypothesis of this feature/) });

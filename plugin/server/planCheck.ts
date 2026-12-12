@@ -130,7 +130,7 @@ export function checkPlan(tasks: PlanTask[], ctx: { premises: Map<string, Premis
       const h = s.hypothesis ? ctx.premises.get(s.hypothesis) : undefined;
       if (h?.kind === "hypothesis" && (h.status === "confirmed" || tasks.some((t) => t.verifies.includes(h.id)))) continue;
       const why = !s.hypothesis ? "names no hypothesis" : h?.kind !== "hypothesis" ? `${s.hypothesis} is not a hypothesis of this feature` : `no task of this plan verifies ${s.hypothesis}`;
-      issues.push({ severity: "warning", code: "gap_carried_unverified", message: `${g.id} is carried but ${why}: a carried gap names an H# that an early task verifies` });
+      issues.push({ severity: "warning", code: "gap_carried_unverified", message: `${g.id} is carried but ${why}: a carried gap names an H# that a task of the plan verifies` });
     }
   }
   return issues;

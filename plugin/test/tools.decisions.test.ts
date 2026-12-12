@@ -1469,6 +1469,26 @@ describe("survey gaps, concerns and the plan (rev 5.26)", () => {
     expect(r.text).toBe("Plan v1 saved and auto-approved.");
     expect(toSupervisor(none, "auto-approved")).toHaveLength(0);
   });
+  it("tells the Lead in one line, without refusing, that statuses for a survey whose gaps have no ids were not recorded (final review M3)", async () => {
+    const w = world();
+    await specAfter(w, () => w.call(w.lead, "slp_survey", surveyArgs({ gaps: GAPS })));
+    const r = await w.call(w.lead, "slp_plan", { markdown: "# P", tasks: TASKS, gaps: STATUSES });
+    expect(r.isError).toBeFalsy();
+    expect(r.text).toBe("Plan v1 saved; waiting for the Supervisor.\nStatuses not recorded: survey v1's gaps have no ids (no concerns field).");
+    expect((await w.call(w.lead, "slp_plan", { markdown: "# P v2", tasks: TASKS })).text).toBe("Plan v2 saved; waiting for the Supervisor.");
+    const none = world();
+    await specAfter(none, () => undefined);
+    expect((await none.call(none.lead, "slp_plan", { markdown: "# P", tasks: TASKS, gaps: STATUSES })).text).toBe("Plan v1 saved; waiting for the Supervisor.\nStatuses not recorded: this plan answers to no survey.");
+  });
+  it("tells the Lead in one line, without refusing, that statuses for a G# the survey does not have were not recorded (final review M3)", async () => {
+    const w = world();
+    w.ctx.config.flags.supervisorPlanApproval = false;
+    await specAfter(w);
+    const r = await w.call(w.lead, "slp_plan", { markdown: "# P", tasks: TASKS, gaps: [...STATUSES, { gap: "G9", status: "closed", note: "not a gap of this survey" }] });
+    expect(r.isError).toBeFalsy();
+    expect(r.text).toBe("Plan v1 saved and auto-approved.\nStatuses for G9 not recorded: survey v1 has no such gap.");
+    expect(planEvents(w).at(-1)!.data.gaps).toEqual({ survey: 1, statuses: STATUSES });
+  });
   it("asks an old survey's feature for nothing: a survey recorded before rev 5.26 has no gap ids (Review Focus 1)", async () => {
     const w = world();
     await specAfter(w, () => oldSurvey(w), { survey: 1, option: "O2" });

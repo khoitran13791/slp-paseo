@@ -519,6 +519,13 @@ export function decisionTools(ctx: Ctx): ToolDef[] {
         const survey = ctx.config.flags.survey ? planSurvey(st) : null;
         const open = survey?.gaps ?? [];
         const statuses = open.length ? mergeGapStatuses(st.planGaps?.survey === survey!.version ? st.planGaps.statuses : [], a.gaps).filter((s) => open.some((g) => g.id === s.gap)) : [];
+        // Not a refusal: statuses the plugin drops are named in one line of the Lead's result (final review M3).
+        const sent = [...new Set(a.gaps.map((s) => s.gap))];
+        const unknown = sent.filter((id) => !open.some((g) => g.id === id));
+        const droppedNote = !unknown.length ? ""
+          : !survey ? "\nStatuses not recorded: this plan answers to no survey."
+          : !survey.gaps ? `\nStatuses not recorded: survey v${survey.version}'s gaps have no ids (no concerns field).`
+          : `\nStatuses for ${unknown.join(", ")} not recorded: survey v${survey.version} has no such gap${unknown.length > 1 ? "s" : ""}.`;
         // Tasks accepted under an unchanged definition: they do not count against the size estimate (rev 5.18) nor as running "before" a visible task (rev 5.25).
         const done = new Set(tasks.filter((t) => { const old = st.tasks.get(t.id); return old?.status === "accepted" && JSON.stringify(taskDef(old)) === JSON.stringify(taskDef(t)); }).map((t) => t.id));
         const issues = checkPlan(qualified(tasks, who.project), { premises: st.premises, accepted: done, others: otherFeatures(ctx, who.project, feature), repos: { home: who.project, allowed: st.approvedRepos ?? [] }, modelsAllowed: ctx.config.models.allowed, heldBy: heldByOthers(ctx, who.project, feature), feature, waits: waitsOfOthers(ctx, who.project, feature), ...(pick ? { sizeEstimate: { tasks: pick.size.tasks, option: `v${st.chosen!.survey}/${pick.id}`, accepted: done } } : {}), ...(open.length ? { gaps: { survey: survey!.version, open, statuses } } : {}) });
@@ -547,10 +554,10 @@ export function decisionTools(ctx: Ctx): ToolDef[] {
           const unverified = issues.filter((i) => i.code === "gap_carried_unverified").map((i) => `- ${i.code}: ${i.message}`);
           const carriedNote = unverified.length ? `\nWarning${unverified.length > 1 ? "s" : ""}:\n${unverified.join("\n")}` : "";
           if (size || gapsNow) notify(ctx, supervisorAddress(who.project, feature), `Plan v${doc.version} for ${feature} was auto-approved (flags.supervisorPlanApproval is off) and is running.${size ? `\nWarning:\n- size_over_estimate: ${size.message}\nAsk the Lead which task moves the outcome, and compare the plan's stores, jobs and contracts with the chosen option.` : ""}${gapsNow}${gapsNow || carriedNote ? `${carriedNote}\nA status that does not hold goes back to the Lead with slp_send.` : ""}`);
-          return `Plan v${doc.version} saved and auto-approved.${warnings ? `\nWarnings:\n${warnings}` : ""}`;
+          return `Plan v${doc.version} saved and auto-approved.${droppedNote}${warnings ? `\nWarnings:\n${warnings}` : ""}`;
         }
         routeFrom(ctx, who, supervisorAddress(who.project, feature), `Plan v${doc.version} for ${feature} (${doc.sha256}) is at ${doc.path}.${gapNote}${warnings ? `\nWarnings:\n${warnings}` : ""}\nApprove with slp_approve_plan or send it back.`);
-        return `Plan v${doc.version} saved; waiting for the Supervisor.${warnings ? `\nWarnings:\n${warnings}` : ""}`;
+        return `Plan v${doc.version} saved; waiting for the Supervisor.${droppedNote}${warnings ? `\nWarnings:\n${warnings}` : ""}`;
       },
     }),
     defineTool({

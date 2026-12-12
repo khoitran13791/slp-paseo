@@ -1,6 +1,7 @@
 import { normalizeModel } from "./roles";
 import type { PlanTask, PremiseState } from "./store/derive";
 import type { SlpEvent } from "./store/events";
+import type { GapStatus, SurveyGap } from "./survey";
 import { normTouch } from "./touch";
 
 export interface PlanIssue { severity: "error" | "warning"; code: string; message: string; task?: string }
@@ -34,7 +35,7 @@ export const holderOf = (queues: Map<string, string[]>, contract: string): strin
 
 const unapproved = (task: string, id: string) => `${task} relies on ${id}, which no approved spec version activated`;
 
-export function checkPlan(tasks: PlanTask[], ctx: { premises: Map<string, PremiseState>; others: Array<{ slug: string; touchSet: string[] }>; modelsAllowed: string[]; heldBy?: Map<string, string>; accepted?: ReadonlySet<string>; feature?: string; waits?: Map<string, string[]>; repos?: { home: string; allowed: readonly string[] }; sizeEstimate?: { tasks: number; option: string; accepted?: ReadonlySet<string> } }): PlanIssue[] {
+export function checkPlan(tasks: PlanTask[], ctx: { premises: Map<string, PremiseState>; others: Array<{ slug: string; touchSet: string[] }>; modelsAllowed: string[]; heldBy?: Map<string, string>; accepted?: ReadonlySet<string>; feature?: string; waits?: Map<string, string[]>; repos?: { home: string; allowed: readonly string[] }; sizeEstimate?: { tasks: number; option: string; accepted?: ReadonlySet<string> }; gaps?: { survey: number; open: readonly SurveyGap[]; statuses: readonly GapStatus[] } }): PlanIssue[] {
   const issues: PlanIssue[] = [];
   const err = (code: string, task: string, message: string) => issues.push({ severity: "error", code, task, message });
   const seen = new Set<string>();
@@ -114,5 +115,23 @@ export function checkPlan(tasks: PlanTask[], ctx: { premises: Map<string, Premis
     return before.length ? [`${t.id} could run before ${before.join(", ")}`] : [];
   });
   if (late.length) issues.push({ severity: "warning", code: "visible_late", message: `${late.join("; ")}: a task that shows something a person sees comes as early as its dependencies allow. Move it up, or say in the plan why it stays.` });
+  // Rev 5.26 (spec §6.3): every gap the survey left has a status before the plan runs. A gap without one is this revision's only refusal
+  // (huskit scheduling-1b4 T3: "Did not read HoursDaySheet internals", then six failed reviews in that area).
+  if (ctx.gaps) {
+    const by = new Map(ctx.gaps.statuses.map((s) => [s.gap, s]));
+    const missing = ctx.gaps.open.filter((g) => !by.has(g.id));
+    if (missing.length) {
+      issues.push({ severity: "error", code: "gap_without_status", message: `survey v${ctx.gaps.survey} left ${missing.length === 1 ? "a gap" : `${missing.length} gaps`} this plan gives no status: ${missing.map((g) => `${g.id} "${g.text}"`).join("; ")}. Pass each in slp_plan gaps as {gap, status, note}: "closed" (note: what you read or ran, and the result), "carried" (hypothesis: the H# a task of this plan verifies), or "accepted" (note: why it cannot change the size or the design)` });
+    }
+    // A warning, never a refusal: whether a status is good enough is the Supervisor's call.
+    for (const g of ctx.gaps.open) {
+      const s = by.get(g.id);
+      if (s?.status !== "carried") continue;
+      const h = s.hypothesis ? ctx.premises.get(s.hypothesis) : undefined;
+      if (h?.kind === "hypothesis" && (h.status === "confirmed" || tasks.some((t) => t.verifies.includes(h.id)))) continue;
+      const why = !s.hypothesis ? "names no hypothesis" : h?.kind !== "hypothesis" ? `${s.hypothesis} is not a hypothesis of this feature` : `no task of this plan verifies ${s.hypothesis}`;
+      issues.push({ severity: "warning", code: "gap_carried_unverified", message: `${g.id} is carried but ${why}: a carried gap names an H# that an early task verifies` });
+    }
+  }
   return issues;
 }

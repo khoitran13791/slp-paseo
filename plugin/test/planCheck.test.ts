@@ -131,3 +131,32 @@ describe("visible tasks (rev 5.25)", () => {
     ]);
   });
 });
+
+describe("survey gaps (rev 5.26)", () => {
+  const open = [{ id: "G1", text: "did not read HoursDaySheet internals" }, { id: "G2", text: "did not run the migration on real data" }];
+  const run = (tasks: PlanTask[], statuses: Array<{ gap: string; status: "closed" | "carried" | "accepted"; note: string; hypothesis?: string }>, gaps = open) =>
+    checkPlan(tasks, { premises, others: [], modelsAllowed: [], gaps: { survey: 2, open: gaps, statuses } });
+  it("refuses a plan that leaves a survey gap without a status, naming each gap and the three statuses", () => {
+    expect(run([t("T1")], [])).toEqual([{ severity: "error", code: "gap_without_status", message: 'survey v2 left 2 gaps this plan gives no status: G1 "did not read HoursDaySheet internals"; G2 "did not run the migration on real data". Pass each in slp_plan gaps as {gap, status, note}: "closed" (note: what you read or ran, and the result), "carried" (hypothesis: the H# a task of this plan verifies), or "accepted" (note: why it cannot change the size or the design)' }]);
+    const one = run([t("T1")], [{ gap: "G2", status: "accepted", note: "only O1 migrates" }]);
+    expect(one).toHaveLength(1);
+    expect(one[0]!.message).toMatch(/^survey v2 left a gap this plan gives no status: G1 "did not read HoursDaySheet internals"\. Pass each/);
+  });
+  it("passes when every gap has a status: closed, accepted, or carried by an H# a task verifies or that is already confirmed", () => {
+    expect(run([t("T1", { verifies: ["H1"] }), t("T2", { dependsOn: ["H1"] })], [{ gap: "G1", status: "carried", note: "T1 opens two tabs", hypothesis: "H1" }, { gap: "G2", status: "closed", note: "ran it: 0 rows change" }])).toEqual([]);
+    expect(run([t("T1")], [{ gap: "G1", status: "carried", note: "confirmed before the plan", hypothesis: "H2" }, { gap: "G2", status: "accepted", note: "only O1 migrates" }])).toEqual([]);
+  });
+  it("warns, and does not refuse, when a carried gap has no H# that a task of the plan verifies", () => {
+    const rest = { gap: "G2", status: "accepted" as const, note: "n" };
+    const warned = (statuses: Parameters<typeof run>[1]) => run([t("T1")], [...statuses, rest]);
+    expect(warned([{ gap: "G1", status: "carried", note: "n", hypothesis: "H1" }])).toEqual([{ severity: "warning", code: "gap_carried_unverified", message: "G1 is carried but no task of this plan verifies H1: a carried gap names an H# that an early task verifies" }]);
+    expect(warned([{ gap: "G1", status: "carried", note: "n" }])[0]).toMatchObject({ severity: "warning", message: expect.stringMatching(/G1 is carried but names no hypothesis/) });
+    expect(warned([{ gap: "G1", status: "carried", note: "n", hypothesis: "D1" }])[0]).toMatchObject({ severity: "warning", message: expect.stringMatching(/G1 is carried but D1 is not a hypothesis of this feature/) });
+    expect(warned([{ gap: "G1", status: "carried", note: "n", hypothesis: "H9" }])[0]).toMatchObject({ severity: "warning", message: expect.stringMatching(/H9 is not a hypothesis of this feature/) });
+  });
+  it("asks for nothing when the survey has no numbered gaps: no gaps passed (an old survey), or an empty list", () => {
+    expect(checkPlan([t("T1")], { premises, others: [], modelsAllowed: [] })).toEqual([]);
+    expect(run([t("T1")], [], [])).toEqual([]);
+    expect(run([t("T1")], [{ gap: "G7", status: "closed", note: "a status for a gap the survey does not have" }], [])).toEqual([]);
+  });
+});

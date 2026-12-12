@@ -10,7 +10,7 @@ import { deriveFeature } from "../server/store/derive";
 import { buildTools } from "../server/tools";
 import { createAgent, featureBase, finalizeReview, processReportFor, retireAgent, worktreePath } from "../server/tools/work";
 import { missingProviderError, resolveRoleSetup } from "../server/roles";
-import { approveSetup, bound, dropAll, EXAMPLES, makeCtx, ready as readyWithQa, sh, specArgs, surveyArgs, TASKS, TEST_SETUP, withLeadAndPlan as withLeadAndPlanWithQa } from "./helpers";
+import { approveSetup, bound, dropAll, EXAMPLES, makeCtx, pictureAt, ready as readyWithQa, sh, specArgs, surveyArgs, TASKS, TEST_SETUP, withLeadAndPlan as withLeadAndPlanWithQa } from "./helpers";
 
 // These tests are about work and shipping, not QA (rev 5.17): QA is off here; tools.qa.test.ts runs with it on.
 const ready = (over: Record<string, unknown> = {}) => readyWithQa({ flags: { qa: false }, ...over });
@@ -1534,5 +1534,59 @@ describe("slp_brief's closing line (rev 5.18)", () => {
     expect(gone.text).not.toMatch(/survey kickoff/);
     expect((await r.call(r.sup, "slp_spawn", { role: "lead", prompt: "continue the survey" })).isError).toBeFalsy();
     expect((await r.call(r.sup, "slp_brief", intake)).text).toMatch(/the survey is underway/);
+  });
+});
+
+describe("the first screen (rev 5.25)", () => {
+  const VISIBLE = [{ ...TASKS[0], visible: true }, TASKS[1]] as Array<Record<string, unknown>>;
+  const surveyed = (ui: string) => (r: Awaited<ReturnType<typeof ready>>) => {
+    r.ctx.stores.feature("demo", "cache").append({ feature: "cache", kind: "survey", by_role: "lead", by_agent: null, data: { version: 1, sha256: "s", path: join(r.home, "survey.v1.md"), options: [{ id: "O1", name: "a", smallest: true, size: { tasks: 2, newArtifacts: 0 } }], recommend: { option: "O1", reason: "r" }, ui } });
+  };
+  it("asks the Peer of the first visible task for a screenshot when the survey says ui existing, and not when it says new", async () => {
+    const r = await withLeadAndPlan(VISIBLE, surveyed("existing"));
+    expect((await r.call(r.lead, "slp_spawn", { role: "peer-impl", task: "T1", prompt: "x" })).isError).toBeFalsy();
+    expect(String(r.paseo.created.at(-1)!.prompt)).toMatch(/## Screenshot\n[\s\S]*slp_report pictures/);
+    const other = await withLeadAndPlan(VISIBLE, surveyed("new"));
+    expect((await other.call(other.lead, "slp_spawn", { role: "peer-impl", task: "T1", prompt: "x" })).isError).toBeFalsy();
+    expect(String(other.paseo.created.at(-1)!.prompt)).not.toMatch(/## Screenshot/);
+  });
+  it("copies a report's pictures, sends the first ones of the feature to the Supervisor once, and never refuses a report for a bad path", async () => {
+    const r = await withLeadAndPlan(VISIBLE, surveyed("existing"));
+    await r.call(r.lead, "slp_spawn", { role: "peer-impl", task: "T1", prompt: "x" });
+    const peer = r.ctx.identities.byAgent(r.paseo.created.at(-1)!.id)!;
+    writeFileSync(join(peer.worktree!, "src.ts"), "export const x = 1;\n");
+    const shot = pictureAt(r.home, "screen.png");
+    const rep = await r.call(peer, "slp_report", { status: "done", message: "add src", report: "Added.", pictures: [shot, join(r.home, "missing.png")] });
+    expect(rep.isError, rep.text).toBeFalsy();
+    const dir = join(r.ctx.stores.featureDir("demo", "cache"), "design", "tasks", "T1-1");
+    expect(rep.text).toMatch(/^Report recorded\. 1 picture copied to [^\n]*T1-1\. Not copied: [^\n]*missing\.png \(no such file\)\. End your turn now/);
+    expect(existsSync(join(dir, "1.png"))).toBe(true);
+    expect(r.events().filter((e) => e.kind === "report").at(-1)!.data.pictures).toEqual([join(dir, "1.png")]);
+    const toSup = async () => { await r.ctx.router.flush(); return [...r.paseo.sent.filter((s) => s.agentId === "sup-1").map((s) => s.text), ...r.ctx.router.pending().filter((p) => p.to.role === "supervisor").map((p) => p.text)].filter((t) => t.includes("shows the feature's first screen")); };
+    const first = await toSup();
+    expect(first).toHaveLength(1);
+    expect(first[0]).toContain(`![T1 (1/1)](${join(dir, "1.png")})\n${join(dir, "1.png")}`);
+    expect(first[0]).toMatch(/Ask nothing; nothing waits on them/);
+    expect((await r.call(peer, "slp_report", { status: "done", message: "again", report: "Again.", pictures: [shot] })).isError).toBeFalsy();
+    expect(await toSup()).toHaveLength(1); // a fix round's pictures are stored, not sent again
+    expect(existsSync(join(r.ctx.stores.featureDir("demo", "cache"), "design", "tasks", "T1-2", "1.png"))).toBe(true);
+  });
+  it("takes pictures only from the first visible task of a ui-existing feature, and says so to any other Peer", async () => {
+    const r = await withLeadAndPlan(VISIBLE, surveyed("new"));
+    await r.call(r.lead, "slp_spawn", { role: "peer-impl", task: "T1", prompt: "x" });
+    const peer = r.ctx.identities.byAgent(r.paseo.created.at(-1)!.id)!;
+    const rep = await r.call(peer, "slp_report", { status: "done", message: "m", report: "r", pictures: [pictureAt(r.home, "screen.png")] });
+    expect(rep.isError, rep.text).toBeFalsy();
+    expect(rep.text).toBe("Report recorded. Pictures not copied: only the screenshots of the feature's first visible task are kept. End your turn now; the plugin will commit and verify.");
+    expect(r.events().filter((e) => e.kind === "report").at(-1)!.data).not.toHaveProperty("pictures");
+    expect(existsSync(join(r.ctx.stores.featureDir("demo", "cache"), "design"))).toBe(false);
+  });
+  it("leaves a report without pictures exactly as before", async () => {
+    const r = await withLeadAndPlan();
+    await r.call(r.lead, "slp_spawn", { role: "peer-impl", task: "T1", prompt: "x" });
+    const peer = r.ctx.identities.byAgent(r.paseo.created.at(-1)!.id)!;
+    const rep = await r.call(peer, "slp_report", { status: "done", message: "m", report: "r" });
+    expect(rep.text).toBe("Report recorded. End your turn now; the plugin will commit and verify.");
+    expect(r.events().filter((e) => e.kind === "report").at(-1)!.data).not.toHaveProperty("pictures");
   });
 });

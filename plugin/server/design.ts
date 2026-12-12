@@ -150,3 +150,39 @@ export function designForQa(st: FeatureState, markdown: string): string | null {
   if (section === null && !pick) return null;
   return [section ?? 'The spec has no "## Design" section.', ...(pick ? ["", `Pictures of the chosen direction (round ${pick.round}, direction ${pick.n} — ${pick.name}):`, ...pick.pictures.map((p) => `- ${p}`)] : [])].join("\n");
 }
+
+/**
+ * Rev 5.25: the task whose Peer is asked for a screenshot: the first in plan order that shows something a person sees and was not
+ * dropped, for a feature whose survey says ui "existing". null for every other feature.
+ */
+export function firstScreenTask(st: FeatureState): string | null {
+  if (uiOf(st) !== "existing") return null;
+  return [...st.tasks.values()].find((t) => t.visible === true && t.status !== "dropped")?.id ?? null;
+}
+
+/**
+ * Copies a task's screenshots to <featureDir>/design/tasks/<task>-<n>/ as <i><ext>, out of the worktree the plugin commits.
+ * A path that cannot be copied or does not look like a picture is skipped and named with the reason: these go to the human
+ * unchecked, and nothing here refuses a report.
+ */
+export function storeTaskPictures(featureDir: string, task: string, pictures: readonly string[], cwd: string | null): { dir: string | null; stored: string[]; skipped: string[] } {
+  const checked = pictures.map((given) => { const file = resolve(cwd ?? "/", expandHome(given)); return { given, file, why: fileProblem(file) ?? pictureFlag(file) }; });
+  const good = checked.filter((c) => c.why === null);
+  const skipped = checked.filter((c) => c.why !== null).map((c) => `${c.given} (${c.why})`);
+  if (!good.length) return { dir: null, stored: [], skipped };
+  const root = join(featureDir, "design", "tasks");
+  let n = 1;
+  while (existsSync(join(root, `${task}-${n}`))) n += 1;
+  const dir = join(root, `${task}-${n}`);
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const stored = good.map((c, i) => { const dest = join(dir, `${i + 1}${extname(c.file).toLowerCase()}`); copyFileSync(c.file, dest); return dest; });
+  return { dir, stored, skipped };
+}
+
+/** What the plugin sends the Supervisor with the first pictures of a feature: pass them on, ask nothing. */
+export function firstScreenNote(feature: string, task: string, pictures: readonly string[]): string {
+  return [
+    `${task} of ${feature} shows the feature's first screen. Pass these pictures on to the human as information, in one short message in their language that says which task they come from and that the work goes on. Ask nothing; nothing waits on them. The commit is not reviewed yet.`,
+    ...pictures.flatMap((p, i) => ["", ...pictureLines(task, p, i + 1, pictures.length)]),
+  ].join("\n");
+}

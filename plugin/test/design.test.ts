@@ -1,7 +1,7 @@
 import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { DesignInput, designCheck, designForQa, designFlags, designProblem, fileProblem, pictureFlag, renderDesign, storeDesign } from "../server/design";
+import { DesignInput, designCheck, designForQa, designFlags, designProblem, fileProblem, firstScreenNote, firstScreenTask, pictureFlag, renderDesign, storeDesign, storeTaskPictures } from "../server/design";
 import { deriveFeature } from "../server/store/derive";
 import type { SlpEvent } from "../server/store/events";
 import { pictureAt, PNG_BYTES, tmpDir } from "./helpers";
@@ -118,5 +118,31 @@ describe("QA's design section (rev 5.25)", () => {
     expect(forQa([brief(), survey("existing")], `${SPEC}## Design\nReuses the settings list (src/settings/List.tsx).\n`)).toBe("Reuses the settings list (src/settings/List.tsx).");
     expect(forQa([brief(), survey("new"), round(), picked], WITH_DESIGN)).toBe("Direction 2, Dense table [D4].\n\nPictures of the chosen direction (round 1, direction 2 — Dense table):\n- /h/f/design/1/2-1.png");
     expect(forQa([brief(), survey("new"), round(), picked], SPEC)).toMatch(/^The spec has no "## Design" section\.\n\nPictures of the chosen direction/);
+  });
+});
+
+describe("the first screen (rev 5.25)", () => {
+  const plan = (tasks: Array<Record<string, unknown>>) => ev("plan", { version: 1, sha256: "p", path: "/h/f/plan.v1.md", tasks: tasks.map((x) => ({ title: "t", dependsOn: [], verifies: [], touchSet: [], verify: "true", ...x })) });
+  it("names the first visible task of a ui-existing feature, and no task otherwise", () => {
+    const tasks = plan([{ id: "T1" }, { id: "T2", visible: true }, { id: "T3", visible: true }]);
+    expect(firstScreenTask(deriveFeature("f", [brief(), survey("existing"), tasks]))).toBe("T2");
+    expect(firstScreenTask(deriveFeature("f", [brief(), survey("existing"), tasks, ev("ruling", { decision: "d", reason: "r", cost_if_wrong: "c", drop: ["T2"] })]))).toBe("T3");
+    expect(firstScreenTask(deriveFeature("f", [brief(), survey("new"), tasks]))).toBeNull();
+    expect(firstScreenTask(deriveFeature("f", [brief(), survey(), tasks]))).toBeNull();
+    expect(firstScreenTask(deriveFeature("f", [brief(), survey("existing"), plan([{ id: "T1" }])]))).toBeNull();
+  });
+  it("copies a task's screenshots to design/tasks/<task>-<n>/, skips what is not a picture and says why, and never throws (Review Focus 2)", () => {
+    const cwd = tmpDir("slp-design-"); const featureDir = tmpDir("slp-feature-");
+    pictureAt(cwd, "a.png"); writeFileSync(join(cwd, "error.png"), "<html>");
+    const one = storeTaskPictures(featureDir, "T3", ["a.png", "error.png", "/nope/b.png"], cwd);
+    const dir = join(featureDir, "design", "tasks", "T3-1");
+    expect(one).toEqual({ dir, stored: [join(dir, "1.png")], skipped: ["error.png (does not look like a PNG (a failed screenshot?))", "/nope/b.png (no such file)"] });
+    expect(storeTaskPictures(featureDir, "T3", [join(cwd, "a.png")], null).dir).toBe(join(featureDir, "design", "tasks", "T3-2"));
+    expect(storeTaskPictures(featureDir, "T3", ["/nope/b.png"], cwd)).toEqual({ dir: null, stored: [], skipped: ["/nope/b.png (no such file)"] });
+    expect(storeTaskPictures(featureDir, "T3", [], cwd)).toEqual({ dir: null, stored: [], skipped: [] });
+  });
+  it("writes the note the Supervisor passes on: the pictures, no question", () => {
+    const note = firstScreenNote("cache", "T3", ["/h/f/design/tasks/T3-1/1.png", "/h/f/design/tasks/T3-1/2.png"]);
+    expect(note).toMatch(/^T3 of cache shows the feature's first screen\. Pass these pictures on to the human as information[\s\S]*Ask nothing; nothing waits on them\. The commit is not reviewed yet\.\n\n!\[T3 \(1\/2\)\]\(\/h\/f\/design\/tasks\/T3-1\/1\.png\)\n\/h\/f\/design\/tasks\/T3-1\/1\.png\n\n!\[T3 \(2\/2\)\]/);
   });
 });

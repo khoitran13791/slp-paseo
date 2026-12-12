@@ -20,6 +20,11 @@ const premises = new Map<string, PremiseState>([
 ]);
 
 describe("role prompts", () => {
+  it("task brief: asks for a screenshot only when told to (rev 5.25)", () => {
+    expect(taskBrief("cache", task, premises, "x", undefined, true)).toMatch(/## Screenshot\n[^\n]*first task that shows something a person sees[^\n]*outside your worktree[^\n]*slp_report pictures/);
+    expect(taskBrief("cache", task, premises, "x", undefined, true)).toMatch(/record the PID of each process you start and stop only those; never pkill or killall/);
+    expect(taskBrief("cache", task, premises, "x")).not.toContain("## Screenshot");
+  });
   it("gives QA the Design section in its brief and the rule for checking a screen against its picture (rev 5.25)", () => {
     const base = { feature: "login", round: 1, commit: "abc1234", specPath: "/s.md", examples: "| E1 | a | b |", run: null, evidenceDir: "/e", recheck: [] };
     const b = qaBrief({ ...base, design: "Direction 2, Dense table.\n- /h/design/1/2-1.png" });

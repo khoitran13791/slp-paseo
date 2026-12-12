@@ -30,7 +30,13 @@ If the human writes to you directly and asks for something outside this task, us
 ${COMMON}`;
 }
 
-export function taskBrief(feature: string, task: TaskState, premises: Map<string, PremiseState>, leadBrief: string, repos?: { task: string; others: ReadonlyArray<{ repo: string; worktree: string }> }): string {
+/** Rev 5.25: the last section of the brief of a feature's first visible task (ui "existing"); the plugin decides when, not the Lead. */
+const SCREENSHOT = `
+
+## Screenshot
+This is the feature's first task that shows something a person sees. When it works, take a screenshot of each screen it adds or changes, the way its user sees it: start the app on a free port, open the screen in a headless browser (for example \`npx playwright screenshot <url> <file>\`), record the PID of each process you start and stop only those; never pkill or killall. Save the files outside your worktree, for example under "$TMPDIR", because the plugin commits everything in the worktree. Pass their absolute paths in slp_report pictures: the plugin copies them and the Supervisor passes them on to the human. If you cannot take one, say why in your report.`;
+
+export function taskBrief(feature: string, task: TaskState, premises: Map<string, PremiseState>, leadBrief: string, repos?: { task: string; others: ReadonlyArray<{ repo: string; worktree: string }> }, screenshot = false): string {
   const lines = task.dependsOn.filter((d) => premises.has(d)).map((d) => {
     const p = premises.get(d)!;
     return `- ${p.id} — ${p.title}${p.kind === "hypothesis" && p.status === "open" ? " (hypothesis, not yet verified)" : ""}`;
@@ -48,5 +54,5 @@ ${lines.length ? lines.join("\n") : "- none listed"}
 ${task.touchSet.map((t) => `- ${t}`).join("\n") || "- not specified"}
 
 ## Verify command
-${task.verify}${repos ? `\n\n## Repos\nYou work in ${repos.task}, in this worktree. Other repos of this feature, read only (the Lead's worktrees; never edit or run git there):\n${repos.others.map((o) => `- ${o.repo}: ${o.worktree}`).join("\n")}\n` : ""}`;
+${task.verify}${repos ? `\n\n## Repos\nYou work in ${repos.task}, in this worktree. Other repos of this feature, read only (the Lead's worktrees; never edit or run git there):\n${repos.others.map((o) => `- ${o.repo}: ${o.worktree}`).join("\n")}\n` : ""}${screenshot ? SCREENSHOT : ""}`;
 }

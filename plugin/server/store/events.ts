@@ -3,7 +3,7 @@ import { dirname } from "node:path";
 import type { Role } from "../roles";
 
 export const EVENT_KINDS = [
-  "brief", "premise", "human_decision", "supersede", "spec", "plan", "plan_approved",
+  "brief", "premise", "human_decision", "supersede", "spec", "spec_approved", "plan", "plan_approved",
   "assign", "release", "report", "commit", "merge", "evidence", "review",
   "challenge", "challenge_resolved", "ask", "answer", "ruling", "settle", "confirms",
   "human_message", "ops", "ship_package", "pushed", "shipped", "checkpoint", "feature_record",

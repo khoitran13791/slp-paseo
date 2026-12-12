@@ -6,6 +6,7 @@ const WRITERS: Record<EventKind, readonly Actor[]> = {
   human_decision: ["supervisor", "lead"],
   supersede: ["supervisor", "lead"],
   spec: ["lead"],
+  spec_approved: ["supervisor"], // rev 5.24: the Supervisor approves a spec version that only carries its amendments
   plan: ["lead"],
   plan_approved: ["supervisor", "plugin"],
   assign: ["supervisor", "lead"],

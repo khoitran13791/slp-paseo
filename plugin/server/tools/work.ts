@@ -16,6 +16,7 @@ import { finalReviewBrief, leadKickoff, reviewBrief, surveyKickoff, taskBrief, t
 import { latestQaResult, qaBases, renderQa, type QaResult } from "../qa";
 import type { SlpEvent } from "../store/events";
 import { findHumanQuote, messageUsed, verifyShipApproval } from "../quote";
+import { decidedAloneLines } from "../decidedAlone";
 import { agreedFixesForBrief, countedTaskReviews, outsideSpecBlocker, outsideSpecLines, settledForBrief } from "../outsideSpec";
 import { sectionOf } from "../specSections";
 import { missingProfileError, missingProviderError, normalizeModel, providerString, type Role } from "../roles";
@@ -784,6 +785,9 @@ export function workTools(ctx: Ctx): ToolDef[] {
         // Rev 5.23: what the Lead and the Supervisor (or the human) decided about findings outside the spec.
         const outsideLines = outsideSpecLines(events);
         const outsideSection = outsideLines.length ? `## Found outside the spec\n${outsideLines.join("\n")}\n\n` : "";
+        // Rev 5.24: what the Supervisor settled without asking the human, for their one look at it before the ship.
+        const aloneLines = decidedAloneLines(events, st);
+        const aloneSection = aloneLines.length ? `## Decided without you\n${aloneLines.join("\n")}\n\n` : "";
         const openH = [...st.premises.values()].filter((p) => p.status === "open").map((p) => `- ${p.id}: ${p.title}`);
         const hostCommits = events.filter((e) => e.kind === "host_commit").flatMap((e) => {
           const commits = e.data.commits as string[]; const count = typeof e.data.commitCount === "number" ? e.data.commitCount : commits.length;
@@ -796,7 +800,7 @@ export function workTools(ctx: Ctx): ToolDef[] {
         const host = hostCommits.length ? `## Supervisor on the host\n${hostCommits.join("\n")}\n\n` : "";
         const repoSection = others.length ? `## Repos (from the approved spec)\n${sectionOf(ctx.stores.readDoc(approved.spec!.path), "Repos") ?? "(the spec has no \"## Repos\" section)"}\n\n${others.map((o) => `### ${o.repo} @ ${o.head.slice(0, 7)}\n${o.changed ? `${o.diff}\n- full suite green on ${o.head}\n` : ""}- On approval: ${o.onApproval}`).join("\n\n")}\n\n` : "";
         const approvalLines = others.length ? `${onApproval}\n${others.map((o) => `- ${o.repo}: ${o.onApproval}`).join("\n")}` : onApproval;
-        const text = `# Ship package: ${feature} @ ${v.commit.slice(0, 7)}\n\n${a.summary}\n\n## Diff\n${diffStat(lead.worktree, base, v.commit)}\n\n## Evidence\n- full suite green on ${v.commit}\n\n${finalSection}${qaSection}${outsideSection}## Rulings\n${rulings.join("\n") || "- none"}\n\n## Open hypotheses\n${openH.join("\n") || "- none"}\n\n${host}${repoSection}## On approval\n${approvalLines}\n`;
+        const text = `# Ship package: ${feature} @ ${v.commit.slice(0, 7)}\n\n${a.summary}\n\n## Diff\n${diffStat(lead.worktree, base, v.commit)}\n\n## Evidence\n- full suite green on ${v.commit}\n\n${finalSection}${qaSection}${outsideSection}${aloneSection}## Rulings\n${rulings.join("\n") || "- none"}\n\n## Open hypotheses\n${openH.join("\n") || "- none"}\n\n${host}${repoSection}## On approval\n${approvalLines}\n`;
         await syncHumanMessages(ctx, who); // a message typed while the suite ran is older than the package; nothing else may be awaited before the append
         appendAs(ctx, who, feature, { kind: "ship_package", data: { commit: v.commit, text, plan, ...(heads ? { heads, repos: others.map(({ onApproval: _o, diff: _d, ...rest }) => rest) } : {}) } });
         return `${text}\nShow this to the human, including its "On approval" line. After they approve, call slp_ship with their exact words.`;

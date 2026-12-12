@@ -1108,6 +1108,18 @@ describe("ship package: found outside the spec (rev 5.23)", () => {
   });
 });
 
+describe("the ship package says what the Supervisor decided alone (rev 5.24)", () => {
+  it("has a \"Decided without you\" section before the rulings, and none for a feature where the Supervisor decided nothing", async () => {
+    expect(await shipPackageText(await withLeadAndPlan())).not.toMatch(/Decided without you/);
+    const r = await withLeadAndPlan();
+    await r.call(r.lead, "slp_challenge", { target: "contract:auth-api", claim: "c", evidence: "evidence text here", impact: "T1", smallest_correction: "s" });
+    expect((await r.call(r.sup, "slp_resolve", { feature: "cache", challenge: "C1", outcome: "accepted", reason: "the field is token in what T1 shipped" })).isError).toBeFalsy();
+    await r.call(r.lead, "slp_spec", specArgs("# Spec v2\n## Decisions added by the Lead\nNone."));
+    expect((await r.call(r.sup, "slp_approve_spec", { feature: "cache", version: 2, changes: "contract auth-api: the field is token", amendments: ["C1"] })).isError).toBeFalsy();
+    expect(await shipPackageText(r)).toMatch(/## Decided without you\n- C1 on contract:auth-api: accepted as an amendment\. Why: the field is token in what T1 shipped\n- Spec changed without your approval: v2, contract auth-api: the field is token \(challenges C1\)\n\n## Rulings/);
+  });
+});
+
 describe("checkHostCommits (rev 5.16)", () => {
   /** What a role was told: delivered sends to its current agent plus what still waits in the router. */
   const told = (r: Awaited<ReturnType<typeof withLeadAndPlan>>, role: "supervisor" | "lead") => {

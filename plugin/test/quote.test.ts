@@ -86,6 +86,29 @@ describe("findHumanQuote", () => {
   });
 });
 
+describe("one message, several decisions (rev 5.24)", () => {
+  const d = (messageId: string, decides: string, target: string): SlpEvent =>
+    ({ seq: 1, ts: "2026-12-12T04:00:00.000Z", feature: "f", kind: "human_decision", id: null, by_role: "supervisor", by_agent: "sup", refs: [], supersedes: null, data: { decides, target, quote: "ok", messageId } });
+  it("lets supersede, keep and settle decisions share a message", () => {
+    const events = [d("m1", "keep", "D1")];
+    expect(messageUsed(events, "m1", "keep", "D2")).toBe(false);
+    expect(messageUsed(events, "m1", "supersede", "D3")).toBe(false);
+    expect(messageUsed(events, "m1", "settle", "R1")).toBe(false);
+    expect(messageUsed([d("m2", "settle", "R1"), d("m2", "supersede", "D1")], "m2", "keep", "D2")).toBe(false);
+  });
+  it("leaves the spec approval, the ship approval and every other decision a message of their own", () => {
+    const kept = [d("m1", "keep", "D1")];
+    expect(messageUsed(kept, "m1", "approve_spec", "s1")).toBe(true);
+    expect(messageUsed(kept, "m1", "approve_ship", "c1")).toBe(true);
+    expect(messageUsed(kept, "m1", "change_goal", "")).toBe(true);
+    expect(messageUsed(kept, "m1", "ship_without_pr", "c1")).toBe(true);
+    expect(messageUsed([d("m2", "approve_spec", "s1")], "m2", "keep", "D1")).toBe(true);
+    expect(messageUsed([d("m3", "approve_ship", "c1")], "m3", "settle", "R1")).toBe(true);
+    expect(messageUsed([d("m4", "approve_spec", "s1")], "m4", "approve_ship", "c1")).toBe(true);
+    expect(messageUsed([d("m5", "approve_ship", "c1")], "m5", "approve_ship", "c1")).toBe(false); // a retried ship
+  });
+});
+
 describe("verifyShipApproval", () => {
   const pkg = (seq: number, ts: string, commit: string): SlpEvent =>
     ({ seq, ts, feature: "f", kind: "ship_package", id: null, by_role: "supervisor", by_agent: "sup", refs: [], supersedes: null, data: { commit } });

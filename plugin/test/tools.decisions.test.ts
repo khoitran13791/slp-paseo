@@ -317,6 +317,22 @@ describe("spec and plan", () => {
     expect((await w.call(w.sup, "slp_human_decision", { feature: "cache", decides: "approve_spec", quote: "ok" })).isError).toBeFalsy();
     expect((await w.call(w.sup, "slp_human_decision", { feature: "cache", decides: "keep", target: "D1", quote: "ok", reason: "r" })).text).toMatch(/already backs another decision/);
   });
+  it("lets one human message back two keep decisions and a supersede, each quoted from its own clause (rev 5.24)", async () => {
+    const w = world();
+    await w.call(w.sup, "slp_brief", { feature: "cache", title: "C", markdown: "x", premises: [{ kind: "decision", title: "memory cache" }, { kind: "decision", title: "TTL 60s" }, { kind: "decision", title: "keys are lowercase" }] });
+    for (const target of ["D1", "D2", "D3"]) await w.call(w.sup, "slp_challenge", { feature: "cache", target, level: "spec", claim: "c", evidence: "evidence text here", impact: "i", smallest_correction: "s" });
+    await w.human(w.sup, "giữ D1, giữ D2, còn D3 thì cho phép chữ hoa");
+    expect((await w.call(w.sup, "slp_human_decision", { feature: "cache", decides: "keep", target: "D1", quote: "giữ D1", reason: "r" })).isError).toBeFalsy();
+    expect((await w.call(w.sup, "slp_human_decision", { feature: "cache", decides: "keep", target: "D2", quote: "giữ D2", reason: "r" })).isError).toBeFalsy();
+    expect((await w.call(w.sup, "slp_human_decision", { feature: "cache", decides: "supersede", target: "D3", quote: "còn D3 thì cho phép chữ hoa", replacement: { kind: "decision", title: "keys keep their case", source: "human" } })).isError).toBeFalsy();
+    const decisions = w.events().filter((e) => e.kind === "human_decision");
+    expect(decisions.map((e) => e.data.decides)).toEqual(["keep", "keep", "supersede"]);
+    expect(new Set(decisions.map((e) => e.data.messageId)).size).toBe(1);
+    expect([...deriveFeature("cache", w.events()).challenges.values()].every((c) => !c.open)).toBe(true);
+    // A question raised after that reply cannot use it: the answer must come after the item.
+    await w.call(w.sup, "slp_challenge", { feature: "cache", target: "D9", level: "spec", claim: "c", evidence: "evidence text here", impact: "i", smallest_correction: "s" });
+    expect((await w.call(w.sup, "slp_human_decision", { feature: "cache", decides: "keep", target: "D9", quote: "giữ D1", reason: "r" })).text).toMatch(/no message from the human after the item under approval/);
+  });
   it("auto-approves when supervisorPlanApproval is off", async () => {
     const w = world();
     w.ctx.config.flags.supervisorPlanApproval = false;

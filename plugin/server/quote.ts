@@ -88,9 +88,17 @@ export function findHumanQuote(messages: readonly SlpEvent[], opts: { agentId: s
   return { ok: true, seq: latest.seq, messageId: String(latest.data.messageId ?? latest.seq) };
 }
 
-/** One human message backs one decision; the same decision on the same target may be recorded again (a retried ship). */
+/** Decisions that may share one human message (rev 5.24): the human answers several premise questions and settlements in one reply. */
+const SHARED = new Set(["supersede", "keep", "settle"]);
+
+/**
+ * Whether `messageId` already backs a decision that this one may not share it with. Rev 5.24: several supersede, keep and settle decisions
+ * may rest on one message; a spec approval, a ship approval and every other decision keep a message of their own. The same decision on
+ * the same target may be recorded again (a retried ship).
+ */
 export function messageUsed(featureEvents: readonly SlpEvent[], messageId: string, decides: string, target: string): boolean {
-  return featureEvents.some((e) => e.kind === "human_decision" && e.data.messageId === messageId && !(e.data.decides === decides && e.data.target === target));
+  return featureEvents.some((e) => e.kind === "human_decision" && e.data.messageId === messageId && !(e.data.decides === decides && e.data.target === target)
+    && !(SHARED.has(decides) && SHARED.has(String(e.data.decides))));
 }
 
 export function verifyShipApproval(featureEvents: readonly SlpEvent[], messages: readonly SlpEvent[], opts: { agentId: string; quote: string; commit: string; extraWords?: string[]; heads?: Record<string, string> | null }): QuoteResult {

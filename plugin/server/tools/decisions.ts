@@ -9,12 +9,12 @@ import type { Identity } from "../identity";
 import type { ToolDef } from "../mcp/server";
 import { checkPlan, contractsOf } from "../planCheck";
 import { findHumanQuote, messageUsed, versionsIn } from "../quote";
-import { concernsNote, gapSummaries, optionSummaries, renderSurvey, SurveyInput, surveyProblem, uiNote } from "../survey";
+import { concernsNote, gapStatusLines, gapSummaries, GapStatus, mergeGapStatuses, optionSummaries, renderSurvey, SurveyInput, surveyProblem, uiNote } from "../survey";
 import { exampleIds, sectionOf, subsectionOf } from "../specSections";
 import { edgeAllowed, type Address } from "../router";
 import type { Role } from "../roles";
 import type { SlpEvent } from "../store/events";
-import { chosenDirection, chosenOption, deriveFeature, specBlocker, surveyPending, taskDef, uiOf, type ChallengeState, type FeatureState, type PlanTask, type PremiseState, type SurveyState } from "../store/derive";
+import { chosenDirection, chosenOption, deriveFeature, planSurvey, specBlocker, surveyPending, taskDef, uiOf, type ChallengeState, type FeatureState, type PlanTask, type PremiseState, type SurveyState } from "../store/derive";
 import { changedGates, LINE_A, supervisorAccepted } from "../decidedAlone";
 import { defineTool, ToolError } from "./define";
 import { checkRepo, headsOf, joinRepo } from "./repoWork";
@@ -503,9 +503,9 @@ export function decisionTools(ctx: Ctx): ToolDef[] {
       },
     }),
     defineTool({
-      name: "slp_plan", description: "Save a new plan version: markdown plus structured tasks. Rejected if structural checks fail. Warns (size_over_estimate) when it has more than 1.5 × the tasks the chosen survey option estimated, counting only tasks not yet accepted. Rev 5.25: visible: true marks a task that produces something a person sees; the plugin warns (visible_late) when one runs after tasks it does not need.",
+      name: "slp_plan", description: "Save a new plan version: markdown plus structured tasks. Rejected if structural checks fail. Warns (size_over_estimate) when it has more than 1.5 × the tasks the chosen survey option estimated, counting only tasks not yet accepted. Rev 5.25: visible: true marks a task that produces something a person sees; the plugin warns (visible_late) when one runs after tasks it does not need. gaps (rev 5.26): one status for every gap G# of the survey: closed, carried (with hypothesis: the H# a task verifies) or accepted; a gap without a status is refused; a later plan version keeps the statuses of the last one.",
       roles: ["lead"],
-      input: z.object({ markdown: z.string().min(1), tasks: z.array(Task).min(1) }),
+      input: z.object({ markdown: z.string().min(1), tasks: z.array(Task).min(1), gaps: z.array(GapStatus).default([]) }),
       run(who, a) {
         const feature = who.feature!;
         const st = deriveFeature(feature, ctx.stores.feature(who.project, feature).all());
@@ -514,14 +514,23 @@ export function decisionTools(ctx: Ctx): ToolDef[] {
         if (held) throw new ToolError(held);
         const tasks = a.tasks as PlanTask[];
         const pick = ctx.config.flags.survey ? chosenOption(st) : null;
+        // Rev 5.26 (spec §6.3): the gaps of the survey this plan answers to. None for a feature without a survey, with flags.survey off,
+        // or with a survey whose event carries no gap ids (recorded before rev 5.26, or sent without concerns): such a plan is asked for no status.
+        const survey = ctx.config.flags.survey ? planSurvey(st) : null;
+        const open = survey?.gaps ?? [];
+        const statuses = open.length ? mergeGapStatuses(st.planGaps?.survey === survey!.version ? st.planGaps.statuses : [], a.gaps).filter((s) => open.some((g) => g.id === s.gap)) : [];
         // Tasks accepted under an unchanged definition: they do not count against the size estimate (rev 5.18) nor as running "before" a visible task (rev 5.25).
         const done = new Set(tasks.filter((t) => { const old = st.tasks.get(t.id); return old?.status === "accepted" && JSON.stringify(taskDef(old)) === JSON.stringify(taskDef(t)); }).map((t) => t.id));
-        const issues = checkPlan(qualified(tasks, who.project), { premises: st.premises, accepted: done, others: otherFeatures(ctx, who.project, feature), repos: { home: who.project, allowed: st.approvedRepos ?? [] }, modelsAllowed: ctx.config.models.allowed, heldBy: heldByOthers(ctx, who.project, feature), feature, waits: waitsOfOthers(ctx, who.project, feature), ...(pick ? { sizeEstimate: { tasks: pick.size.tasks, option: `v${st.chosen!.survey}/${pick.id}`, accepted: done } } : {}) });
+        const issues = checkPlan(qualified(tasks, who.project), { premises: st.premises, accepted: done, others: otherFeatures(ctx, who.project, feature), repos: { home: who.project, allowed: st.approvedRepos ?? [] }, modelsAllowed: ctx.config.models.allowed, heldBy: heldByOthers(ctx, who.project, feature), feature, waits: waitsOfOthers(ctx, who.project, feature), ...(pick ? { sizeEstimate: { tasks: pick.size.tasks, option: `v${st.chosen!.survey}/${pick.id}`, accepted: done } } : {}), ...(open.length ? { gaps: { survey: survey!.version, open, statuses } } : {}) });
         const errors = issues.filter((i) => i.severity === "error");
         if (errors.length) throw new ToolError(`plan rejected:\n${errors.map((i) => `- ${i.code}: ${i.message}`).join("\n")}`);
         // The approved hash must cover what runs, not only the prose (review Codex 2026-10-22): the tasks go into the file.
-        const doc = ctx.stores.writeDoc(who.project, feature, "plan", `${a.markdown.trimEnd()}\n\n## Tasks the plugin runs\n\n\`\`\`json\n${JSON.stringify(tasks, null, 2)}\n\`\`\`\n`);
-        appendAs(ctx, who, feature, { kind: "plan", data: { ...doc, tasks, issues } });
+        // Rev 5.26: the statuses are part of what is approved, so they go into the file, and the Supervisor's plan check reads them.
+        const gapLines = open.length ? gapStatusLines(open, statuses, (h) => tasks.find((t) => t.verifies.includes(h))?.id ?? null) : [];
+        const gapSection = gapLines.length ? `\n\n## Survey gaps (survey v${survey!.version})\n\n${gapLines.join("\n")}` : "";
+        const gapNote = gapLines.length ? `\nSurvey gaps and what this plan says about each:\n${gapLines.join("\n")}` : "";
+        const doc = ctx.stores.writeDoc(who.project, feature, "plan", `${a.markdown.trimEnd()}${gapSection}\n\n## Tasks the plugin runs\n\n\`\`\`json\n${JSON.stringify(tasks, null, 2)}\n\`\`\`\n`);
+        appendAs(ctx, who, feature, { kind: "plan", data: { ...doc, tasks, issues, ...(open.length ? { gaps: { survey: survey!.version, statuses } } : {}) } });
         const warnings = issues.map((i) => `- ${i.code}: ${i.message}`).join("\n");
         if (!ctx.config.flags.supervisorPlanApproval) {
           ctx.stores.feature(who.project, feature).append({ feature, kind: "plan_approved", by_role: "plugin", by_agent: null, data: { sha256: doc.sha256, auto: true } }, ctx.now());
@@ -529,10 +538,11 @@ export function decisionTools(ctx: Ctx): ToolDef[] {
           refreshDigest(ctx, who.project, feature);
           // Rev 5.18 (spec §6.3): the plan runs at once, but the Supervisor still hears about its size.
           const size = issues.find((i) => i.code === "size_over_estimate");
-          if (size) notify(ctx, supervisorAddress(who.project, feature), `Plan v${doc.version} for ${feature} was auto-approved (flags.supervisorPlanApproval is off) and is running.\nWarning:\n- size_over_estimate: ${size.message}\nAsk the Lead which task moves the outcome, and compare the plan's stores, jobs and contracts with the chosen option.`);
+          // Rev 5.26: the same message carries the gap statuses, so the Supervisor reads them in this mode too.
+          if (size || gapNote) notify(ctx, supervisorAddress(who.project, feature), `Plan v${doc.version} for ${feature} was auto-approved (flags.supervisorPlanApproval is off) and is running.${size ? `\nWarning:\n- size_over_estimate: ${size.message}\nAsk the Lead which task moves the outcome, and compare the plan's stores, jobs and contracts with the chosen option.` : ""}${gapNote ? `${gapNote}\nA status that does not hold goes back to the Lead with slp_send.` : ""}`);
           return `Plan v${doc.version} saved and auto-approved.${warnings ? `\nWarnings:\n${warnings}` : ""}`;
         }
-        routeFrom(ctx, who, supervisorAddress(who.project, feature), `Plan v${doc.version} for ${feature} (${doc.sha256}) is at ${doc.path}.${warnings ? `\nWarnings:\n${warnings}` : ""}\nApprove with slp_approve_plan or send it back.`);
+        routeFrom(ctx, who, supervisorAddress(who.project, feature), `Plan v${doc.version} for ${feature} (${doc.sha256}) is at ${doc.path}.${gapNote}${warnings ? `\nWarnings:\n${warnings}` : ""}\nApprove with slp_approve_plan or send it back.`);
         return `Plan v${doc.version} saved; waiting for the Supervisor.${warnings ? `\nWarnings:\n${warnings}` : ""}`;
       },
     }),

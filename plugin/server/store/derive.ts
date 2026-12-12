@@ -1,4 +1,4 @@
-import type { SurveyGap, SurveyOptionSummary } from "../survey";
+import type { GapStatus, SurveyGap, SurveyOptionSummary } from "../survey";
 import { UI_KINDS, type UiKind } from "../survey";
 import type { DesignDirection, DesignRound } from "../design";
 import type { SlpEvent } from "./events";
@@ -39,6 +39,8 @@ export interface FeatureState {
   surveySkipped: string | null;
   /** The option the human chose: chosen of the latest brief that has it (spec §5.3 rev 5.18). */
   chosen: { survey: number; option: string } | null;
+  /** Rev 5.26 (spec §6.3): the gap statuses of the latest plan and the survey version they answer; null when that plan carries none. */
+  planGaps: { survey: number; statuses: GapStatus[] } | null;
   premises: Map<string, PremiseState>; tasks: Map<string, TaskState>; challenges: Map<string, ChallengeState>;
   halted: boolean; waitingOnHuman: string[]; lastWatch: WatchResult | null;
   /** The full-suite commands of the latest approved spec (spec §5.3 rev 5.11). */
@@ -116,9 +118,14 @@ export function surveyPending(st: FeatureState, on: boolean): boolean {
   return on && !st.survey && st.surveySkipped === null && !st.spec;
 }
 
+/** The survey a spec and a plan answer to: the version of the chosen option, else the latest (rev 5.26, spec §5.3); null when the feature has none. */
+export function planSurvey(st: FeatureState): SurveyState | null {
+  return (st.chosen ? st.surveys.get(st.chosen.survey) : st.survey) ?? null;
+}
+
 /** Rev 5.25: the ui of the survey the human chose from, else of the latest survey; null when no survey states it (recorded before rev 5.25, or skipped). */
 export function uiOf(st: FeatureState): UiKind | null {
-  return (st.chosen ? st.surveys.get(st.chosen.survey) : st.survey)?.ui ?? null;
+  return planSurvey(st)?.ui ?? null;
 }
 
 /** Rev 5.25: the direction the human chose, with its round's folder; null when none is chosen or its round is not in the log. */
@@ -130,7 +137,7 @@ export function chosenDirection(st: FeatureState): (DesignDirection & { round: n
 }
 
 export function deriveFeature(slug: string, events: readonly SlpEvent[]): FeatureState {
-  const st: FeatureState = { slug, brief: null, spec: null, plan: null, survey: null, surveys: new Map(), surveySkipped: null, chosen: null, premises: new Map(), tasks: new Map(), challenges: new Map(), halted: false, waitingOnHuman: [], lastWatch: null, approvedVerify: null, approvedExamples: null, approvedSetup: null, baseBranch: null, baseWarning: null, pushedNotShipped: null, leadKickoff: null, repos: new Map(), repoVerify: new Map(), approvedRepos: null, approvedSpec: null, designs: new Map(), design: null, designChosen: null, designSkipped: null };
+  const st: FeatureState = { slug, brief: null, spec: null, plan: null, survey: null, surveys: new Map(), surveySkipped: null, chosen: null, planGaps: null, premises: new Map(), tasks: new Map(), challenges: new Map(), halted: false, waitingOnHuman: [], lastWatch: null, approvedVerify: null, approvedExamples: null, approvedSetup: null, baseBranch: null, baseWarning: null, pushedNotShipped: null, leadKickoff: null, repos: new Map(), repoVerify: new Map(), approvedRepos: null, approvedSpec: null, designs: new Map(), design: null, designChosen: null, designSkipped: null };
   let planTasks: PlanTask[] = [];
   const specPremises = new Map<string, string[]>(); // spec sha256 → Lead premises that version relies on
   const dropped = new Set<string>();
@@ -153,7 +160,11 @@ export function deriveFeature(slug: string, events: readonly SlpEvent[]): Featur
     switch (e.kind) {
       case "brief": case "spec": case "plan":
         st[e.kind] = { version: Number(e.data.version), sha256: String(e.data.sha256), path: String(e.data.path), seq: e.seq, ts: e.ts, approved: false, ...(e.kind === "spec" && Array.isArray(e.data.verify) ? { verify: e.data.verify as string[] } : {}), ...(e.kind === "spec" && typeof e.data.setup === "string" ? { setup: e.data.setup } : {}), ...(e.kind === "spec" && Array.isArray(e.data.examples) ? { examples: e.data.examples as string[] } : {}), ...(e.kind === "spec" && Array.isArray(e.data.repos) ? { repos: e.data.repos as SpecRepo[] } : {}) };
-        if (e.kind === "plan") planTasks = (e.data.tasks as PlanTask[] | undefined) ?? [];
+        if (e.kind === "plan") {
+          planTasks = (e.data.tasks as PlanTask[] | undefined) ?? [];
+          const g = e.data.gaps as { survey?: unknown; statuses?: unknown } | undefined;
+          st.planGaps = g && Array.isArray(g.statuses) ? { survey: Number(g.survey), statuses: g.statuses as GapStatus[] } : null;
+        }
         if (e.kind === "spec") specPremises.set(String(e.data.sha256), (e.data.premises as string[] | undefined) ?? []);
         // Rev 5.10: a brief lists every premise the record still holds; a pending one it created that a newer brief leaves out is dropped (spec §5.3).
         if (e.kind === "brief" && Array.isArray(e.data.premises)) {

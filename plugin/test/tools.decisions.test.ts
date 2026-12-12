@@ -1362,4 +1362,106 @@ describe("survey gaps, concerns and the plan (rev 5.26)", () => {
     expect(md).not.toContain("## Concerns");
     expect(toSupervisor(w, "Survey v1")[0]!.text).toMatch(/Concerns: the survey has no concerns field \(the Lead may predate rev 5\.26\): ask for the four lines \(security, scale, operations, data\) by slp_send; no new version needed\./);
   });
+  it("refuses a plan that leaves a survey gap without a status, names the gap, and writes nothing", async () => {
+    const w = world();
+    await specAfter(w);
+    const none = await w.call(w.lead, "slp_plan", { markdown: "# P", tasks: TASKS });
+    expect(none).toMatchObject({ isError: true, text: expect.stringMatching(/plan rejected:\n- gap_without_status: survey v1 left 2 gaps this plan gives no status: G1 "did not read HoursDaySheet internals"; G2 "did not run the migration on a copy of real data"/) });
+    const one = await w.call(w.lead, "slp_plan", { markdown: "# P", tasks: TASKS, gaps: [STATUSES[0], { gap: "G9", status: "closed", note: "not a gap of this survey" }] });
+    expect(one).toMatchObject({ isError: true, text: expect.stringMatching(/survey v1 left a gap this plan gives no status: G2 /) });
+    expect(planEvents(w)).toHaveLength(0);
+    expect(existsSync(join(w.ctx.stores.featureDir("demo", "cache"), "plan.v1.md"))).toBe(false);
+  });
+  it("saves a plan that gives every gap a status, prints the statuses in the plan file and sends them to the Supervisor", async () => {
+    const w = world();
+    await specAfter(w);
+    const r = await w.call(w.lead, "slp_plan", { markdown: "# P", tasks: TASKS, gaps: STATUSES });
+    expect(r.isError).toBeFalsy();
+    expect(r.text).not.toMatch(/gap_/);
+    const lines = "- G1 (carried by H1, which T1 verifies): did not read HoursDaySheet internals — T1 opens two tabs and saves both\n- G2 (accepted): did not run the migration on a copy of real data — only O1 migrates, and O2 is chosen";
+    const plan = planEvents(w).at(-1)!;
+    expect(plan.data.gaps).toEqual({ survey: 1, statuses: STATUSES });
+    expect(readFileSync(String(plan.data.path), "utf8")).toContain(`# P\n\n## Survey gaps (survey v1)\n\n${lines}\n\n## Tasks the plugin runs`);
+    expect(toSupervisor(w, "Plan v1")[0]!.text).toContain(`Survey gaps and what this plan says about each:\n${lines}\nApprove with slp_approve_plan`);
+    const st = deriveFeature("cache", w.events());
+    expect(st.planGaps).toEqual({ survey: 1, statuses: STATUSES });
+    expect((await w.call(w.sup, "slp_approve_plan", { feature: "cache", sha256: st.plan!.sha256 })).isError).toBeFalsy();
+  });
+  it("keeps the statuses of the last plan version, so a fix-round plan need not repeat them, and lets a new status replace an old one", async () => {
+    const w = world();
+    await specAfter(w);
+    await w.call(w.lead, "slp_plan", { markdown: "# P", tasks: TASKS, gaps: STATUSES });
+    const v2 = await w.call(w.lead, "slp_plan", { markdown: "# P v2", tasks: [...TASKS, { id: "T3", title: "fix", dependsOn: ["T2"], verifies: [], touchSet: [], verify: "true" }] });
+    expect(v2.isError).toBeFalsy();
+    expect(planEvents(w).at(-1)!.data.gaps).toEqual({ survey: 1, statuses: STATUSES });
+    const closed = { gap: "G2", status: "closed", note: "ran the migration on the copy: 0 rows change" };
+    expect((await w.call(w.lead, "slp_plan", { markdown: "# P v3", tasks: TASKS, gaps: [closed] })).isError).toBeFalsy();
+    expect(planEvents(w).at(-1)!.data.gaps).toEqual({ survey: 1, statuses: [STATUSES[0], closed] });
+    expect(readFileSync(String(planEvents(w).at(-1)!.data.path), "utf8")).toContain("- G2 (closed): did not run the migration on a copy of real data — ran the migration on the copy: 0 rows change");
+  });
+  it("does not carry statuses over to another survey version: its G1 is another gap", async () => {
+    const w = world();
+    await specAfter(w);
+    await w.call(w.lead, "slp_plan", { markdown: "# P", tasks: TASKS, gaps: STATUSES });
+    expect((await w.call(w.lead, "slp_survey", surveyArgs({ gaps: ["did not check the cron host"], concerns: CONCERNS }))).isError).toBeFalsy();
+    expect(await w.call(w.lead, "slp_plan", { markdown: "# P v2", tasks: TASKS })).toMatchObject({ isError: true, text: expect.stringMatching(/survey v2 left a gap this plan gives no status: G1 "did not check the cron host"/) });
+  });
+  it("warns, without refusing, when a carried gap has no task that verifies its H#", async () => {
+    const w = world();
+    await specAfter(w);
+    const r = await w.call(w.lead, "slp_plan", { markdown: "# P", tasks: [{ id: "T1", title: "build", dependsOn: [], verifies: [], touchSet: [], verify: "true" }], gaps: STATUSES });
+    expect(r.isError).toBeFalsy();
+    expect(r.text).toMatch(/Warnings:\n- gap_carried_unverified: G1 is carried but no task of this plan verifies H1/);
+    expect(toSupervisor(w, "Plan v1")[0]!.text).toMatch(/- G1 \(carried by H1\): [\s\S]*Warnings:\n- gap_carried_unverified/);
+  });
+  it("still refuses a gap without a status when plans auto-approve, and sends the Supervisor the statuses of the plan that runs (Review Focus 4)", async () => {
+    const w = world();
+    w.ctx.config.flags.supervisorPlanApproval = false;
+    await specAfter(w);
+    expect((await w.call(w.lead, "slp_plan", { markdown: "# P", tasks: TASKS })).text).toMatch(/gap_without_status/);
+    expect((await w.call(w.lead, "slp_plan", { markdown: "# P", tasks: TASKS, gaps: STATUSES })).text).toMatch(/Plan v1 saved and auto-approved/);
+    expect(deriveFeature("cache", w.events()).plan!.approved).toBe(true);
+    const told = toSupervisor(w, "auto-approved");
+    expect(told).toHaveLength(1);
+    expect(told[0]!.text).toMatch(/is running\.\nSurvey gaps and what this plan says about each:\n- G1 \(carried by H1, which T1 verifies\)[\s\S]*- G2 \(accepted\)[\s\S]*A status that does not hold goes back to the Lead with slp_send\.$/);
+    expect(told[0]!.text).not.toMatch(/size_over_estimate/);
+  });
+  it("asks an old survey's feature for nothing: a survey recorded before rev 5.26 has no gap ids (Review Focus 1)", async () => {
+    const w = world();
+    await specAfter(w, () => oldSurvey(w), { survey: 1, option: "O2" });
+    expect(deriveFeature("cache", w.events()).survey!.gaps).toBeNull();
+    const r = await w.call(w.lead, "slp_plan", { markdown: "# P", tasks: TASKS });
+    expect(r.isError).toBeFalsy();
+    expect(planEvents(w).at(-1)!.data).not.toHaveProperty("gaps");
+    expect(readFileSync(String(planEvents(w).at(-1)!.data.path), "utf8")).not.toContain("## Survey gaps");
+    expect(deriveFeature("cache", w.events()).planGaps).toBeNull();
+    // statuses sent anyway are dropped, not stored
+    expect((await w.call(w.lead, "slp_plan", { markdown: "# P v2", tasks: TASKS, gaps: STATUSES })).isError).toBeFalsy();
+    expect(planEvents(w).at(-1)!.data).not.toHaveProperty("gaps");
+  });
+  it("asks a Lead started before the reload for nothing: its survey has no concerns field, so its gaps have no ids (pre-flight I2)", async () => {
+    const w = world();
+    await specAfter(w, () => w.call(w.lead, "slp_survey", surveyArgs({ gaps: GAPS })));
+    expect(deriveFeature("cache", w.events()).survey!.gaps).toBeNull();
+    expect((await w.call(w.lead, "slp_plan", { markdown: "# P", tasks: TASKS })).isError).toBeFalsy();
+    expect(planEvents(w).at(-1)!.data).not.toHaveProperty("gaps");
+  });
+  it("follows the survey version of the chosen option, not the latest one (Review Focus 2)", async () => {
+    const old = world();
+    await specAfter(old, async () => { oldSurvey(old); await old.call(old.lead, "slp_survey", surveyArgs({ gaps: GAPS, concerns: CONCERNS })); }, { survey: 1, option: "O2" });
+    expect((await old.call(old.lead, "slp_plan", { markdown: "# P", tasks: TASKS })).isError).toBeFalsy(); // chosen v1 is the old survey
+    const latest = world();
+    await specAfter(latest, async () => { oldSurvey(latest); await latest.call(latest.lead, "slp_survey", surveyArgs({ gaps: GAPS, concerns: CONCERNS })); });
+    expect((await latest.call(latest.lead, "slp_plan", { markdown: "# P", tasks: TASKS })).text).toMatch(/survey v2 left 2 gaps/); // nothing chosen: the latest survey
+  });
+  it("asks for nothing without a survey, with a survey that has no gaps, or with flags.survey off", async () => {
+    for (const [survey, off] of [[null, false], [surveyArgs({ gaps: [], concerns: CONCERNS }), false], [surveyArgs({ gaps: GAPS, concerns: CONCERNS }), true]] as const) {
+      const w = world();
+      if (off) w.ctx.config.flags.survey = false;
+      await specAfter(w, () => (survey ? w.call(w.lead, "slp_survey", survey) : undefined));
+      const r = await w.call(w.lead, "slp_plan", { markdown: "# P", tasks: TASKS });
+      expect(r.isError).toBeFalsy();
+      expect(planEvents(w).at(-1)!.data).not.toHaveProperty("gaps");
+    }
+  });
 });

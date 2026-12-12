@@ -200,6 +200,19 @@ describe("sessionOpen (rev 5.10 F6)", () => {
     expect(sessionOpen({ ...base, agentId: "rev-1", provider: "slp-peer-review", reason: "refresh", env: {} }, d)?.env).toEqual({ CODEX_HOME });
     expect(sessionOpen({ ...base, agentId: "lead-1", provider: "slp-lead/claude-opus-5-5", reason: "resume", env: { KEEP: "1" } }, d)?.env).toMatchObject({ KEEP: "1", CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD: "1" });
   });
+  it("records the workspace a Supervisor's session opens in, also on a resume without the token, so slp_checkpoint can rotate it in place (read-vi-images 2026-12-12)", () => {
+    const { identities, d } = deps();
+    const sup = identities.mint({ role: "supervisor", project: "demo", feature: null, task: null, reviewCommit: null, parentAgentId: null });
+    sessionOpen({ ...base, workspaceId: "ws-wt", agentId: "sup-9", provider: "slp-supervisor", reason: "create", env: { SLP_TOKEN: sup.token } }, d);
+    expect(identities.byAgent("sup-9")?.workspaceId).toBe("ws-wt");
+    const old = identities.mint({ role: "supervisor", project: "demo", feature: null, task: null, reviewCommit: null, parentAgentId: null });
+    identities.bind(old.token, "sup-old");
+    sessionOpen({ ...base, workspaceId: "ws-old", agentId: "sup-old", provider: "slp-supervisor", reason: "resume", env: {} }, d);
+    expect(identities.byAgent("sup-old")?.workspaceId).toBe("ws-old");
+    const lead = identities.mint({ role: "lead", project: "demo", feature: "f", task: null, reviewCommit: null, parentAgentId: "sup-9" });
+    sessionOpen({ ...base, workspaceId: "ws-lead", agentId: "lead-9", provider: "slp-lead/claude-opus-5-5", reason: "create", env: { SLP_TOKEN: lead.token } }, d);
+    expect(identities.byAgent("lead-9")?.workspaceId).toBeNull(); // a Lead's workspace is recorded by createAgent, as before
+  });
   it("leaves a non-SLP session alone, and still restores env for a retired SLP agent (Review Focus)", () => {
     const { identities, d } = deps();
     expect(sessionOpen({ ...base, agentId: "x", provider: "codex/gpt-5.5", reason: "refresh", env: { A: "1" } }, d)).toBeUndefined();

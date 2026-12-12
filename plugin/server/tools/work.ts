@@ -929,8 +929,11 @@ export function workTools(ctx: Ctx): ToolDef[] {
         // A survey Lead that rotates before its survey hands on the survey kickoff too (review 2 F1).
         const st = stateOf(ctx, who.project, feature);
         const again = who.role === "lead" && st.leadKickoff === "survey" && surveyPending(st, ctx.config.flags.survey) && st.brief?.request && st.brief.goal ? `${surveyKickoff(feature, st.brief.request, st.brief.goal)}\n\n` : "";
-        const placement: Placement = who.role === "lead" ? { kind: "workspace", workspaceId: who.workspaceId! } : { kind: "dir", cwd: repoOf(ctx, who.project) };
-        const { agentId } = await createAgent(ctx, who.role, { project: who.project, feature, task: null, placement, parent: who.parentAgentId, title: who.role === "lead" ? `[Lead] ${feature}` : `[Supervisor] ${feature}`, prompt: `[SLP] You take over the ${who.role} role for feature ${feature} from a previous agent.\n\n${again}${body}\n\n## Current state\n${digest}` });
+        // A Supervisor goes back into its predecessor's workspace when one is recorded, so its tab stays where the human was (read-vi-images 2026-12-12).
+        const placement: Placement = who.workspaceId ? { kind: "workspace", workspaceId: who.workspaceId } : { kind: "dir", cwd: repoOf(ctx, who.project) };
+        // The old Supervisor is archived inside this call, before it can answer the human, who then saw no summary and asked the new one to hand over again.
+        const tellHuman = who.role === "supervisor" ? "Your first message to the human, in their language: say you replaced the previous Supervisor of this feature, that its tab is archived and that no other Supervisor is needed; then the checkpoint below in a few lines, with each question still waiting on the human and its options.\n\n" : "";
+        const { agentId } = await createAgent(ctx, who.role, { project: who.project, feature, task: null, placement, parent: who.parentAgentId, title: who.role === "lead" ? `[Lead] ${feature}` : `[Supervisor] ${feature}`, prompt: `[SLP] You take over the ${who.role} role for feature ${feature} from a previous agent.\n\n${tellHuman}${again}${body}\n\n## Current state\n${digest}` });
         ctx.identities.retire(who.tokenHash);
         if (who.agentId) await ctx.paseo().agents.ref(who.agentId).archive().catch(() => undefined);
         return `Started replacement agent ${agentId}. End your turn now.`;

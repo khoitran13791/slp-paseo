@@ -169,5 +169,8 @@ export function sessionOpen(req: SessionOpenRequest, deps: { identities: Identit
   bindSession(req, deps.identities);
   const role = roleOfProvider(req.provider);
   if (!role) return undefined;
+  // The Supervisor's workspace, so slp_checkpoint rotates it in place (read-vi-images 2026-12-12); createAgent records the other roles'.
+  const sup = role === "supervisor" && req.workspaceId ? deps.identities.byAgent(req.agentId) : null;
+  if (sup && sup.workspaceId !== req.workspaceId) deps.identities.place(sup.tokenHash, { worktree: sup.worktree, workspaceId: req.workspaceId, branch: sup.branch });
   return { ...req, env: { ...req.env, ...roleEnv(deps.setup().vendor[role], deps.codexHome, role) } };
 }

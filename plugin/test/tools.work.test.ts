@@ -1086,6 +1086,22 @@ describe("slp_checkpoint", () => {
     expect(r.ctx.identities.current("supervisor", "demo", "cache")?.agentId).toBe(fresh.id);
     expect(existsSync(join(r.ctx.stores.featureDir("demo", "cache"), "checkpoint-supervisor.md"))).toBe(true);
   });
+  it("rotates a Supervisor into the workspace its predecessor ran in, when one is recorded (read-vi-images 2026-12-12)", async () => {
+    const r = await withLeadAndPlan();
+    const ws = await r.paseo.workspaces.create({ source: { kind: "directory", path: r.repo }, title: "sulky-kiwi" });
+    r.ctx.identities.place(r.sup.tokenHash, { worktree: null, workspaceId: ws.id, branch: null });
+    expect((await r.call(r.sup, "slp_checkpoint", { summary: "waiting on T1", pending_human: [], promises: [] })).isError).toBeFalsy();
+    expect(r.paseo.created.at(-1)).toMatchObject({ workspaceId: ws.id, title: "[Supervisor] cache" });
+  });
+  it("tells a fresh Supervisor to open by telling the human it replaced the archived one, with the checkpoint; a fresh Lead is not told (read-vi-images 2026-12-12)", async () => {
+    const r = await withLeadAndPlan();
+    await r.call(r.sup, "slp_checkpoint", { summary: "waiting on T1", pending_human: ["video scope: A, B or C"], promises: [] });
+    const sup = String(r.paseo.created.at(-1)!.prompt);
+    expect(sup).toMatch(/Your first message to the human/);
+    expect(sup).toMatch(/tab is archived/);
+    await r.call(r.lead, "slp_checkpoint", { summary: "T1 next", pending_human: [], promises: [] });
+    expect(String(r.paseo.created.at(-1)!.prompt)).not.toMatch(/Your first message to the human/);
+  });
 });
 
 /** The ship package text once T1 and T2 are dropped by a ruling (acceptance passes on the plan's base). */

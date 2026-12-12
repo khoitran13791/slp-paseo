@@ -461,6 +461,8 @@ export function decisionTools(ctx: Ctx): ToolDef[] {
         const input = { directions: a.directions, handed: a.handed || who.role === "supervisor" };
         const problem = designProblem(input, who.worktree);
         if (problem) throw new ToolError(problem); // nothing is written
+        // Read from the sources just checked readable, before anything is written (final review I3); stored anyway, the Supervisor opens them first (pre-flight review I2).
+        const flags = designFlags(input, who.worktree);
         const saved = storeDesign(ctx.stores.featureDir(who.project, feature), input, who.worktree);
         const markdown = renderDesign(feature, { ...saved, handed: input.handed });
         writeFileSync(join(saved.dir, "round.md"), markdown, { mode: 0o600 });
@@ -471,7 +473,6 @@ export function decisionTools(ctx: Ctx): ToolDef[] {
           else if (ctx.identities.current("lead", who.project, feature)) routeFrom(ctx, who, leadAddress(who.project, feature), `The human handed in a design: round ${saved.round} in ${saved.dir} (round.md lists its files). Make no design round; the spec's "## Design" follows this design.`);
           return `Recorded the design the human handed in as round ${saved.round} (${saved.dir}). ${who.role === "lead" ? "The Supervisor records it as the chosen design." : `Now record it as the chosen design: ${record}.`} No design round is needed.`;
         }
-        const flags = designFlags(input, who.worktree); // stored anyway; the Supervisor opens them first (pre-flight review I2)
         routeFrom(ctx, who, supervisorAddress(who.project, feature), designRequest(feature, saved, markdown, flags));
         const pictures = saved.directions.reduce((n, d) => n + d.pictures.length, 0);
         const left = prototypeLeft(ctx, who, st);

@@ -1,4 +1,4 @@
-import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { releaseContracts, type Ctx } from "../server/context";
@@ -635,6 +635,19 @@ describe("slp_design (rev 5.25)", () => {
     expect(flagged.isError, flagged.text).toBeFalsy();
     expect(flagged.text).toMatch(/\nFlagged for the Supervisor:\n- direction 2: [^\n]*error\.png: does not look like a PNG/);
     expect(w.ctx.router.pending().some((p) => p.to.role === "supervisor" && /Open these files before you show the round[^\n]*\n- direction 2: [^\n]*error\.png: does not look like a PNG \(a failed screenshot\?\)/.test(p.text))).toBe(true);
+  });
+  it.skipIf(process.getuid?.() === 0)("refuses a picture file it cannot read, names it, and writes nothing (rev 5.25 final review I3)", async () => {
+    const w = world();
+    const before = w.events().length;
+    const bad = two(w);
+    const locked = pictureAt(w.home, "locked.png");
+    chmodSync(locked, 0o000);
+    bad.directions[1]!.pictures = [locked];
+    const r = await w.call(w.lead, "slp_design", bad);
+    expect(r).toMatchObject({ isError: true, text: expect.stringMatching(/^1 picture cannot be stored:\n- direction 2: [^\n]*locked\.png: cannot be read\nNothing was saved/) });
+    expect(w.events().length).toBe(before);
+    expect(existsSync(join(w.ctx.stores.featureDir("demo", "cache"), "design"))).toBe(false);
+    expect(w.ctx.router.pending().some((p) => p.text.includes("Design round"))).toBe(false);
   });
   it("records a design the human handed in, any file or a link, from the Supervisor or the Lead, and asks nobody to choose", async () => {
     const w = world();

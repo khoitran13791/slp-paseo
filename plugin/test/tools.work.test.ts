@@ -1581,6 +1581,17 @@ describe("the first screen (rev 5.25)", () => {
     expect(r.events().filter((e) => e.kind === "report").at(-1)!.data).not.toHaveProperty("pictures");
     expect(existsSync(join(r.ctx.stores.featureDir("demo", "cache"), "design"))).toBe(false);
   });
+  it.skipIf(process.getuid?.() === 0)("records a report whose picture cannot be read, and names it as not copied (rev 5.25 final review I3)", async () => {
+    const r = await withLeadAndPlan(VISIBLE, surveyed("existing"));
+    await r.call(r.lead, "slp_spawn", { role: "peer-impl", task: "T1", prompt: "x" });
+    const peer = r.ctx.identities.byAgent(r.paseo.created.at(-1)!.id)!;
+    const locked = pictureAt(r.home, "locked.png");
+    chmodSync(locked, 0o000);
+    const rep = await r.call(peer, "slp_report", { status: "done", message: "m", report: "r", pictures: [locked] });
+    expect(rep.isError, rep.text).toBeFalsy();
+    expect(rep.text).toMatch(/^Report recorded\. Not copied: [^\n]*locked\.png \(cannot be read\)\. End your turn now/);
+    expect(r.events().filter((e) => e.kind === "report").at(-1)!.data).not.toHaveProperty("pictures");
+  });
   it("skips a blank picture path without naming it, and never refuses a report for it (rev 5.25 final review M5)", async () => {
     const r = await withLeadAndPlan(VISIBLE, surveyed("existing"));
     await r.call(r.lead, "slp_spawn", { role: "peer-impl", task: "T1", prompt: "x" });

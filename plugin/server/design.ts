@@ -39,10 +39,15 @@ function firstBytes(path: string, n = 12): Buffer {
   try { const b = Buffer.alloc(n); return b.subarray(0, readSync(fd, b, 0, n, 0)); } finally { closeSync(fd); }
 }
 
-/** Why `path` cannot be copied, or null. The only reason slp_design refuses a picture (pre-flight review I2). */
+/** Why `path` cannot be copied, or null. The only reason slp_design refuses a picture (pre-flight review I2). Never throws (final review I3). */
 export function fileProblem(path: string): string | null {
   if (!existsSync(path)) return "no such file";
-  if (!statSync(path).isFile()) return "not a file";
+  try {
+    if (!statSync(path).isFile()) return "not a file";
+    closeSync(openSync(path, "r"));
+  } catch {
+    return "cannot be read";
+  }
   return null;
 }
 
@@ -166,7 +171,9 @@ export function firstScreenTask(st: FeatureState): string | null {
  * unchecked, and nothing here refuses a report.
  */
 export function storeTaskPictures(featureDir: string, task: string, pictures: readonly string[], cwd: string | null): { dir: string | null; stored: string[]; skipped: string[] } {
-  const checked = pictures.map((given) => { const file = resolve(cwd ?? "/", expandHome(given)); return { given, file, why: fileProblem(file) ?? pictureFlag(file) }; });
+  // A file read that fails is a named skip, never a throw: slp_report must not fail because of its pictures (final review I3).
+  const checkOf = (file: string): string | null => { try { return fileProblem(file) ?? pictureFlag(file); } catch { return "cannot be read"; } };
+  const checked = pictures.map((given) => { const file = resolve(cwd ?? "/", expandHome(given)); return { given, file, why: checkOf(file) }; });
   const good = checked.filter((c) => c.why === null);
   const skipped = checked.filter((c) => c.why !== null).map((c) => `${c.given} (${c.why})`);
   if (!good.length) return { dir: null, stored: [], skipped };
@@ -175,7 +182,10 @@ export function storeTaskPictures(featureDir: string, task: string, pictures: re
   while (existsSync(join(root, `${task}-${n}`))) n += 1;
   const dir = join(root, `${task}-${n}`);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
-  const stored = good.map((c, i) => { const dest = join(dir, `${i + 1}${extname(c.file).toLowerCase()}`); copyFileSync(c.file, dest); return dest; });
+  const stored = good.flatMap((c, i) => {
+    const dest = join(dir, `${i + 1}${extname(c.file).toLowerCase()}`);
+    try { copyFileSync(c.file, dest); return [dest]; } catch { skipped.push(`${c.given} (cannot be copied)`); return []; }
+  });
   return { dir, stored, skipped };
 }
 

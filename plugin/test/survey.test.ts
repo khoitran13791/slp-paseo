@@ -112,6 +112,8 @@ describe("survey ui (rev 5.25)", () => {
     expect(uiNote("new")).toMatch(/^ UI: the survey says "new"[\s\S]*ask the Lead for a design round[\s\S]*slp_design \{handed: true\}/);
     expect(uiNote("existing")).toMatch(/^ UI: the survey says "existing"[\s\S]*no design round[\s\S]*screenshot/);
     expect(uiNote("none")).toMatch(/^ UI: the survey says "none"/);
-    expect(uiNote(undefined)).toMatch(/^ UI: the survey states no ui\. If the request shows a person anything, send it back for a version with ui/);
+    // A Lead started before rev 5.25 cannot send ui: never a new survey version (rev 5.25 final review I1).
+    expect(uiNote(undefined)).toBe(" UI: the survey states no ui (the Lead may predate rev 5.25). If the request shows a person a new screen, ask the Lead for a design round before the spec by slp_send; no new survey version is needed. Otherwise go on: no design step is owed.");
+    expect(uiNote(undefined)).not.toMatch(/send it back/);
   });
 });

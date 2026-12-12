@@ -585,7 +585,7 @@ describe("slp_survey ui (rev 5.25)", () => {
       expect(w.ctx.router.pending().some((p) => p.to.role === "supervisor" && re.test(p.text) && p.text.includes(`UI: ${ui} — the basis`))).toBe(true);
     }
   });
-  it("records a survey without ui (a Lead started before the reload) and tells the Supervisor to send it back if the request shows a person anything (Review Focus 1)", async () => {
+  it("records a survey without ui (a Lead started before the reload) and asks for no new survey version: a design round by slp_send if the request shows a new screen (Review Focus 1, final review I1)", async () => {
     const w = world();
     await w.call(w.sup, "slp_brief", { feature: "cache", title: "C", markdown: "# B", premises: [] });
     const args = surveyArgs();
@@ -594,7 +594,10 @@ describe("slp_survey ui (rev 5.25)", () => {
     expect(r.isError, r.text).toBeFalsy();
     expect(w.events().filter((e) => e.kind === "survey").at(-1)!.data).not.toHaveProperty("ui");
     expect(deriveFeature("cache", w.events()).survey!.ui).toBeNull();
-    expect(w.ctx.router.pending().some((p) => p.to.role === "supervisor" && /UI: the survey states no ui\. If the request shows a person anything, send it back/.test(p.text))).toBe(true);
+    const toSup = w.ctx.router.pending().filter((p) => p.to.role === "supervisor" && p.text.includes("Survey v1")).map((p) => p.text);
+    expect(toSup).toHaveLength(1);
+    expect(toSup[0]).toMatch(/UI: the survey states no ui \(the Lead may predate rev 5\.25\)\. If the request shows a person a new screen, ask the Lead for a design round before the spec by slp_send; no new survey version is needed\./);
+    expect(toSup[0]).not.toMatch(/send it back for a version with ui/);
   });
 });
 

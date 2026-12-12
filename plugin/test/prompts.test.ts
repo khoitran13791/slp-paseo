@@ -496,7 +496,6 @@ describe("rev 5.25 prompts: the design step", () => {
     const p = promptFor(ident("supervisor"), {});
     expect(p).toContain("## Design step for a feature with UI (rev 5.25)");
     expect(p).toMatch(/"existing" names the screens or patterns with paths/);
-    expect(p).toMatch(/A survey without ui \(one from before rev 5\.25, or a skipped survey\) owes no design step; if the change shows a new screen, ask the Lead for a design round anyway/);
     expect(p).toMatch(/ask the Lead for a design round \(slp_send\)/);
     expect(p).toMatch(/ask one question: which direction\. Nothing else goes in that message/);
     expect(p).toMatch(/slp_brief with design: \{round, direction\}[^\n]*a decision D# with source "human"/);
@@ -508,6 +507,10 @@ describe("rev 5.25 prompts: the design step", () => {
     expect(p).toMatch(/changes something the human decided: take it to the human, unless they just picked that direction themself/);
     expect(p).toMatch(/visible_late warning[^\n]*never blocks the plan/);
     expect(p).toMatch(/Pass them on to the human as information[^\n]*ask nothing/);
+  });
+  it("Supervisor and Lead: a design round for a survey without ui only while no spec version is approved, so one rotated in mid-build starts none (rev 5.25 final review I1)", () => {
+    expect(promptFor(ident("supervisor"), {})).toContain("A survey without ui (one from before rev 5.25, or a skipped survey) owes no design step; while no spec version is approved, if the change shows a new screen, ask the Lead for a design round anyway.");
+    expect(promptFor(ident("lead"), {})).toContain("(while no spec version is approved, it may also ask for one when no survey stated ui)");
   });
   it("Supervisor: flags.survey off has no design step", () => {
     expect(promptFor(ident("supervisor"), { survey: false })).not.toMatch(/slp_design|Design step|visible_late/);

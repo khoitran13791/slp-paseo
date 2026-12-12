@@ -262,7 +262,7 @@ A feature that shows you something new gets a design step before the spec, so yo
 - The spec then has a `## Design` section: the chosen direction, the screens, what is fixed and what is free. QA compares the real screens with the pictures before ship.
 - `existing`: no round. You get a screenshot of the first task that shows something, as information; nothing waits on you.
 - You can say "skip the design step" at any time; the Supervisor records it and goes on, and nobody asks again.
-- Features that were already running when this revision was loaded run as before: no design step is asked of them.
+- Features that were already running when this revision was loaded are never sent back or refused for it, and once a spec version is approved no design step is asked of them. A survey from a Lead started before the reload states no `ui` and is recorded as it is; only if the request shows a new screen and no spec is approved yet does the Supervisor ask that Lead for a design round.
 
 ## Final review (rev 5.19)
 

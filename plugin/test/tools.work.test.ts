@@ -387,12 +387,15 @@ describe("slp_spawn", () => {
     await r.ctx.router.flush();
     expect(r.paseo.sent.filter((s) => s.agentId === "peer-next")).toEqual([]);
   });
-  it("refuses Peers once a newer spec waits for the human's approval", async () => {
+  it("refuses Peers once a newer spec waits for an approval, and spawns again once the Supervisor approved it as amended (rev 5.24)", async () => {
     const r = await withLeadAndPlan();
     expect((await r.call(r.lead, "slp_spec", specArgs("# Spec v2\n## Decisions added by the Lead\nNone."))).isError).toBeFalsy();
-    expect((await r.call(r.lead, "slp_spawn", { role: "peer-impl", task: "T1", prompt: "x" })).text).toMatch(/the spec is not approved by the human yet/);
-    expect((await r.call(r.lead, "slp_spawn", { role: "peer-review", task: "T1", prompt: "x" })).text).toMatch(/the spec is not approved by the human yet/);
+    expect((await r.call(r.lead, "slp_spawn", { role: "peer-impl", task: "T1", prompt: "x" })).text).toMatch(/the spec is not approved yet: v2 waits for the Supervisor/);
+    expect((await r.call(r.lead, "slp_spawn", { role: "peer-review", task: "T1", prompt: "x" })).text).toMatch(/the spec is not approved yet: v2 waits for the Supervisor/);
     expect(r.paseo.created).toHaveLength(1); // the Lead only
+    expect((await r.call(r.sup, "slp_approve_spec", { feature: "cache", version: 2, changes: "wording of the summary" })).isError).toBeFalsy();
+    expect((await r.call(r.lead, "slp_spawn", { role: "peer-impl", task: "T1", prompt: "x" })).isError).toBeFalsy();
+    expect(r.paseo.created).toHaveLength(2);
   });
   it("returns the task and retires the Peer when the base branch cannot be merged in for merge_base", async () => {
     const r = await withLeadAndPlan();
@@ -465,11 +468,14 @@ describe("report → review → accept", () => {
     await r.call(r.lead, "slp_plan", { markdown: "# Plan v2", tasks: TASKS });
     expect((await r.call(r.lead, "slp_accept", { task: "T1" })).text).toMatch(/plan v2 is waiting for approval/);
   });
-  it("does not accept while a newer spec waits for the human's approval", async () => {
-    const r = await reported();
-    await processReportFor(r.ctx, r.peer);
+  it("does not accept while a newer spec waits for an approval, and accepts once the Supervisor approved it as amended (rev 5.24)", async () => {
+    const r = await withReviewer();
+    await r.call(r.rev, "slp_review", { commit: r.commit, verdict: "pass", findings: [] });
+    finalizeReview(r.ctx, r.rev);
     await r.call(r.lead, "slp_spec", specArgs("# Spec v2\n## Decisions added by the Lead\nNone."));
-    expect((await r.call(r.lead, "slp_accept", { task: "T1" })).text).toMatch(/the spec is not approved by the human yet/);
+    expect((await r.call(r.lead, "slp_accept", { task: "T1" })).text).toMatch(/the spec is not approved yet: v2 waits for the Supervisor/);
+    expect((await r.call(r.sup, "slp_approve_spec", { feature: "cache", version: 2, changes: "wording of the summary" })).isError).toBeFalsy();
+    expect((await r.call(r.lead, "slp_accept", { task: "T1" })).text).toMatch(/T1 accepted and merged/);
   });
   it("runs network git in the project checkout, so a relative sshCommand cannot run a Peer's script", async () => {
     const r = await withLeadAndPlan();

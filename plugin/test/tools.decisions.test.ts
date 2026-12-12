@@ -910,3 +910,70 @@ describe("the Supervisor decides spec-level challenges (rev 5.24)", () => {
     expect(w.events().find((e) => e.kind === "challenge_resolved")!.data).toEqual({ outcome: "accepted", reason: "reproduced" });
   });
 });
+
+describe("the Supervisor approves an amended spec version (rev 5.24)", () => {
+  const CH = { claim: "c", evidence: "evidence text here", impact: "T4", smallest_correction: "s" };
+  const SPEC = (n: number) => specArgs(`# Spec v${n}\n## Decisions added by the Lead\nNone.`);
+  const PLAN = { markdown: "# Plan", tasks: [{ id: "T1", title: "t", dependsOn: [], verifies: [], touchSet: ["a.ts"], verify: "true" }] };
+  async function v1Approved(w: ReturnType<typeof world>) {
+    await w.call(w.lead, "slp_spec", SPEC(1));
+    await w.human(w.sup, "duyệt");
+    await w.call(w.sup, "slp_human_decision", { feature: "cache", decides: "approve_spec", quote: "duyệt" });
+  }
+  const last = (w: ReturnType<typeof world>, role: string) => w.ctx.router.pending().filter((p) => p.to.role === role).at(-1)!.text;
+  it("refuses a spec the human has never approved, however many versions it has", async () => {
+    const w = world();
+    expect(await w.call(w.sup, "slp_approve_spec", { feature: "cache", version: 1, changes: "wording" })).toMatchObject({ isError: true, text: "no spec to approve" });
+    await w.call(w.lead, "slp_spec", SPEC(1));
+    await w.call(w.lead, "slp_spec", SPEC(2));
+    expect(last(w, "supervisor")).toMatch(/Spec v2 for cache is ready[\s\S]*walk the human through it in their language[\s\S]*then ask them to approve the spec\./);
+    expect(await w.call(w.sup, "slp_approve_spec", { feature: "cache", version: 2, changes: "wording" })).toMatchObject({ isError: true, text: expect.stringMatching(/spec v2 is the first version to be approved, and that approval is the human's[\s\S]*slp_human_decision/) });
+    expect((await w.call(w.lead, "slp_approve_spec", { version: 2, changes: "wording" })).isError).toBe(true);
+    expect(w.events().some((e) => e.kind === "spec_approved")).toBe(false);
+    expect((await w.call(w.lead, "slp_plan", PLAN)).text).toMatch(/the spec is not approved yet: v2 waits for the human$/);
+    expect(decisionTools(w.ctx).find((t) => t.name === "slp_approve_spec")!.description).toContain(`Their side: ${LINE_A}.`);
+  });
+  it("refuses a halted feature, as slp_approve_plan does", async () => {
+    const w = world();
+    await v1Approved(w);
+    await w.call(w.lead, "slp_spec", SPEC(2));
+    w.ctx.stores.feature("demo", "cache").append({ feature: "cache", kind: "human_decision", by_role: "supervisor", by_agent: "sup-1", data: { decides: "change_goal", target: "", quote: "đổi hướng" } });
+    expect(await w.call(w.sup, "slp_approve_spec", { feature: "cache", version: 2, changes: "wording" })).toMatchObject({ isError: true, text: expect.stringMatching(/feature cache is halted/) });
+    expect(w.events().some((e) => e.kind === "spec_approved")).toBe(false);
+  });
+  it("approves a later version that only carries its amendments, so the plan is not held, and records its statement", async () => {
+    const w = world();
+    await v1Approved(w);
+    await w.call(w.lead, "slp_challenge", { target: "contract:auth-api", ...CH });
+    await w.call(w.sup, "slp_resolve", { feature: "cache", challenge: "C1", outcome: "accepted", reason: "the field is called token in what T2 shipped" });
+    const v1 = deriveFeature("cache", w.events()).spec!.path;
+    expect((await w.call(w.lead, "slp_spec", specArgs("# Spec v2\n## Decisions added by the Lead\n- D1 the field is token", { premises: [{ kind: "decision", title: "the field is token" }] }))).text).toMatch(/^Saved spec v2 \(examples E1\)\. The Supervisor approves it itself when it only carries its amendments, otherwise the human does/);
+    expect(last(w, "supervisor")).toMatch(/Spec v2 for cache is ready[\s\S]*against spec v1, the last approved version[\s\S]*approve it yourself now with slp_approve_spec \{version, changes, amendments\}[\s\S]*Otherwise walk the human through what changed/);
+    expect(last(w, "supervisor")).toContain(`the last approved version (${v1})`);
+    expect(last(w, "supervisor")).toContain(`nothing in it touches the human's side (${LINE_A})`);
+    expect((await w.call(w.lead, "slp_plan", PLAN)).text).toMatch(/the spec is not approved yet: v2 waits for the Supervisor \(slp_approve_spec, when it only carries its amendments\) or for the human/);
+    expect(await w.call(w.sup, "slp_approve_spec", { feature: "cache", version: 1, changes: "wording" })).toMatchObject({ isError: true, text: expect.stringMatching(/you named spec v1, but the latest is v2/) });
+    const out = await w.call(w.sup, "slp_approve_spec", { feature: "cache", version: 2, changes: "contract auth-api: the field is token, as T2 shipped", amendments: ["C1", "C9", "contract 3"] });
+    expect(out.isError).toBeFalsy();
+    expect(out.text).toMatch(/^Approved spec v2 \([0-9a-f]{12}\) as amended \(challenges C1\)\. It puts D1 in force\.[\s\S]*Left out of amendments: C9, contract 3 \(not a spec-level challenge you accepted/);
+    const st = deriveFeature("cache", w.events());
+    expect(w.events().find((e) => e.kind === "spec_approved")!.data).toEqual({ sha256: st.spec!.sha256, version: 2, changes: "contract auth-api: the field is token, as T2 shipped", amendments: ["C1"], activated: ["D1"] });
+    expect(st.approvedSpec).toEqual({ version: 2, by: "supervisor", path: st.spec!.path });
+    expect(st.premises.get("D1")).toMatchObject({ status: "active", source: "lead" });
+    expect(last(w, "lead")).toMatch(/The Supervisor approved spec v2 as amended: contract auth-api: the field is token, as T2 shipped\. Carry on/);
+    expect((await w.call(w.lead, "slp_plan", PLAN)).isError).toBeFalsy();
+    expect((await w.call(w.sup, "slp_approve_spec", { feature: "cache", version: 2, changes: "again" })).text).toBe("Spec v2 is already approved; nothing to do.");
+    expect(w.events().filter((e) => e.kind === "spec_approved")).toHaveLength(1);
+    expect(w.events().filter((e) => e.kind === "human_decision")).toHaveLength(1);
+  });
+  it("leaves a later version with a change from the human's side to the human, whose approval works as before", async () => {
+    const w = world();
+    await v1Approved(w);
+    await w.call(w.lead, "slp_spec", SPEC(2));
+    await w.human(w.sup, "duyệt v2");
+    expect((await w.call(w.sup, "slp_human_decision", { feature: "cache", decides: "approve_spec", quote: "duyệt v2" })).isError).toBeFalsy();
+    expect(deriveFeature("cache", w.events()).approvedSpec).toMatchObject({ version: 2, by: "human" });
+    expect(w.events().some((e) => e.kind === "spec_approved")).toBe(false);
+    expect((await w.call(w.lead, "slp_plan", PLAN)).isError).toBeFalsy();
+  });
+});

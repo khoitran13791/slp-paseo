@@ -19,7 +19,7 @@ import { findHumanQuote, messageUsed, verifyShipApproval } from "../quote";
 import { agreedFixesForBrief, countedTaskReviews, outsideSpecBlocker, outsideSpecLines, settledForBrief } from "../outsideSpec";
 import { sectionOf } from "../specSections";
 import { missingProfileError, missingProviderError, normalizeModel, providerString, type Role } from "../roles";
-import { acceptanceBlockers, deriveFeature, evidencePassed, fullSuiteCommand, surveyPending, taskDef, type FeatureState } from "../store/derive";
+import { acceptanceBlockers, deriveFeature, evidencePassed, fullSuiteCommand, specBlocker, surveyPending, taskDef, type FeatureState } from "../store/derive";
 import { defineTool, ToolError } from "./define";
 import { headsOf } from "./repoWork";
 
@@ -559,7 +559,8 @@ export function workTools(ctx: Ctx): ToolDef[] {
         }
         if (who.role !== "lead") throw new ToolError("only the Lead spawns Peers");
         if (!st.plan?.approved) throw new ToolError("the plan is not approved yet");
-        if (!st.spec?.approved) throw new ToolError("the spec is not approved by the human yet");
+        const held = specBlocker(st);
+        if (held) throw new ToolError(held);
         if (a.final) {
           if (a.role !== "peer-review") throw new ToolError('final is for role "peer-review": the final review of the whole feature');
           if (a.task) throw new ToolError("a final review covers the whole feature; drop task");
@@ -670,7 +671,8 @@ export function workTools(ctx: Ctx): ToolDef[] {
         if (!t || !t.lastCommit || !t.branch) throw new ToolError(`${a.task} has no commit`);
         if (st.halted) throw new ToolError(`${who.feature} is halted: the human changed the goal`);
         if (!st.plan?.approved) throw new ToolError(`plan v${st.plan?.version ?? "?"} is waiting for approval; accept after it is approved`);
-        if (!st.spec?.approved) throw new ToolError("the spec is not approved by the human yet");
+        const held = specBlocker(st);
+        if (held) throw new ToolError(held);
         if (t.status !== "reported") throw new ToolError(`${a.task} is ${t.status}; only a reported task can be accepted`);
         if (ctx.config.flags.evidenceCheck && !t.evidenceOk) throw new ToolError(`${a.task} has no green evidence on ${t.lastCommit.slice(0, 7)}`);
         if (t.reviewFails.length) throw new ToolError(`${a.task} has no clean review on ${t.lastCommit.slice(0, 7)}: ${t.reviewFails.map((f) => `reviewer ${f.agentId} still has a failing review (${f.blocking} blocking)`).join("; ")}. A later pass by another reviewer does not cancel it. Have the Peer fix it and review again, have that reviewer review again, or, if you overrule it, record slp_rule with dismiss_review: ["${a.task}"] and your reason (it shows in the ship package).`);

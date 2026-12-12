@@ -10,8 +10,8 @@ import { optionSummaries, renderSurvey, SurveyInput, surveyProblem } from "../su
 import { exampleIds, sectionOf, subsectionOf } from "../specSections";
 import { edgeAllowed, type Address } from "../router";
 import type { Role } from "../roles";
-import { chosenOption, deriveFeature, surveyPending, taskDef, type ChallengeState, type FeatureState, type PlanTask, type PremiseState, type SurveyState } from "../store/derive";
-import { LINE_A } from "../decidedAlone";
+import { chosenOption, deriveFeature, specBlocker, surveyPending, taskDef, type ChallengeState, type FeatureState, type PlanTask, type PremiseState, type SurveyState } from "../store/derive";
+import { LINE_A, supervisorAccepted } from "../decidedAlone";
 import { defineTool, ToolError } from "./define";
 import { checkRepo, headsOf, joinRepo } from "./repoWork";
 import { qualify } from "../touch";
@@ -317,6 +317,7 @@ export function decisionTools(ctx: Ctx): ToolDef[] {
         }
         const before = deriveFeature(feature, ctx.stores.feature(who.project, feature).all());
         if (before.halted) throw new ToolError(haltedMessage(feature));
+        const last = before.approvedSpec; // rev 5.24: a version after an approved one may be the Supervisor's to approve
         if (!/^##\s+Decisions added by the Lead\b/m.test(a.markdown)) throw new ToolError('the spec needs a "## Decisions added by the Lead" section listing every decision that is not in the brainstorm record (write "None." if there are none)');
         // Rev 5.21 (spec §6.9): check the extra repos before anything is written.
         const regs = a.repos.map((r) => checkRepo(ctx, who.project, feature, r.repo));
@@ -337,8 +338,42 @@ export function decisionTools(ctx: Ctx): ToolDef[] {
         const carried = [...before.premises.values()].filter((p) => p.status === "proposed" && new RegExp(`\\b${p.id}\\b`).test(a.markdown)).map((p) => p.id);
         appendAs(ctx, who, feature, { kind: "spec", data: { ...doc, premises: [...carried, ...ids], verify: a.verify, examples, ...(a.setup ? { setup: a.setup } : {}), ...(names.length ? { repos: a.repos.map((r, i) => ({ repo: names[i]!, verify: r.verify, ...(r.setup ? { setup: r.setup } : {}) })) } : {}) } });
         const repoNote = names.length ? ` Repos: ${a.repos.map((r, i) => `${names[i]} — verify ${r.verify.map((c) => `\`${c}\``).join("; ")}${r.setup ? `, setup \`${r.setup}\`` : ""}`).join("; ")} (ship order: ${[who.project, ...names].join(", ")}).${sectionOf(a.markdown, "Repos") === null ? ' Warning: the spec has no "## Repos" section; ask the Lead for one (one line per repo: name, main checkout, role; the merge order if it matters).' : ""}` : "";
-        routeFrom(ctx, who, supervisorAddress(who.project, feature), `Spec v${doc.version} for ${feature} is ready at ${doc.path}${ids.length ? ` (new premises ${ids.join(", ")}, active once the human approves)` : ""}. The verify command(s) it recorded, which ship runs: ${a.verify.map((c) => `\`${c}\``).join("; ")}.${a.setup ? ` The setup command, which the plugin runs in every new Peer, reviewer and QA worktree and before the ship verify: \`${a.setup}\`.` : ""}${repoNote} Check it against the brainstorm record, walk the human through it in their language (what it does, its \"## Examples\" table (${examples.join(", ")}), translated as it is, not a table of your own: QA runs exactly these rows, the Lead's added decisions, the verify command and its baseline, what makes it fail when no test runs, the setup command (if any), the path), then ask them to approve the spec.${before.baseWarning ? `\nBase warning: ${before.baseWarning} Tell the human.` : ""}`);
-        return `Saved spec v${doc.version} (examples ${examples.join(", ")}). Wait for the human's approval before planning.`;
+        routeFrom(ctx, who, supervisorAddress(who.project, feature), `Spec v${doc.version} for ${feature} is ready at ${doc.path}${ids.length ? ` (new premises ${ids.join(", ")}, active once this version is approved)` : ""}. The verify command(s) it recorded, which ship runs: ${a.verify.map((c) => `\`${c}\``).join("; ")}.${a.setup ? ` The setup command, which the plugin runs in every new Peer, reviewer and QA worktree and before the ship verify: \`${a.setup}\`.` : ""}${repoNote} ${last === null
+          ? `Check it against the brainstorm record, walk the human through it in their language (what it does, its \"## Examples\" table (${examples.join(", ")}), translated as it is, not a table of your own: QA runs exactly these rows, the Lead's added decisions, the verify command and its baseline, what makes it fail when no test runs, the setup command (if any), the path), then ask them to approve the spec.`
+          : `Check it against the brainstorm record and against spec v${last.version}, the last approved version (${last.path}). If every change is an amendment on your side (wording, a technical detail, a correction to match what was run or what was accepted) and nothing in it touches the human's side (${LINE_A}), approve it yourself now with slp_approve_spec {version, changes, amendments}: plan, spawns and accepts wait for it. Otherwise walk the human through what changed, in their language (the changed \"## Examples\" rows as they are (${examples.join(", ")}), the Lead's added decisions, the verify and setup commands if they changed, the path), and ask them to approve it.`}${before.baseWarning ? `\nBase warning: ${before.baseWarning} Tell the human.` : ""}`);
+        return last === null
+          ? `Saved spec v${doc.version} (examples ${examples.join(", ")}). Wait for the human's approval before planning.`
+          : `Saved spec v${doc.version} (examples ${examples.join(", ")}). The Supervisor approves it itself when it only carries its amendments, otherwise the human does; the plan, spawns and accepts wait for that approval.`;
+      },
+    }),
+    defineTool({
+      name: "slp_approve_spec", description: `Approve the latest spec version yourself (rev 5.24), when every change in it is an amendment on your side: wording, a technical detail, a correction to match what was run or what was accepted. version: the version you checked. changes: one line saying what changed against the last approved version. amendments: the ids of the challenges you accepted (slp_resolve) that this version carries. The human approves the first version, and any version with a change from their side, through slp_human_decision. Their side: ${LINE_A}. The ship package prints your statement and the premises your approval puts in force.`,
+      roles: ["supervisor"],
+      input: z.object({ feature: SLUG.optional(), version: z.number().int().positive(), changes: z.string().trim().min(1), amendments: z.array(z.string().trim().min(1)).default([]) }),
+      run(who, a) {
+        const feature = requireFeature(who, a.feature);
+        const events = ctx.stores.feature(who.project, feature).all();
+        const st = deriveFeature(feature, events);
+        if (st.halted) throw new ToolError(haltedMessage(feature));
+        if (!st.spec) throw new ToolError("no spec to approve");
+        // The version you checked, as slp_approve_plan takes the sha: a newer version may have arrived since (rev 5.14, H-1, was this hazard at the human's gate).
+        if (a.version !== st.spec.version) throw new ToolError(`you named spec v${a.version}, but the latest is v${st.spec.version}: check that version, then approve it or take it to the human`);
+        if (st.spec.approved) return `Spec v${st.spec.version} is already approved; nothing to do.`;
+        // The gate this tool keeps (line A): the first approval of the spec is the human's.
+        if (!st.approvedSpec) throw new ToolError(`spec v${st.spec.version} is the first version to be approved, and that approval is the human's: walk them through it and record their answer with slp_human_decision {decides: "approve_spec"}. You approve only a later version whose changes are all your amendments`);
+        // Not a refusal: an id that is not a challenge you accepted is left out of the record, and the result says so.
+        const accepted = new Set(supervisorAccepted(events));
+        const named = [...new Set(a.amendments)];
+        const known = named.filter((id) => accepted.has(id));
+        const unknown = named.filter((id) => !accepted.has(id));
+        const v = st.spec.version;
+        // The premises this approval puts in force: the human sees no walkthrough of this version, so the ship package names them.
+        const sha = st.spec.sha256;
+        const listed = ([...events].reverse().find((e) => e.kind === "spec" && e.data.sha256 === sha)?.data.premises as string[] | undefined) ?? [];
+        const activated = listed.filter((id) => st.premises.get(id)?.status === "proposed");
+        appendAs(ctx, who, feature, { kind: "spec_approved", data: { sha256: sha, version: v, changes: a.changes, amendments: known, activated } });
+        routeFrom(ctx, who, leadAddress(who.project, feature), `The Supervisor approved spec v${v} as amended: ${a.changes}. Carry on; write a new plan version only if the amendment changes a task.`);
+        return `Approved spec v${v} (${st.spec.sha256.slice(0, 12)}) as amended${known.length ? ` (challenges ${known.join(", ")})` : ""}.${activated.length ? ` It puts ${activated.join(", ")} in force.` : ""} The ship package lists it under "Decided without you".${unknown.length ? ` Left out of amendments: ${unknown.join(", ")} (not a spec-level challenge you accepted with slp_resolve; a contract of the spec is also written C#: name it in changes instead).` : ""}`;
       },
     }),
     defineTool({
@@ -367,7 +402,8 @@ export function decisionTools(ctx: Ctx): ToolDef[] {
         const feature = who.feature!;
         const st = deriveFeature(feature, ctx.stores.feature(who.project, feature).all());
         if (st.halted) throw new ToolError(haltedMessage(feature));
-        if (!st.spec?.approved) throw new ToolError("the spec is not approved by the human yet");
+        const held = specBlocker(st);
+        if (held) throw new ToolError(held);
         const tasks = a.tasks as PlanTask[];
         const pick = ctx.config.flags.survey ? chosenOption(st) : null;
         const issues = checkPlan(qualified(tasks, who.project), { premises: st.premises, others: otherFeatures(ctx, who.project, feature), repos: { home: who.project, allowed: st.approvedRepos ?? [] }, modelsAllowed: ctx.config.models.allowed, heldBy: heldByOthers(ctx, who.project, feature), feature, waits: waitsOfOthers(ctx, who.project, feature), ...(pick ? { sizeEstimate: { tasks: pick.size.tasks, option: `v${st.chosen!.survey}/${pick.id}`, accepted: new Set(tasks.filter((t) => { const old = st.tasks.get(t.id); return old?.status === "accepted" && JSON.stringify(taskDef(old)) === JSON.stringify(taskDef(t)); }).map((t) => t.id)) } } : {}) });

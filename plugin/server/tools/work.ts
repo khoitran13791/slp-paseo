@@ -635,15 +635,16 @@ export function workTools(ctx: Ctx): ToolDef[] {
     defineTool({
       name: "slp_report", description: "Report your task. The plugin commits your worktree after your turn ends and runs the verify command. pictures (rev 5.25): when your brief has a \"## Screenshot\" section, absolute paths of screenshots of what the task shows a person, saved outside your worktree; the plugin copies them.",
       roles: ["peer-impl"],
-      input: z.object({ status: z.enum(["done", "done_with_concerns", "blocked"]), message: z.string().min(1).max(120), report: z.string().min(1), pictures: z.array(z.string().min(1)).default([]) }),
+      input: z.object({ status: z.enum(["done", "done_with_concerns", "blocked"]), message: z.string().min(1).max(120), report: z.string().min(1), pictures: z.array(z.string()).default([]) }),
       run(who, a) {
         const task = stateOf(ctx, who.project, who.feature!).tasks.get(who.task!);
         if (!task || task.agentId !== who.agentId) throw new ToolError("this task is not assigned to you");
         const reportPath = ctx.stores.writeReport(who.project, who.feature!, who.task!, a.report);
         // Rev 5.25: screenshots of the feature's first visible task (ui "existing"), copied out of the worktree; nobody needs another
-        // task's pictures (pre-flight review M7). A bad path is named, never a reason to refuse the report.
-        const wanted = a.pictures.length > 0 && firstScreenTask(stateOf(ctx, who.project, who.feature!)) === who.task;
-        const shots = wanted ? storeTaskPictures(ctx.stores.featureDir(who.project, who.feature!), who.task!, a.pictures, who.worktree) : { dir: null, stored: [], skipped: [] };
+        // task's pictures (pre-flight review M7). A bad path is named, never a reason to refuse the report; a blank one is skipped unnamed (final review M5).
+        const pictures = a.pictures.filter((p) => p.trim() !== "");
+        const wanted = pictures.length > 0 && firstScreenTask(stateOf(ctx, who.project, who.feature!)) === who.task;
+        const shots = wanted ? storeTaskPictures(ctx.stores.featureDir(who.project, who.feature!), who.task!, pictures, who.worktree) : { dir: null, stored: [], skipped: [] };
         const first = shots.stored.length > 0 && !ctx.stores.feature(who.project, who.feature!).all().some((e) => e.kind === "report" && Array.isArray(e.data.pictures) && e.data.pictures.length > 0);
         appendAs(ctx, who, who.feature!, { kind: "report", data: { task: who.task, status: a.status, message: a.message, reportPath, ...(shots.stored.length ? { pictures: shots.stored } : {}) } });
         // Only the first pictures of a feature go to the Supervisor by themselves: the human sees the first real screen once.
@@ -651,7 +652,7 @@ export function workTools(ctx: Ctx): ToolDef[] {
         if (who.agentId) ctx.toolCalls.set(who.agentId, Date.now());
         const copied = shots.stored.length ? ` ${shots.stored.length} picture${shots.stored.length === 1 ? "" : "s"} copied to ${shots.dir}.` : "";
         const skipped = shots.skipped.length ? ` Not copied: ${shots.skipped.join("; ")}.` : "";
-        const ignored = a.pictures.length > 0 && !wanted ? " Pictures not copied: only the screenshots of the feature's first visible task are kept." : "";
+        const ignored = pictures.length > 0 && !wanted ? " Pictures not copied: only the screenshots of the feature's first visible task are kept." : "";
         return `Report recorded.${copied}${skipped}${ignored} End your turn now; the plugin will commit and verify.`;
       },
     }),

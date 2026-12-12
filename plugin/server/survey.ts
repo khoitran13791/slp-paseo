@@ -125,5 +125,5 @@ export function uiNote(ui: UiKind | undefined): string {
   if (ui === "existing") return ' UI: the survey says "existing". Check that its basis names the screens or patterns with their paths; there is no design round. The first task that shows something a person sees sends you a screenshot to pass on to the human.';
   if (ui === "none") return ' UI: the survey says "none". If the request names a screen or anything else a person sees, send the survey back.';
   // A Lead started before rev 5.25 has the old tool schema and cannot send ui: never ask for a new survey version (final review I1).
-  return " UI: the survey states no ui (the Lead may predate rev 5.25). If the request shows a person a new screen, ask the Lead for a design round before the spec by slp_send; no new survey version is needed. Otherwise go on: no design step is owed.";
+  return " UI: the survey states no ui (the Lead may predate rev 5.25). If the request shows a person a new screen, ask the Lead for a design round before the spec by slp_send; no new survey version is needed. If the Lead cannot submit one with slp_design, go on without it. Otherwise go on: no design step is owed.";
 }

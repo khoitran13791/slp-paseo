@@ -215,6 +215,7 @@
   - Gói ship có mục `## Found outside the spec` (§6.7). Điểm QA ngoài bảng `E#` được Supervisor chốt với Lead theo cùng cách trước khi hỏi anh (luật prompt, plugin không kiểm).
   - Không đổi: finding `non_blocking`, `dismiss_review`, mục `## Scope` của rev 5.20, QA. Review ghi trước rev 5.23 không có finding `outside_spec` (và finding `blocking` cũ không có `spec`), nên mọi kiểm mới trả "không có gì để chốt". Sau khi reload plugin, prompt reviewer và Peer mới có hiệu lực ở lần spawn sau; Lead và Supervisor đang chạy giữ prompt cũ tới khi có agent mới.
 - **Rev 5.24 (2026-12-12): Supervisor tự quyết việc nhỏ.** Nguồn: `research_notes/rev523-decisions.md`, Phần 2 và điểm mở A (anh duyệt 2026-12-12). Năm run thật: sau lần duyệt spec đầu, anh phải trả lời 48 lần; 15 trong 21 câu trả lời challenge là việc nhỏ (bác challenge, sửa câu chữ, chi tiết kỹ thuật). Từ rev này chỉ những việc sau lên tới anh: mục tiêu; phạm vi hoặc chi phí (việc ngoài spec cần task mới hoặc vượt ước lượng; cửa một chiều mới); đổi hành vi anh đã chốt (D# có source "human"); hành động không hoàn tác được hoặc ra khỏi máy; lần duyệt spec đầu tiên; ship. Phần còn lại Supervisor tự quyết, ghi lý do, và gói ship liệt kê ở mục "Decided without you". Cụ thể: Supervisor đóng challenge mức spec của Lead hoặc Peer bằng `slp_resolve` (bác, hoặc nhận như một sửa đổi), nhưng không bao giờ đóng challenge do chính nó nêu, vì đó là câu hỏi nó gửi anh; bản spec chỉ mang sửa đổi của Supervisor thì Supervisor duyệt bằng `slp_approve_spec`, nên plan, spawn và accept không bị giữ, và premise nào có hiệu lực nhờ lần duyệt đó được in vào gói ship; một tin của anh đỡ được nhiều quyết định `supersede`, `keep`, `settle`; Supervisor chỉ hỏi một lần, tick kiểm không có gì mới cho anh thì không nhắn anh; lúc brainstorm chỉ hỏi điều làm đổi phương án, phạm vi, chi phí hoặc hành vi anh nhìn thấy.
+- **Rev 5.25 (2026-12-12): bước chốt design cho feature có UI.** Nguồn: `research_notes/rev523-decisions.md`, Phần 3 (anh duyệt 2026-12-12; lời anh: "tao đồng ý là task có UI thì nên có thêm bước chốt design chẳng hạn"). Lý do từ lần chạy thật: grasp `p6-web-ui`, spec không có chữ nào về giao diện, anh thấy màn hình sau 17 task và một lần deploy, rồi phải thêm 5 task cho một vòng design. Survey ghi `ui` (`none`, `existing`, `new`) kèm `uiBasis`; thiếu thì survey vẫn được ghi, Supervisor được nhắc trả về nếu yêu cầu có thứ người nhìn thấy. Với `new`, trước spec có một vòng design: Lead dựng 2–3 hướng ngoài repo, chụp ảnh, nộp bằng `slp_design`; plugin chép ảnh vào `~/.slp/<project>/features/<slug>/design/<vòng>/`; Supervisor cho anh xem ảnh và hỏi đúng một câu: chọn hướng nào; lựa chọn ghi bằng `slp_brief {design: {round, direction}}` cùng một D# nguồn `human`. Spec có mục `## Design`. Anh đưa sẵn design thì không có vòng (`slp_design {handed: true}`); anh bỏ bước design thì ghi `slp_brief {design_skipped}`. Với `existing` không có vòng: Peer của task đầu tiên có thứ người nhìn thấy chụp màn hình, plugin gửi Supervisor để chuyển anh xem, không cần trả lời. Task trong plan có cờ `visible`; task `visible` xếp sớm nhất mà phụ thuộc cho phép, sai thì plan chỉ nhận cảnh báo `visible_late`. QA so Examples với ảnh của hướng đã chọn. Bản spec sau lần duyệt đầu mà đổi `## Design` thì gói ship in dòng `design section changed`. Không thêm lần từ chối nào chặn survey, spec, plan, spawn, accept, report, QA hay ship.
 - Rev 5.16 (2026-12-01, sau lần chạy thật đầu tiên trên repo grasp: feature `p2-fetch-article`, 12/12 task accept, ship local tại `82190ec`; anh chốt qua brainstorm cùng ngày). Thước đo của rev này: giảm việc của anh tới mức thấp nhất, vì đó là mục tiêu của SLP (§1). Bằng chứng từ run P2:
   - Supervisor chỉ chạy được lệnh đọc. Cài gói, merge, chạy thật đều chờ anh, mà trong Paseo anh không mở được terminal.
   - Lead không có mạng: `pnpm add better-sqlite3@12.5.0 --offline` lỗi `ERR_PNPM_NO_OFFLINE_META`. Spec chỉ ghi được "chưa có trong store của máy" và đẩy việc cài gói sang anh; gói sau đó được commit thẳng lên `main`, không qua review.
@@ -499,16 +500,17 @@ Mỗi dòng JSONL:
 
 | `kind` | Ai ghi | Bắt buộc |
 |---|---|---|
-| `brief` (version + sha256) | Supervisor | Bản ghi brainstorm, không có cổng duyệt (rev 5.9): goal, success criteria kiểm được, hard constraints, D#/H#, các hướng đã cân nhắc kèm lý do chọn, phạm vi được chất vấn, ngân sách, non-goals. Brief v1 tạo feature (slug do Supervisor đặt, chưa tồn tại) và gắn Supervisor với nó; Supervisor đã có feature không tạo được feature thứ hai. Supervisor ghi brief v1 ngay khi đặt được slug, để gọi được Lead sớm. Rev 5.18: brief v1 mang `request` (lời anh nguyên văn) và `goal`, để Lead khảo sát ngay (§6.1); brief mang `survey_skipped` khi bỏ qua khảo sát, và `chosen: {survey, option}` (`option` là `O#`) khi anh đã chọn phương án |
-| `survey` (version + sha256; rev 5.18) | Lead (qua `slp_survey`) | Khảo sát repo trước khi hướng được chọn (§6.1). Doc `survey.v<N>.md` do plugin dựng từ đủ các trường của tool (§7.2); event mang version, sha256, mỗi phương án `O#`, `name`, `smallest`, `size`, cùng `recommend` và `onlyOption` nếu có. Plugin gửi bản dựng cho Supervisor. Mỗi lần gọi là một version mới |
+| `brief` (version + sha256) | Supervisor | Bản ghi brainstorm, không có cổng duyệt (rev 5.9): goal, success criteria kiểm được, hard constraints, D#/H#, các hướng đã cân nhắc kèm lý do chọn, phạm vi được chất vấn, ngân sách, non-goals. Brief v1 tạo feature (slug do Supervisor đặt, chưa tồn tại) và gắn Supervisor với nó; Supervisor đã có feature không tạo được feature thứ hai. Supervisor ghi brief v1 ngay khi đặt được slug, để gọi được Lead sớm. Rev 5.18: brief v1 mang `request` (lời anh nguyên văn) và `goal`, để Lead khảo sát ngay (§6.1); brief mang `survey_skipped` khi bỏ qua khảo sát, và `chosen: {survey, option}` (`option` là `O#`) khi anh đã chọn phương án Rev 5.25: có thể mang `design: {round, direction}`, hướng anh chọn, và `design_skipped`, lý do anh bỏ bước design (một dòng). |
+| `survey` (version + sha256; rev 5.18) | Lead (qua `slp_survey`) | Khảo sát repo trước khi hướng được chọn (§6.1). Doc `survey.v<N>.md` do plugin dựng từ đủ các trường của tool (§7.2); event mang version, sha256, mỗi phương án `O#`, `name`, `smallest`, `size`, cùng `recommend` và `onlyOption` nếu có. Plugin gửi bản dựng cho Supervisor. Mỗi lần gọi là một version mới Rev 5.25: có thể mang `ui` (`none` | `existing` | `new`) và `uiBasis`. |
 | `premise` (D#/H# mới) | Supervisor (từ bản ghi brainstorm), Lead (từ spec) | H# phải có `verify_by` là phép đo có thể fail. Rev 5.9: `source` = `human` (anh chọn) / `supervisor` / `lead` (tự chọn), để lúc trình spec phần tự chọn hiện riêng. Chỉ Supervisor gắn được `human` (nó là vai hỏi anh); premise Lead thêm qua `slp_spec` luôn là `lead`, kể cả khi Lead ghi là anh đã xác nhận (rev 5.10, H2 smoke G1). Mọi premise chỉ ràng buộc Peer sau khi anh duyệt spec. Rev 5.10: `slp_brief` nhận **toàn bộ** premise bản ghi còn giữ, mỗi cái kèm `id` đã có (lấy từ kết quả `slp_brief` trước). Plugin giữ premise cũ khi `id` trỏ tới premise còn sống (chưa bị gạch) cùng loại và cùng tiêu đề; nếu không, plugin giữ premise còn sống có cùng loại và tiêu đề (so tiêu đề không phân biệt hoa thường, gộp khoảng trắng), kể cả khi `id` thiếu hay trỏ sai (smoke lại: nhãn D# trong brief lệch id của plugin). Mọi premise khác, kể cả premise đổi tiêu đề, thành D#/H# mới; premise cũ đó bị gạch theo §5.3. Hai mục trùng nhau trong cùng một lần gọi chỉ thành một premise. Event `brief` ghi danh sách id của version đó. Kết quả tool liệt kê id và tiêu đề của từng premise, cùng các id bị bỏ. `origin: "amendment"` cho premise thay thế của một sửa đổi (rev 5.24). |
 | `human_decision` | Supervisor (hoặc Lead nếu anh nói thẳng với Lead; plugin báo Supervisor) | `quote`: nguyên văn lời anh; `decides`: approve spec/ship (kèm sha256 hoặc commit), supersede ID, keep ID, change goal (rev 5.9: bỏ approve brief), settle (rev 5.23, kèm ruling R#). Plugin kiểm `quote` trong tin anh gửi (§7.6) |
 | `supersede` D#/H# | Chỉ đi kèm `human_decision` | ID bị thay phải đang hiệu lực. Rev 5.24: Supervisor cũng ghi khi nhận một sửa đổi có premise thay thế, `data.by: "supervisor"` (rev 5.24). |
-| `spec`, `plan` (version + sha256 + touch set) | Lead | plan: mỗi task có `Depends on`, task kiểm chứng có `Verifies`. Rev 5.11: `spec` mang `verify` (lệnh full suite, §6.2). Rev 5.17: `spec` mang `examples` (các mã `E#` của bảng `## Examples`) |
+| `spec`, `plan` (version + sha256 + touch set) | Lead | plan: mỗi task có `Depends on`, task kiểm chứng có `Verifies`. Rev 5.11: `spec` mang `verify` (lệnh full suite, §6.2). Rev 5.17: `spec` mang `examples` (các mã `E#` của bảng `## Examples`) Rev 5.25: mỗi task của `plan` có thể mang `visible: true` (task tạo ra thứ người nhìn thấy); không thuộc định nghĩa task, đổi cờ này không làm task đã accept thành stale. |
+| `design` (rev 5.25) | Lead, Supervisor | Một vòng design: `round`, `dir` (thư mục của vòng), `handed`, `directions[]` (`n`, `name`, `summary`, `pictures` là đường dẫn bản chép trong `~/.slp`, hoặc link của design anh đưa). Supervisor chỉ ghi design anh đưa sẵn (`handed: true`). |
 | `spec_approved` (rev 5.24) | Supervisor (qua `slp_approve_spec`) | duyệt bản spec mới nhất khi mọi thay đổi là sửa đổi phía Supervisor: `{sha256, version, changes, amendments, activated}`; `activated` là id các premise có hiệu lực nhờ lần duyệt này (rev 5.24). `changedGates` (chỉ có khi khác rỗng): mỗi dòng là một thay đổi so với bản đã duyệt trong lệnh `verify`, lệnh `setup` (của từng repo) hoặc bảng Examples (thêm, bớt, đổi dòng); event cũ không có trường này đọc như trước (rev 5.24, review cuối F3) |
 | `plan_approved` | Supervisor | sha256 của plan |
 | `assign` / `release` | Lead (qua `slp_spawn` / `slp_accept`); `assign` của Lead do Supervisor ghi | task, agent, worktree, BASE commit, model. Rev 5.11: `assign` của Lead mang `baseBranch` của feature (§7.4). Rev 5.14: thêm `baseWarning` khi fetch lỗi. Rev 5.18: `assign` của Lead mang `kickoff`: `"survey"` (lời mở đầu khảo sát) hay `"consult"` (lời mở đầu thường); Lead thay thế mang `kickoff` của Lead đầu (§6.1); `assign` cũ không có `kickoff` được đọc là `"consult"` |
-| `report` | Peer-impl | status (`done` / `done_with_concerns` / `blocked`), commit message đề xuất, nội dung báo cáo (mẫu ở §6.5). Plugin chuyển status và nội dung báo cáo cho Lead cùng thông báo commit; `blocked` mà không đổi file thì chỉ báo Lead, không trả lại Peer |
+| `report` | Peer-impl | status (`done` / `done_with_concerns` / `blocked`), commit message đề xuất, nội dung báo cáo (mẫu ở §6.5). Plugin chuyển status và nội dung báo cáo cho Lead cùng thông báo commit; `blocked` mà không đổi file thì chỉ báo Lead, không trả lại Peer Rev 5.25: có thể mang `pictures`, đường dẫn bản chép ảnh chụp màn hình của task. |
 | `commit` | Plugin | hash, BASE, danh sách file, cờ: file ngoài touch set / file nhạy cảm bị loại |
 | `merge` | Plugin (khi Lead `slp_accept`, hoặc Lead yêu cầu merge main) | nguồn, đích, hash kết quả, conflict? |
 | `evidence` | Plugin | commit, lệnh (lấy từ plan hoặc spec đã duyệt, không lấy từ Peer), chạy qua `sandbox.runner`, exit code, thời gian |
@@ -553,6 +555,7 @@ Mỗi dòng JSONL:
   - Trạng thái của chỗ chờ: chưa có ruling → chờ Lead; có ruling mà chưa có `settle` → chờ Supervisor; `object` → Lead ghi ruling sửa lại; vẫn không đồng ý thì Supervisor hỏi anh và Lead ghi ruling theo câu trả lời; `agree` mà còn mục `fix` → sửa rồi review lại (commit mới, review cũ hết hiệu lực); `agree` không còn mục `fix` → không còn gì chờ.
   - Review cuối (rev 5.19) theo cùng luật: review cuối sạch vẫn có thể còn finding ngoài spec chưa chốt, và khi đó `slp_qa` và `slp_ship_package` chờ.
 - Rev 5.24: bản spec mới nhất được duyệt khi có `human_decision` `approve_spec` trỏ tới sha của nó, hoặc có `spec_approved` trỏ tới sha của nó. Cả hai cho cùng kết quả (verify, setup, Examples, repo, premise của bản đó có hiệu lực). `approvedSpec` giữ version đã duyệt gần nhất, đường dẫn file của nó, và ai duyệt (`human` hoặc `supervisor`). `spec_approved` trỏ tới bản cũ hơn bản mới nhất thì không duyệt gì. Dòng "Waiting on human" của một bản đến sau một bản đã duyệt ghi thêm: Supervisor duyệt thay khi bản đó chỉ mang sửa đổi của nó.
+- Rev 5.25: `ui` của feature là `ui` của bản survey anh đã chọn option, chưa chọn thì của bản survey mới nhất; survey không ghi `ui` (ghi trước rev 5.25, hoặc Lead bỏ sót) đọc là "chưa ghi" (không đòi vòng design, không có dòng Design check). Hướng đã chọn là `design` của bản brief mới nhất có trường này, tra trong vòng nó chỉ tới; một vòng mới không tự đổi hướng đã chọn. `designSkipped` là `design_skipped` của bản brief mới nhất có trường này.
 - Rev 5.14 (H-4), trạng thái ship: sau `ship_package` mới nhất mà có `pushed` và chưa có `shipped` thì feature ở trạng thái **đã push, PR chưa mở**. Lúc đó không còn "chờ anh duyệt ship", và plugin không nhắc anh duyệt nữa.
 - Feature chỉ nghiệm thu khi: không task `stale`/`parked`, không challenge mở, `evidence` xanh của lệnh `verify` trong spec đã duyệt mới nhất (full suite; rev 5.11, trước đó là lệnh của project) trên HEAD của `feat/<slug>`. Rev 5.12: lệnh đó phải fail khi không có test nào chạy (§6.2). Rev 5.13: trước lệnh đó, plugin chạy `setup` của cùng spec trong worktree Lead (§6.2).
 - Rev 5.17: gói ship chỉ dựng được khi có `qa_result` trên đúng HEAD của `feat/<slug>` (`flags.qa`, §6.8). Dòng không `pass` không chặn gói, nhưng đứng đầu mục QA của gói ship (mục này ngay sau Evidence).
@@ -572,6 +575,7 @@ Rev 5.10: anh cũng đọc digest, vì gói kiểm hiện trong tab Supervisor (
 - Premise chờ duyệt chỉ hiện ở phase `brainstorm` và `spec-review`, mỗi premise một dòng (`- D3 <tiêu đề> [human]`), tối đa 8 dòng rồi `- … +N more`. Sau khi spec được duyệt thì không in nữa.
 - Giả thuyết open, challenge mở, task: mỗi mục một dòng.
 - Rev 5.14: khi đã push mà PR chưa mở, digest có dòng `Ship: pushed <sha> to <remote>, PR not opened yet` và không in "approve ship" trong `Waiting on human`.
+- Rev 5.25: một dòng `UI: <ui>; <trạng thái design>; design folder <đường dẫn>`. Trạng thái là 'no design round yet', 'round N is in, no direction chosen yet', 'design step skipped (lý do)', hoặc 'chosen round N / direction M (tên)' (thêm 'handed in by the human' khi anh đưa sẵn). Không in dòng này khi survey không ghi `ui` và chưa có vòng nào.
 - Rev 5.18: một dòng `Survey: v<N> (latest), chosen v<M>/O#`; chưa chọn thì bỏ phần `chosen`; bỏ qua thì `Survey: skipped`. Supervisor mới (xoay vòng) đọc bản đã chọn bằng `slp_state {doc: "survey", version: <M>}` (§7.2).
 - Rev 5.18 (chống neo, §6.1): khi người đọc là Lead có `kickoff: "survey"` và khảo sát còn chờ (§5.3), digest trả cho Lead (`slp_state`, lời tiếp quản của Lead thay thế, checkpoint của Lead) bỏ hai mục "Open hypotheses" và "Awaiting spec approval", thay bằng một dòng `Premises are withheld until you submit slp_survey (anti-anchoring).` `digest.md` lưu trên đĩa và digest của mọi vai khác vẫn đủ.
 
@@ -694,6 +698,8 @@ Rev 5.9. Brainstorm là bước kỹ nhất, làm cùng anh. Từ spec trở đi
 
 Đây là handoff Supervisor → Lead của SLP: xây gì, vì sao, ràng buộc nào đã kiểm, giả định nào còn mở, quyết định nào đã chốt (và ai chốt), Lead còn được chất vấn gì.
 
+Bước chốt design (rev 5.25): khi survey ghi `ui: new`, sau khi anh chọn option và trước khi viết spec, Supervisor nhờ Lead làm một vòng design. Survey không ghi `ui` mà thay đổi có màn hình mới thì Supervisor vẫn nhờ được. Lead dựng 2–3 hướng khác nhau thật (bố cục, mật độ, component, chữ), chụp ảnh prototype dùng một lần hoặc HTML tĩnh, rồi gọi `slp_design {directions: [{name, summary, pictures}]}`. Lead không ghi file nào vào worktree của mình: file sót lại ở đó có thể làm lần merge sau vào worktree đó thất bại. Chỗ làm việc là thư mục `design/work/` của feature trong `~/.slp`, nằm ngoài mọi repo; hướng nào cần component của app thì chạy một bản chép của app ở đó (`git archive HEAD | tar -x -C <design folder>/work/app`, cài và chạy trong bản chép). Kết quả của `slp_design` vẫn liệt kê file còn sót trong worktree của Lead để Lead xoá trước khi accept task nào. Plugin chỉ từ chối ảnh không chép được (không có file, không phải file thường) và không ghi gì; ảnh có đuôi không phải PNG, JPEG, GIF, WebP hoặc byte đầu không khớp đuôi (ví dụ trang lỗi lưu thành `.png`) vẫn được chép, kèm một dòng cảnh báo cho Supervisor mở xem trước. Plugin chép ảnh vào `design/<vòng>/<hướng>-<n>.<đuôi>`, ghi `round.md`, rồi gửi Supervisor các dòng để đưa anh xem. Supervisor kiểm vòng trước (các hướng có khác nhau thật không, có đủ màn hình chính không; vòng yếu thì trả Lead), cho anh xem mọi ảnh và hỏi một câu: chọn hướng nào. Lựa chọn là của anh: Supervisor không bao giờ tự chọn. Anh chọn xong, Supervisor ghi `slp_brief {design: {round, direction}}` cùng một D# nguồn `human` nêu hướng và thư mục của vòng. Anh muốn sửa một hướng thì Lead làm vòng mới. Anh đưa sẵn design (mock, ảnh, link) thì không có vòng: Supervisor ghi `slp_design {handed: true}` rồi chọn nó như trên. Anh bảo bỏ bước design thì Supervisor ghi `slp_brief {design_skipped: "<lời anh>"}` cùng một D# nguồn `human` và đi tiếp; plugin thôi nhắc vòng design, spec check im lặng. Với `ui: existing` không có vòng nào.
+
 ### 6.2 Spec (Lead viết, Supervisor đối chiếu, anh duyệt: điểm kết của brainstorm)
 
 - **Khoá contract:** API hứa gì, input hợp lệ, invariant/state phải giữ, nghĩa của "thành công", quyền sở hữu dữ liệu, cách biểu diễn lỗi, test chứng minh hành vi.
@@ -747,6 +753,8 @@ Rev 5.9. Brainstorm là bước kỹ nhất, làm cùng anh. Từ spec trở đi
 - Rev 5.24: anh duyệt bản spec đầu tiên được duyệt, và mọi bản sau mang thay đổi thuộc phía anh (xem danh sách ở §6.5). Bản sau mà mọi thay đổi là sửa đổi của Supervisor (câu chữ, chi tiết kỹ thuật, sửa cho khớp cái đã chạy hoặc đã accept) thì Supervisor duyệt bằng `slp_approve_spec {version, changes, amendments}`. Plugin không đọc được nghĩa của spec; nó tin lời Supervisor (mô hình tin cậy rev 5.17) và in lời đó vào gói ship. Nói gọn: sau lần duyệt đầu của anh, Supervisor duyệt được mọi bản spec sau chỉ bằng lời khai của nó rằng không có gì thuộc phía anh; plugin không kiểm lời khai đó, gói ship in nó ra cùng các premise có hiệu lực nhờ lần duyệt đó (anh không được trình các premise này). Phần plugin đọc được máy móc thì nó đọc (review cuối F3): `slp_approve_spec` so bản mới với bản đã duyệt ở lệnh `verify`, lệnh `setup` (của từng repo, kể cả repo thêm hay bớt) và bảng Examples (id thêm, bớt, dòng đổi), ghi vào `changedGates` của `spec_approved`, báo Supervisor trong kết quả tool, và gói ship in ra trên dòng của bản đó. Không từ chối: anh thấy ở gói ship. `version` phải là bản mới nhất: Lead ghi bản mới giữa chừng thì lần duyệt bị từ chối. Tin Lead gửi Supervisor khi có bản sau nêu hai đường này, đường dẫn file của bản đã duyệt gần nhất, và ranh giới phía anh đầy đủ.
 - Rev 5.14 (H-1): ngay trước khi ghi `spec`, `slp_spec` đồng bộ tin của anh trong timeline của Supervisor và của Lead, để một câu "ok" gõ trước khi bản này tồn tại được ghi trước nó. Đồng bộ lỗi thì ghi log và vẫn ghi spec (không từ chối): phép so ở §7.6 dùng giờ gửi của tin nên vẫn đúng. Tin trình spec gửi Supervisor kèm cảnh báo base nếu lúc Lead khởi động fetch lỗi (§7.4).
 
+- Rev 5.25: feature có thứ người nhìn thấy thì spec có mục `## Design`. Có hướng đã chọn: tên hướng và D# của nó, từng màn hình ứng với ảnh nào, cái gì cố định (bố cục, component, chữ) và cái gì tự do, dòng E# nào QA so với ảnh nào. `ui: existing`: tên màn hình và pattern dùng lại, kèm đường dẫn. `slp_spec` luôn lưu spec. Khi chưa có bản spec nào được duyệt, mà survey ghi `new` và chưa có hướng được chọn (anh cũng không bỏ bước design), hoặc thiếu `## Design`, tin plugin gửi Supervisor có dòng 'Design check (rev 5.25): …' bảo trả spec về Lead trước, chưa hỏi anh duyệt; kết quả trả cho Lead cũng có dòng đó. Sau lần anh duyệt đầu, câu hỏi design đã chốt: các bản sau không có dòng này. Đây là kiểm đầu vào của spec như `chosen` của rev 5.18, không phải cổng. Bản spec có `## Design` thì lời dẫn anh đọc spec có mục này ngay sau bảng Examples. Bản spec sau bản đã duyệt mà đổi nội dung `## Design` (không tính khoảng trắng) thì `changedGates` (rev 5.24) ghi dòng `design section changed`, gói ship in ra; đổi hướng đã chọn hoặc điều `## Design` cố định là đổi điều anh đã chốt, nên Supervisor đưa anh duyệt, trừ khi chính anh vừa chọn hướng đó.
+
 ### 6.3 Plan (Lead viết, Supervisor duyệt)
 
 - Theo `superpowers:writing-plans` (đã kiểm S6: agent Claude trong Paseo nạp được Superpowers); nếu Lead đổi sang vendor không có skill, prompt vai Lead chứa format.
@@ -757,6 +765,8 @@ Rev 5.9. Brainstorm là bước kỹ nhất, làm cùng anh. Từ spec trở đi
 - Supervisor từ chối plan khi: thiếu thứ tự verify-trước; task không nêu outcome hoặc lệnh verify không chạm tới outcome đó (test xanh không chứng minh UI dùng được hay save/reopen chạy); vượt ngân sách.
 - Rev 5.18: `checkPlan` cảnh báo `size_over_estimate` khi số task chưa accepted của plan > 1,5 × `size.tasks` của phương án đã chọn (§5.3). Task đã accepted không tính, nên các vòng sửa sau QA (plan version mới) không cảnh báo lại. Chỉ cảnh báo, không từ chối: `slp_plan` vẫn lưu plan, cảnh báo đi cùng plan tới Supervisor như các cảnh báo khác của `checkPlan`. `flags.supervisorPlanApproval: false` (plan tự duyệt): plugin vẫn báo Supervisor cảnh báo đó một tin, không làm chậm việc chạy. Supervisor hỏi Lead task nào đẩy outcome. Lúc duyệt plan, Supervisor cũng so store, job, contract của plan với phương án đã chọn (`oneWayDoors`, `affected`, `size.newArtifacts`): Lead có thể ước phình hay dồn việc thừa vào một task, nên luật kiểm outcome ở trên giữ nguyên. Không có khảo sát hay không có `chosen` → không cảnh báo.
 - Lead tách outcome bắt buộc khỏi cách làm đã chọn: một lựa chọn thiết kế hay yêu cầu của bản sau không tự thành điều kiện của task hiện tại. Chọn bước nhỏ nhất chạy được end-to-end; route nào thêm việc mà không đẩy outcome thì mở lại. Plugin từ chối `slp_approve_plan` khi plan chạm một `contract:` đang do feature khác giữ mà task chạm nó không có `Waits on` feature đó.
+
+- Rev 5.25: task tạo ra thứ người nhìn thấy mang `visible: true` và đứng sớm nhất mà phụ thuộc của nó cho phép. Plan có task `visible` chạy sau những task nó không cần thì nhận cảnh báo `visible_late` (không tính task đã accept); cảnh báo đi kèm plan tới Supervisor, không bao giờ chặn. Với `ui: existing`, plugin thêm mục `## Screenshot` vào brief của task `visible` đầu tiên; Peer chụp màn hình, lưu ngoài worktree, đưa đường dẫn vào `slp_report pictures`; plugin chỉ nhận ảnh từ report của task đó, chép vào `design/tasks/<task>-<n>/` và gửi Supervisor bộ ảnh đầu tiên của feature, một lần, để chuyển anh xem; không có câu hỏi nào. Đường dẫn ảnh sai, hoặc file không giống ảnh, thì report vẫn được ghi, plugin chỉ nêu tên file không chép được. Ảnh từ report của task khác không được chép, kết quả nói rõ.
 
 ### 6.4 Song song giữa các feature
 
@@ -917,6 +927,8 @@ Vì sao: verify chạy test do Peer viết, nên Peer hiểu sai thì test sai t
   - `limits.qaRounds` (mặc định 2) lần QA liên tiếp còn điểm `fail` → Supervisor báo anh; anh chọn sửa tiếp hay ship kèm các điểm đó.
 - **Gói ship:** `slp_ship_package` từ chối khi không có `qa_result` trên đúng HEAD, lỗi nêu commit QA chạy lần cuối; commit mới sau QA, kể cả merge base, thì phải QA lại. Mục `## QA` nằm ngay sau Evidence. Gói in theo thứ tự: điểm `fail` và `unclear` còn lại (kèm điều QA thấy và đường dẫn bằng chứng), `blocked`, `note`, rồi bảng `E#` và danh sách `checked`. Supervisor chỉ dựng gói còn `fail` hay `unclear` sau khi anh đã chọn ship kèm chúng (luật prompt).
 - `flags.qa: false` tắt bước này: `slp_qa` trả "QA is off", gói ship không đòi kết quả QA. `## Examples` vẫn bắt buộc, vì Supervisor vẫn trình bảng đó lúc xin duyệt spec.
+
+- Rev 5.25: brief của QA có thêm mục `## Design (from the approved spec)`: mục `## Design` của spec và, do plugin thêm, đường dẫn ảnh của hướng đã chọn. QA mở ảnh trước khi chạy Examples; màn hình khác ảnh ở điểm mà `## Design` ghi là cố định thì fail, khác ở điểm không cố định thì note.
 
 ### 6.9 Feature nhiều repo (rev 5.21)
 
@@ -1081,6 +1093,13 @@ Rev 5.24, hai chỗ đổi của tool:
 - Supervisor có thêm `slp_approve_spec {version, changes, amendments?}` (§6.2): bị từ chối khi đó là bản đầu tiên được duyệt, hoặc khi `version` không phải bản mới nhất. `amendments` là id các challenge Supervisor đã nhận bằng `slp_resolve`; id nào không phải thì được bỏ khỏi bản ghi và kết quả tool nói vậy, không từ chối.
 - `slp_resolve` có thêm `replacement?` và, với Supervisor, nhận challenge mức spec của Lead và Peer (§6.5).
 | QA (rev 5.17) | `slp_qa_result`, `slp_qa_base` (worktree tại base để so lỗi có từ trước), `slp_ask` (→ Supervisor) |
+
+Rev 5.25, các chỗ đổi của tool:
+- Lead có thêm `slp_design {directions, handed?}`; Supervisor cũng có `slp_design`, chỉ để ghi design anh đưa sẵn (lần gọi của Supervisor luôn được ghi là `handed`).
+- `slp_survey` có thêm `ui` và `uiBasis` (tuỳ chọn).
+- `slp_brief` có thêm `design: {round, direction}` và `design_skipped`.
+- Task của `slp_plan` có thêm `visible`.
+- `slp_report` có thêm `pictures`.
 
 **`slp_survey` (rev 5.18, Lead, §6.1).** Mỗi lần gọi là một version mới của doc `survey`. `where` là đường dẫn tính từ gốc repo. Trường:
 - `capability` (bắt buộc): yêu cầu ở mức năng lực, không tên vendor ("read a file from a connector", không phải "read a OneDrive file").
@@ -1410,6 +1429,11 @@ Tắt một cờ → cơ chế đó không chạy, hệ thống quay về hành 
 | `setup` không đạt (exit ≠ 0, đổi file tracked, để lại file untracked chưa ignore, hết giờ) | Rev 5.13: lúc spawn Peer-impl/reviewer thì từ chối spawn, gỡ worktree và branch vừa tạo, Lead nhận đoạn cuối output; lúc `slp_ship_package` thì không có gói ship. Runner hỏng → như verify: fail closed |
 | `~/.slp/config.json` còn key đã bỏ ở rev 5.17 (`sandbox.hostRunner`, `sandbox.denyRead`, `sandbox.claudeAllowedDomains`, `sandbox.registryDomains`) | Bỏ qua key đó, ghi một dòng cảnh báo vào log của plugin; không lỗi (§8) |
 | Merge main sau feature khác ship có conflict | Plugin báo Lead; Lead thêm task resolve vào plan, giao bằng `slp_spawn … merge_base: true` (plugin để lại marker trong worktree của Peer, `slp_report` tạo merge commit); nếu chạm contract của feature đã ship → challenge lên Supervisor |
+| Ảnh design (`slp_design`) trỏ tới file không chép được (không có file, không phải file thường) | Rev 5.25, kiểm đầu vào (`designProblem`): từ chối, nêu từng ảnh và lý do, không ghi gì; Lead gọi lại với đường dẫn đúng |
+| `slp_brief` có `design` trỏ tới vòng hoặc hướng chưa ai ghi | Rev 5.25, kiểm đầu vào (`designPickProblem`): từ chối trước khi ghi gì, nêu các vòng và hướng đã có. Không lần nào trong hai lần từ chối này chặn survey, spec, plan, spawn, accept, report, QA hay ship |
+| Survey không ghi `ui` (Lead khởi động trước lần reload, hoặc bỏ sót) | Rev 5.25: vẫn được ghi; tin cho Supervisor có câu của `uiNote`: trả về để thêm `ui` nếu yêu cầu có thứ người nhìn thấy, không thì đi tiếp (không đòi vòng design) |
+| Ảnh của vòng design không giống ảnh (đuôi lạ, byte đầu không khớp đuôi, hoặc là link) | Rev 5.25: vẫn chép và ghi; `designFlags` đưa một dòng cảnh báo cho Supervisor mở xem trước khi cho anh xem |
+| Ảnh trong `slp_report` không chép được hoặc không giống ảnh | Rev 5.25: report vẫn được ghi; kết quả nêu tên file không chép được, không từ chối |
 
 ## 10. Đo lường và Better-SLP
 
@@ -1763,6 +1787,75 @@ Unit test (`plugin/test/decidedAlone.test.ts`, `derive.test.ts`, `hooks.test.ts`
 - Đo lại: ở feature thật kế tiếp, đếm số lần anh phải trả lời sau lần duyệt spec đầu (48 ở 5 run đã đo), số challenge mức spec Supervisor tự đóng, số bản spec Supervisor tự duyệt, và số lần anh sửa một quyết định mà Supervisor đã tự đặt (mục "Decided without you").
 - Nghiệm thu: lần anh chạy thật kế tiếp. Chưa chạy live: plugin chưa reload (§7.4).
 
+### 11.12 Kiểm thử rev 5.25
+
+Unit test (`plugin/test/design.test.ts`, `survey.test.ts`, `derive.test.ts`, `digest.test.ts`, `decidedAlone.test.ts`, `planCheck.test.ts`, `prompts.test.ts`, `tools.decisions.test.ts`, `tools.work.test.ts`, `tools.qa.test.ts`, `authority.test.ts`). Phần Part 4 của kế hoạch (§11.13) đứng sau mục này.
+- Ảnh design (`design.test.ts`):
+  - "refuses only a file it cannot copy, and flags one that does not look like a PNG, JPEG, GIF or WebP by its extension and first bytes";
+  - "names every picture of a round it cannot copy, records a link as it is, and flags without refusing what does not look like a picture";
+  - "copies the pictures to design/<round>/ as <direction>-<n>.<ext>, numbers the rounds, and reads a relative path from the caller's worktree";
+  - "keeps the link of a handed-in design as it is and copies any file";
+  - "renders each picture as a markdown image with its plain path under it, and keeps the link valid for a path with a space (Review Focus 3)".
+- Kiểm của spec (`design.test.ts`):
+  - "names a ui-new feature with no chosen direction, and a missing Design section";
+  - "accepts a design the human handed in as the chosen direction, whatever the survey says";
+  - "asks a ui-existing spec only for the section, and says nothing for ui none or a survey from before rev 5.25 (Review Focus 1)".
+- Brief của QA (`design.test.ts`, `tools.qa.test.ts`, `prompts.test.ts`):
+  - "gives QA the spec's Design section and the chosen direction's pictures, and nothing for a feature with neither";
+  - "gives QA the spec's Design section and the chosen direction's pictures (rev 5.25)";
+  - "gives QA the Design section in its brief and the rule for checking a screen against its picture (rev 5.25)".
+- Màn hình đầu tiên (`design.test.ts`, `tools.work.test.ts`, `prompts.test.ts`):
+  - "names the first visible task of a ui-existing feature, and no task otherwise";
+  - "copies a task's screenshots to design/tasks/<task>-<n>/, skips what is not a picture and says why, and never throws (Review Focus 2)";
+  - "writes the note the Supervisor passes on: the pictures, no question";
+  - "asks the Peer of the first visible task for a screenshot when the survey says ui existing, and not when it says new";
+  - "copies a report's pictures, sends the first ones of the feature to the Supervisor once, and never refuses a report for a bad path";
+  - "takes pictures only from the first visible task of a ui-existing feature, and says so to any other Peer";
+  - "leaves a report without pictures exactly as before";
+  - "task brief: asks for a screenshot only when told to (rev 5.25)".
+- Survey có `ui` (`survey.test.ts`, `tools.decisions.test.ts`):
+  - "takes a survey without ui or uiBasis (a Lead started before the reload), and one of the three values when ui is given";
+  - "prints ui and its basis on one line under the capability, with paths relative to the repo";
+  - "tells the Supervisor what each ui means for its next step, and what to do when the survey states none";
+  - "records ui on the survey event and tells the Supervisor what it means for the next steps";
+  - "records a survey without ui (a Lead started before the reload) and tells the Supervisor to send it back if the request shows a person anything (Review Focus 1)".
+- `slp_design` (`tools.decisions.test.ts`):
+  - "copies the pictures, records the round, writes round.md, and sends the Supervisor the lines to show with one question";
+  - "writes nothing for a picture file that is missing, and stores but flags one that does not look like a picture (Review Focus 2)";
+  - "records a design the human handed in, any file or a link, from the Supervisor or the Lead, and asks nobody to choose";
+  - "tells the Lead what its prototype left in its worktrees, reads a relative picture from its worktree, and refuses a halted feature (Review Focus 5)";
+  - "is a tool of the Lead and the Supervisor only, and design is an event kind".
+- `slp_brief` có `design` (`tools.decisions.test.ts`):
+  - "records the pick, keeps it until a brief names another, and refuses a round or a direction nobody recorded before anything is written (Review Focus 4)";
+  - "tells the Supervisor to ask for the design round once an option of a ui-new survey is chosen, and stops once a direction is";
+  - "records a design step the human skipped, on one line, and stops asking for the round (Review Focus 4)";
+  - "shows the UI line in the digest a rotated agent reads".
+- Kiểm của `slp_spec` (`tools.decisions.test.ts`):
+  - "saves the spec of a ui-new feature with no chosen direction, and tells the Supervisor to send it back before the human is asked";
+  - "is silent once a direction is chosen and the spec has its Design section, which the walkthrough shows after the Examples";
+  - "is silent after the human skipped the design step, and on a version after an approved one (Review Focus 4)";
+  - "skips the round for a design the human handed in";
+  - "asks a ui-existing spec for its Design section, and nothing of a feature whose survey states no ui (Review Focus 1)".
+- Trạng thái suy ra và digest (`derive.test.ts`, `digest.test.ts`):
+  - "takes the chosen direction from the latest brief that names one, and finds it in its round (rev 5.25)";
+  - "keeps every design round and the latest one; a design the human handed in is a round (rev 5.25)";
+  - "reads ui from a survey and null from one recorded before rev 5.25; uiOf follows the chosen survey, else the latest (rev 5.25)";
+  - "prints one UI line: the survey's ui, the design state and the design folder; none for a survey from before rev 5.25".
+- Gói ship (`decidedAlone.test.ts`): "prints a Design section that changed, and not a change of whitespace or a spec without the section on both sides".
+- Plan (`planCheck.test.ts`, `tools.decisions.test.ts`):
+  - "warns, never refuses, when a task a person can see runs after tasks it does not need";
+  - "is silent when a visible task follows only what it needs: a task, a task behind that task, or the task that verifies its hypothesis";
+  - "does not count tasks that are already accepted";
+  - "saves a plan whose visible task runs late, with a visible_late warning for the Lead and the Supervisor".
+- Quyền ghi event (`authority.test.ts`): `design` do Lead và Supervisor ghi được, Peer thì không (thêm vào hai bảng có sẵn).
+- Prompt (`prompts.test.ts`):
+  - "Lead: states ui in the survey, makes the round outside the repo, writes ## Design, and marks visible tasks";
+  - "Lead: flags.survey off leaves out the ui field and the design round, and keeps the plan order rule";
+  - "Supervisor: checks ui, asks for the round, shows the pictures with one question, records the pick, takes a handed-in design, and has the spec, plan and first-screen rules";
+  - "Supervisor: flags.survey off has no design step".
+- Log cũ không cần migrate: log trước rev 5.25 không có `design`, `ui`, `visible` hay `pictures`, nên mọi suy ra mới trả như cũ (survey không ghi `ui` đọc là chưa ghi).
+- Nghiệm thu: lần anh chạy thật kế tiếp có UI. Chưa chạy live: plugin chưa reload (§7.4); ảnh trong khung chat chưa được kiểm thật (§12).
+
 ## 12. Paseo: đã kiểm và giả định
 
 Đã kiểm qua docs, CLI help, source (v0.10.3, v0.12.0) và probe live trên 0.12.0:
@@ -1806,6 +1899,8 @@ Unit test (`plugin/test/decidedAlone.test.ts`, `derive.test.ts`, `hooks.test.ts`
   - Run P2 (đã thấy trong `~/.paseo/agents/…/8916ccb9-….json`): `config.modeId` và `runtimeInfo.modeId` của Supervisor là `bypassPermissions`. Plugin ép `default` lúc tạo, nên nhiều khả năng anh đã đổi mode trong tab sau đó. Ở mode này Claude không gửi permission request, nên `permissions.ts` không thấy request nào của Supervisor. Bash vẫn bị sandbox chặn ghi và mạng, nên Bypass không bớt được việc cho anh. Còn `Read` và `WebFetch` thì mất lớp chặn của plugin. Đây là lý do của lớp `permissions.deny` ở rev 5.16; rev 5.17 bỏ lớp đó.
 
 - Rev 5.17, đã kiểm 2026-12-01 (Paseo 0.18.1): daemon nghe ở `127.0.0.1:6767` và nhận client local không xác thực; chạy `paseo ls` với HOME rỗng vẫn liệt kê được agent. Spike blacklist: sandbox của Claude Code với local binding mở không chặn được kết nối loopback thẳng tới cổng Paseo ([spike](../../research/spike-2026-12-rev517-blacklist.md)).
+- Rev 5.25, Paseo 0.20.1: khung chat hiển thị ảnh local viết dạng markdown image với đường dẫn tuyệt đối (app đọc file qua daemon, nhận `.png`, `.jpg`, `.jpeg`, `.gif`, `.webp` theo đuôi). Mới đọc từ bundle của app, chưa chạy thật; lượt kiểm rev 5.25 ghi kết quả. Dưới mỗi ảnh luôn có đường dẫn dạng chữ để mở tay khi ảnh không hiện.
+
 Còn giả định: xem cuối §11.1 và §11.5.
 
 ## 13. Rủi ro còn mở
@@ -1864,6 +1959,10 @@ Còn giả định: xem cuối §11.1 và §11.5.
   - Luật bỏ qua do Supervisor phán, có đường dẫn làm chứng; bỏ nhầm thì feature chạy như rev 5.17. `survey_skipped` hiện trong bản ghi để anh thấy.
   - Chống neo có lời mở đầu tất định cho lần gọi đầu; sau đó Supervisor vẫn có thể lộ hướng mình nghiêng trong tin gửi Lead (luật prompt).
   - Trích kết quả tìm vào doc `survey` và tin cho Supervisor: một dòng khớp có thể chứa secret, dữ liệu khách hàng hay chữ cài cắm trong comment. Giảm bằng trích ngắn (≤ 5 dòng × ≤ 200 ký tự), luật không chép secret, và bản dựng ghi trích đoạn là dữ liệu; không thêm sandbox (mục mô hình tin cậy).
+- **Bước design (rev 5.25):**
+  - Lead khai `existing` cho một feature thật ra có màn hình mới thì không có vòng design; chỗ chặn duy nhất là Supervisor kiểm `uiBasis`.
+  - Plugin không xoá file Lead để lại trong worktree, chỉ liệt kê trong kết quả của `slp_design`; file sót lại có thể làm lần merge sau thất bại với thông báo conflict không nêu file.
+  - Câu "chọn hướng nào" không được plugin theo dõi như một việc chờ anh, nên không có lời nhắc tự động.
 - **Supervisor phán đoán sai thay anh:** Supervisor duyệt plan và phân loại leo thang. Giảm bằng: cổng spec/ship luôn là anh; điểm tự chọn trong brainstorm và quyết định Lead thêm vào spec được trình riêng lúc duyệt spec (rev 5.9); mọi ruling và quyết định của Supervisor nằm trong gói ship.
 - **Nhịp kiểm tốn token và làm phình context Supervisor:** ước ~20k token mỗi giờ cho một feature đang chạy (chưa đo). Giảm bằng: bỏ qua khi không có hoạt động; gói do plugin dựng có giới hạn dòng; đo ở §10 rồi giãn nhịp hoặc đổi cách.
 - **Can thiệp nhầm:** Supervisor steer một agent đang làm đúng (ví dụ đang chạy test dài). Giảm bằng: gói ghi rõ trạng thái và lệnh đang chạy; Peer luôn được chỉnh qua Lead, Lead được quyền bỏ qua nhận xét của Supervisor.

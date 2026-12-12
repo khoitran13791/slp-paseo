@@ -188,6 +188,7 @@ The plugin accepts an approval only if your **latest** message to that agent is 
 | Brief, spec, plan versions | `~/.slp/<project>/features/<slug>/{brief,spec,plan}.vN.md` |
 | Event log, digest, task reports | `~/.slp/<project>/features/<slug>/events.jsonl`, `digest.md`, `reports/` |
 | QA evidence (screenshots, logs, scripts, `result.json`) | `~/.slp/<project>/features/<slug>/qa/<n>/`, one folder per QA round; kept after the run |
+| Design rounds, task screenshots, Lead's scratch folder | `~/.slp/<project>/features/<slug>/design/`: `<round>/` (with `round.md`), `tasks/`, and `work/` (the Lead's scratch folder; the plugin never writes there) |
 | Human messages SLP recorded | `~/.slp/<project>/project.jsonl` |
 | Worktrees | `~/.slp-worktrees/<project>/`: `feat-<slug>` (Lead), `slp-<slug>-T<n>-<k>` (Peer), `slp-<slug>-qa-<n>-…` (QA, removed after the round) |
 | Plugin output | `$PASEO plugin logs slp` |
@@ -250,6 +251,18 @@ Before you choose a feature's direction, the Lead looks at the repo the way a st
 - A change the Supervisor can show is local from the repo (one place, no new contract, store or job) skips the survey, and the brief says `survey: skipped — <reason>`.
 - Excerpts are short (at most 5 lines of 200 characters) and marked as quoted data. The plugin never runs the Lead's search commands.
 - In-flight features from before rev 5.18 run as before: no survey, no size warning.
+
+## Design step (rev 5.25)
+
+A feature that shows you something new gets a design step before the spec, so you see screens before 17 tasks are built on them.
+
+- The Lead's survey says what a person sees of the change: `none`, `existing` (the change stays inside screens and patterns the repo already has) or `new` (new screens or a new look).
+- `new`: after you pick the option, the Lead makes 2–3 design directions and takes pictures of each (a throwaway prototype or static HTML; nothing of it stays in the repo). The Supervisor shows you the pictures in its tab and asks one question: which direction. The pictures are in `~/.slp/<project>/features/<slug>/design/<round>/`, and each is also given as a plain path in case the chat does not show it.
+- You may hand in your own design instead (a mock, a picture, a link): tell the Supervisor where the file is, and no round is made.
+- The spec then has a `## Design` section: the chosen direction, the screens, what is fixed and what is free. QA compares the real screens with the pictures before ship.
+- `existing`: no round. You get a screenshot of the first task that shows something, as information; nothing waits on you.
+- You can say "skip the design step" at any time; the Supervisor records it and goes on, and nobody asks again.
+- Features that were already running when this revision was loaded run as before: no design step is asked of them.
 
 ## Final review (rev 5.19)
 

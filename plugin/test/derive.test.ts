@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { SlpEvent } from "../server/store/events";
-import { acceptanceBlockers, deriveFeature, specBlocker, specWait, surveyPending, type PlanTask } from "../server/store/derive";
+import { acceptanceBlockers, deriveFeature, specBlocker, specWait, surveyPending, uiOf, type PlanTask } from "../server/store/derive";
 
 let seq = 0;
 function ev(kind: SlpEvent["kind"], data: Record<string, unknown> = {}, extra: Partial<SlpEvent> = {}): SlpEvent {
@@ -20,6 +20,18 @@ const accepted = (t: string, commit: string) => [
 ];
 
 describe("deriveFeature", () => {
+  it("reads ui from a survey and null from one recorded before rev 5.25; uiOf follows the chosen survey, else the latest (rev 5.25)", () => {
+    const brief = (data: Record<string, unknown> = {}) => ev("brief", { version: 1, sha256: "b", path: "p", ...data }, { by_role: "supervisor" });
+    const survey = (v: number, ui?: string) => ev("survey", { version: v, sha256: `s${v}`, path: `s${v}`, options: [{ id: "O1", name: "a", smallest: true, size: { tasks: 3, newArtifacts: 0 } }], recommend: { option: "O1", reason: "r" }, ...(ui ? { ui } : {}) });
+    const old = deriveFeature("f", [brief(), survey(1)]);
+    expect(old.survey!.ui).toBeNull();
+    expect(uiOf(old)).toBeNull();
+    expect(uiOf(deriveFeature("f", [brief()]))).toBeNull();
+    expect(uiOf(deriveFeature("f", [brief(), survey(1, "new")]))).toBe("new");
+    expect(uiOf(deriveFeature("f", [brief(), survey(1, "existing"), survey(2, "new")]))).toBe("new");
+    expect(uiOf(deriveFeature("f", [brief(), survey(1, "existing"), survey(2, "new"), brief({ chosen: { survey: 1, option: "O1" } })]))).toBe("existing");
+    expect(deriveFeature("f", [brief(), survey(1, "purple")]).survey!.ui).toBeNull();
+  });
   it("reads the Lead's kickoff from its first assign; an assign without one is consult (rev 5.18)", () => {
     expect(deriveFeature("f", []).leadKickoff).toBeNull();
     expect(deriveFeature("f", [ev("assign", { role: "lead", agentId: "l1", baseBranch: "origin/main" }, { by_role: "supervisor" })]).leadKickoff).toBe("consult");

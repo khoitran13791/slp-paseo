@@ -573,6 +573,30 @@ describe("shared contracts", () => {
   });
 });
 
+describe("slp_survey ui (rev 5.25)", () => {
+  it("records ui on the survey event and tells the Supervisor what it means for the next steps", async () => {
+    for (const [ui, re] of [["new", /UI: the survey says "new"[\s\S]*ask the Lead for a design round/], ["existing", /UI: the survey says "existing"[\s\S]*no design round/], ["none", /UI: the survey says "none"/]] as const) {
+      const w = world();
+      await w.call(w.sup, "slp_brief", { feature: "cache", title: "C", markdown: "# B", premises: [] });
+      expect((await w.call(w.lead, "slp_survey", surveyArgs({ ui, uiBasis: "the basis" }))).isError).toBeFalsy();
+      expect(w.events().filter((e) => e.kind === "survey").at(-1)!.data).toMatchObject({ ui, uiBasis: "the basis" });
+      expect(deriveFeature("cache", w.events()).survey!.ui).toBe(ui);
+      expect(w.ctx.router.pending().some((p) => p.to.role === "supervisor" && re.test(p.text) && p.text.includes(`UI: ${ui} — the basis`))).toBe(true);
+    }
+  });
+  it("records a survey without ui (a Lead started before the reload) and tells the Supervisor to send it back if the request shows a person anything (Review Focus 1)", async () => {
+    const w = world();
+    await w.call(w.sup, "slp_brief", { feature: "cache", title: "C", markdown: "# B", premises: [] });
+    const args = surveyArgs();
+    delete args.ui; delete args.uiBasis;
+    const r = await w.call(w.lead, "slp_survey", args);
+    expect(r.isError, r.text).toBeFalsy();
+    expect(w.events().filter((e) => e.kind === "survey").at(-1)!.data).not.toHaveProperty("ui");
+    expect(deriveFeature("cache", w.events()).survey!.ui).toBeNull();
+    expect(w.ctx.router.pending().some((p) => p.to.role === "supervisor" && /UI: the survey states no ui\. If the request shows a person anything, send it back/.test(p.text))).toBe(true);
+  });
+});
+
 describe("slp_survey (rev 5.18)", () => {
   const surveyOf = (w: ReturnType<typeof world>) => w.events().filter((e) => e.kind === "survey").at(-1)!;
   it("saves a new survey version, records O# by position with name, smallest and size, and sends the render to the Supervisor", async () => {

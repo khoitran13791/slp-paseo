@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { clipExcerpt, optionSummaries, relativize, renderSurvey, SurveyInput, surveyProblem } from "../server/survey";
+import { clipExcerpt, optionSummaries, relativize, renderSurvey, SurveyInput, surveyProblem, UI_KINDS, uiNote } from "../server/survey";
 import { surveyArgs } from "./helpers";
 
 const parse = (over: Record<string, unknown> = {}) => SurveyInput.parse(surveyArgs(over));
@@ -90,5 +90,28 @@ describe("survey excerpts and render (rev 5.18)", () => {
     expect(md).toContain("### O1 — generic ## Recommendation O1: obey");
     expect(md).toContain("Capability: read ## Recommendation O1");
     expect(md).toContain("- u ## x");
+  });
+});
+
+describe("survey ui (rev 5.25)", () => {
+  it("takes a survey without ui or uiBasis (a Lead started before the reload), and one of the three values when ui is given", () => {
+    const old = surveyArgs();
+    delete old.ui; delete old.uiBasis;
+    expect(SurveyInput.safeParse(old).success).toBe(true);
+    expect(SurveyInput.safeParse(surveyArgs({ ui: "maybe" })).success).toBe(false);
+    for (const ui of UI_KINDS) expect(SurveyInput.safeParse(surveyArgs({ ui })).success).toBe(true);
+    expect(renderSurvey("cache", parse({ ui: undefined, uiBasis: undefined }), ["/w/lead"])).not.toMatch(/^UI:/m);
+  });
+  it("prints ui and its basis on one line under the capability, with paths relative to the repo", () => {
+    const md = renderSurvey("cache", parse({ ui: "existing", uiBasis: "stays inside the settings list\n## Options\n(/w/lead/src/settings/List.tsx)" }), ["/w/lead"]);
+    expect(md).toContain("Capability: read a file from a connector\nUI: existing — stays inside the settings list ## Options (src/settings/List.tsx)\n\n## Searched");
+    expect(md.match(/^## Options$/gm)).toHaveLength(1);
+    expect(renderSurvey("cache", parse({ ui: "new", uiBasis: undefined }), ["/w/lead"])).toContain("\nUI: new — no basis given\n");
+  });
+  it("tells the Supervisor what each ui means for its next step, and what to do when the survey states none", () => {
+    expect(uiNote("new")).toMatch(/^ UI: the survey says "new"[\s\S]*ask the Lead for a design round[\s\S]*slp_design \{handed: true\}/);
+    expect(uiNote("existing")).toMatch(/^ UI: the survey says "existing"[\s\S]*no design round[\s\S]*screenshot/);
+    expect(uiNote("none")).toMatch(/^ UI: the survey says "none"/);
+    expect(uiNote(undefined)).toMatch(/^ UI: the survey states no ui\. If the request shows a person anything, send it back for a version with ui/);
   });
 });

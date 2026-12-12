@@ -239,5 +239,7 @@ export const surveyArgs = (over: Record<string, unknown> = {}): Record<string, u
     { name: "OneDrive only", how: "A readFile tool beside the OneDrive connector.", smallest: true, rollback: "remove the tool", size: { tasks: 4, newArtifacts: 0 } },
   ],
   recommend: { option: "O2", reason: "smallest; the seam can come with the second connector" },
+  ui: "none",
+  uiBasis: "a tool for agents: no person sees a change",
   ...over,
 });

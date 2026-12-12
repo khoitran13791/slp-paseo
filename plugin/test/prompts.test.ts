@@ -505,7 +505,9 @@ describe("rev 5.25 prompts: the design step", () => {
     expect(p).toMatch(/If the human says to skip the design step, write slp_brief with design_skipped: "<their words>" and a decision D# with source "human"/);
     expect(p).toMatch(/"Design check" line[^\n]*send the spec back to the Lead first/);
     expect(p).toMatch(/changes something the human decided: take it to the human, unless they just picked that direction themself/);
-    expect(p).toMatch(/visible_late warning[^\n]*never blocks the plan/);
+    // True whether plans come to the Supervisor or auto-approve, when visible_late reaches only the Lead (rev 5.25 final review M3).
+    expect(p).toMatch(/- Plan check, when a plan comes to you for review: tasks marked visible[^\n]*visible_late warning[^\n]*never blocks the plan/);
+    expect(p).not.toMatch(/visible_late warning comes with the plan/);
     expect(p).toMatch(/Pass them on to the human as information[^\n]*ask nothing/);
   });
   it("Supervisor and Lead: a design round for a survey without ui only while no spec version is approved, so one rotated in mid-build starts none (rev 5.25 final review I1)", () => {

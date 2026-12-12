@@ -953,6 +953,8 @@ describe("the Supervisor decides spec-level challenges (rev 5.24)", () => {
     expect(st.challenges.get("C1")).toMatchObject({ open: true });
     expect(st.challenges.get("C2")).toMatchObject({ open: false, outcome: "accepted" });
     expect(toLead(w).at(-1)).toMatch(/Replacement held: C1 waits on the human about D2/);
+    expect(toLead(w).at(-1)).toMatch(/Do not put a change to D2 in a spec version before the human answers C1\./);
+    expect(toLead(w).at(-1)).not.toMatch(/do not wait for the human/);
     // The human's answer can still be recorded truthfully.
     await w.human(w.sup, "đổi sang 200 ms");
     expect((await w.call(w.sup, "slp_human_decision", { feature: "cache", decides: "supersede", target: "D2", quote: "đổi sang 200 ms", replacement: { kind: "decision", title: "debounce 200 ms" } })).isError).toBeFalsy();

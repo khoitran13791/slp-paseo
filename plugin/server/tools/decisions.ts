@@ -173,7 +173,7 @@ function resolveSpecLevel(ctx: Ctx, who: Identity, feature: string, events: read
   const ids = same.map((x) => x.id).join(", ");
   const waits = asked ? `${asked} on ${c.target} still waits for the human's answer, so tasks parked on ${c.target} stay parked.` : null;
   routeFrom(ctx, who, leadAddress(who.project, feature), a.outcome === "accepted"
-    ? `${ids} accepted by the Supervisor as an amendment: ${a.reason}.${note} Write the next spec version with it (slp_spec); the Supervisor approves a version that only carries its amendments, so do not wait for the human. ${waits ?? `Tasks parked on ${c.target} are free again; tell the Peer that raised it.`}`
+    ? `${ids} accepted by the Supervisor as an amendment: ${a.reason}.${note} ${asked ? `Do not put a change to ${c.target} in a spec version before the human answers ${asked}.` : "Write the next spec version with it (slp_spec); the Supervisor approves a version that only carries its amendments, so do not wait for the human."} ${waits ?? `Tasks parked on ${c.target} are free again; tell the Peer that raised it.`}`
     : `${ids} rejected by the Supervisor: ${a.reason}. ${waits ?? `${c.target} stands; tasks parked on it are free again. Tell the Peer that raised it.`}`);
   return `${ids} ${a.outcome}.${note}${a.outcome === "accepted" ? ` When the Lead's next spec version only carries your amendments, approve it with slp_approve_spec {version, changes, amendments: [${same.map((x) => `"${x.id}"`).join(", ")}]}.` : ""}${asked ? ` ${asked} stays open: it is your question to the human, and only their answer closes it.` : ""} The ship package lists this under "Decided without you".`;
 }

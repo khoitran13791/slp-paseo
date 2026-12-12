@@ -396,6 +396,8 @@ async function tickOnce(ctx: Ctx): Promise<void> {
           const title = `SLP ${feature}: waiting on you`;
           const open = (w: { agentId?: string }) => w.agentId ?? sup.agentId ?? undefined;
           for (const w of humanWaits(ctx, project, feature, ctx.now(), 0)) {
+            // Rev 5.24: a spec version after an approved one is first the Supervisor's to approve; the human is not pinged for it at once.
+            if (w.supervisorMay) continue;
             // Already past the reminder (a plugin restart): the reminder below sends the one notification.
             if (ctx.flags.humanReminded.has(`now:${w.key}`) || w.minutes >= ctx.config.limits.humanReminderMinutes) continue;
             ctx.flags.humanReminded.add(`now:${w.key}`);
@@ -405,7 +407,9 @@ async function tickOnce(ctx: Ctx): Promise<void> {
             if (ctx.flags.humanReminded.has(w.key)) continue;
             ctx.flags.humanReminded.add(w.key);
             // The notice may sit in the queue while the Supervisor works; it checks the state before it asks (review Codex 2026-10-23).
-            notify(ctx, supervisorAddress(project, feature), `${feature}: "${w.what}" has waited on the human for ${w.minutes} min. Check slp_state first; if it still waits, remind them in one line in your tab, otherwise ignore this.`);
+            notify(ctx, supervisorAddress(project, feature), w.supervisorMay
+              ? `${feature}: the latest spec version has waited ${w.minutes} min for an approval, and the plan, spawns and accepts wait with it. Check slp_state first. If it only carries your amendments, approve it now with slp_approve_spec; if it carries a change from the human's side, remind them in one line in your tab.`
+              : `${feature}: "${w.what}" has waited on the human for ${w.minutes} min. Check slp_state first; if it still waits, remind them in one line in your tab, otherwise ignore this.`);
             ctx.notifyHuman({ title, body: `Still waiting after ${w.minutes} min: ${w.what}`, key: `${w.key}:reminder`, open: open(w) });
           }
           for (const w of supervisorWaits(ctx, project, feature, ctx.now())) {

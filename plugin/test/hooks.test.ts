@@ -285,6 +285,27 @@ describe("permissions, archive, tick", () => {
     expect(sup.filter((t) => /cache: spec-level challenge C1 on D1 has waited 61 min\. Decide it with slp_resolve when its outcome stays on your side, or take it to the human\./.test(t))).toHaveLength(1);
     expect(sup.filter((t) => /cache: challenge C2 on T1 has waited 61 min without an answer from the Lead\./.test(t))).toHaveLength(1);
   });
+  it("does not ping the human at once for a spec version that follows an approved one, and reminds once, saying the Supervisor may approve it (rev 5.24)", async () => {
+    const w = world();
+    const got: Array<{ title: string; body: string; key: string; open?: string }> = [];
+    w.ctx.notifyHuman = (n) => { got.push(n); };
+    w.store.append({ feature: "cache", kind: "spec", by_role: "lead", by_agent: "lead-1", data: { version: 1, sha256: "s1", path: "p", premises: [] } });
+    w.store.append({ feature: "cache", kind: "human_decision", by_role: "supervisor", by_agent: "sup-1", data: { decides: "approve_spec", target: "s1", quote: "duyệt" } });
+    w.store.append({ feature: "cache", kind: "spec", by_role: "lead", by_agent: "lead-1", data: { version: 2, sha256: "s2", path: "p", premises: [] } });
+    await tick(w.ctx);
+    await tick(w.ctx);
+    expect(got).toEqual([]);
+    w.ctx.now = () => new Date(Date.now() + 31 * 60_000);
+    await tick(w.ctx);
+    await tick(w.ctx);
+    await tick(w.ctx);
+    const toSup = [...w.ctx.router.pending().filter((p) => p.to.role === "supervisor").map((p) => p.text), ...w.paseo.sent.filter((s) => s.agentId === "sup-1").map((s) => s.text)].filter((t) => t.includes("the latest spec version has waited"));
+    expect(toSup).toHaveLength(1);
+    expect(toSup[0]).toMatch(/has waited 31 min for an approval[\s\S]*approve it now with slp_approve_spec[\s\S]*remind them in one line/);
+    expect(got).toHaveLength(1);
+    expect(got[0]!.body).toBe("Still waiting after 31 min: approve spec v2 (the Supervisor approves it instead when it only carries its amendments)");
+  });
+
   it("does not remind the human about a feature that was halted or shipped", async () => {
     const w = world();
     const got: unknown[] = [];

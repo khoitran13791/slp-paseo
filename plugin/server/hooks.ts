@@ -374,8 +374,20 @@ async function tickOnce(ctx: Ctx): Promise<void> {
           const age = (ctx.now().getTime() - Date.parse(c.ts)) / 60_000;
           const limit = ctx.config.limits.challengeAnswerMinutes;
           const key = `${project}/${feature}/${c.id}`; // C1 exists in every feature (review Codex 2026-10-22)
-          if (age > 2 * limit && !ctx.flags.challengeNudged.has(`${key}:sup`)) { ctx.flags.challengeNudged.add(`${key}:sup`); notify(ctx, supervisorAddress(project, feature), `${feature}: challenge ${c.id} on ${c.target} has waited ${Math.round(age)} min without an answer from the Lead.`); }
-          else if (age > limit && !ctx.flags.challengeNudged.has(`${key}:lead`)) { ctx.flags.challengeNudged.add(`${key}:lead`); notify(ctx, leadAddress(project, feature), `${c.id} has waited ${Math.round(age)} min. Resolve it (slp_resolve / slp_rule) or escalate it.`); }
+          // Rev 5.24: a spec-level challenge is the Supervisor's to decide (or the human's); the Lead can only pass it on. Same timing, true words.
+          const spec = c.level === "spec";
+          const min = Math.round(age);
+          if (age > 2 * limit && !ctx.flags.challengeNudged.has(`${key}:sup`)) {
+            ctx.flags.challengeNudged.add(`${key}:sup`);
+            notify(ctx, supervisorAddress(project, feature), spec
+              ? `${feature}: spec-level challenge ${c.id} on ${c.target} has waited ${min} min. Decide it with slp_resolve when its outcome stays on your side, or take it to the human.`
+              : `${feature}: challenge ${c.id} on ${c.target} has waited ${min} min without an answer from the Lead.`);
+          } else if (age > limit && !ctx.flags.challengeNudged.has(`${key}:lead`)) {
+            ctx.flags.challengeNudged.add(`${key}:lead`);
+            notify(ctx, leadAddress(project, feature), spec
+              ? `${c.id} on ${c.target} is spec-level and has waited ${min} min. You cannot resolve it: if the Supervisor has not seen it, escalate it with slp_challenge {target: "${c.target}", level: "spec"}; otherwise remind the Supervisor (slp_send to "supervisor"). Keep running the tasks that do not depend on it.`
+              : `${c.id} has waited ${min} min. Resolve it (slp_resolve / slp_rule) or escalate it.`);
+          }
         }
         const sup = ctx.identities.current("supervisor", project, feature);
         if (sup) {

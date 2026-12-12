@@ -7,6 +7,7 @@ import { contractQueues, holderOf } from "../server/planCheck";
 import { chosenOption, deriveFeature } from "../server/store/derive";
 import { EVENT_KINDS } from "../server/store/events";
 import { decisionTools } from "../server/tools/decisions";
+import { LINE_A } from "../server/decidedAlone";
 import { bound, EXAMPLES, humanSays, makeCtx, specArgs, surveyArgs } from "./helpers";
 
 function world() {
@@ -381,7 +382,7 @@ describe("challenges, questions, messages", () => {
     const w = world();
     await w.call(w.peer, "slp_challenge", { target: "D1", level: "plan", claim: "D1 is false", evidence: "npm test -- retry exits 1: expected 200", impact: "T1", smallest_correction: "Redis" });
     expect((await w.call(w.lead, "slp_resolve", { challenge: "C1", outcome: "rejected", reason: "nah" })).text).toMatch(/spec-level/);
-    expect(w.ctx.router.pending().at(-1)!.text).toMatch(/Only the human decides this/);
+    expect(w.ctx.router.pending().at(-1)!.text).toMatch(/The Supervisor decides this, or the human when it touches their side/);
     await w.call(w.peer, "slp_challenge", { target: "contract: auth-api", claim: "contract breaks login", evidence: "npm test -- login exits 1: 401", impact: "T1", smallest_correction: "add a field" });
     const c2 = deriveFeature("cache", w.events()).challenges.get("C2")!;
     expect(c2).toMatchObject({ level: "spec", target: "contract:auth-api" });
@@ -813,5 +814,99 @@ describe("size_over_estimate (rev 5.18)", () => {
     expect(v1).toContain("### O2 — OneDrive only (smallest)");
     expect(v1).toContain("- Size: 4 tasks");
     expect((await w.call(w.lead, "slp_plan", { markdown: "# P", tasks: many(7) })).text).toMatch(/the 4 the chosen option v1\/O2 estimated/);
+  });
+});
+
+describe("the Supervisor decides spec-level challenges (rev 5.24)", () => {
+  const CH = { claim: "c", evidence: "evidence text here", impact: "T4", smallest_correction: "s" };
+  /** Spec v1 names D1 (the human's) and D2 (the Supervisor's own choice), and the human approved it. */
+  async function approved(w: ReturnType<typeof world>) {
+    await w.call(w.sup, "slp_brief", { feature: "cache", title: "C", markdown: "x", premises: [{ kind: "decision", title: "Redis", source: "human" }, { kind: "decision", title: "debounce 300 ms" }] });
+    await w.call(w.lead, "slp_spec", specArgs("# Spec\nD1 D2\n## Decisions added by the Lead\nNone."));
+    await w.human(w.sup, "duyệt");
+    await w.call(w.sup, "slp_human_decision", { feature: "cache", decides: "approve_spec", quote: "duyệt" });
+  }
+  const toLead = (w: ReturnType<typeof world>) => w.ctx.router.pending().filter((p) => p.to.role === "lead").map((p) => p.text);
+  it("rejects a spec-level challenge itself, closes every open one on that target, and asks nobody", async () => {
+    const w = world();
+    await approved(w);
+    await w.call(w.peer, "slp_challenge", { target: "D1", ...CH });
+    await w.call(w.lead, "slp_challenge", { target: "D1", level: "spec", ...CH });
+    expect(w.ctx.router.pending().at(-1)).toMatchObject({ to: { role: "supervisor" }, text: expect.stringMatching(/Challenge C2 on D1 \(spec\)[\s\S]*Decide it yourself with slp_resolve \{challenge: "C2"\}[\s\S]*goes to the human only when its outcome touches their side: /) });
+    expect(w.ctx.router.pending().at(-1)!.text).toContain(LINE_A);
+    expect(await w.call(w.lead, "slp_resolve", { challenge: "C1", outcome: "rejected", reason: "nah" })).toMatchObject({ isError: true, text: expect.stringMatching(/C1 is spec-level: the Supervisor decides it, or the human when it touches their side/) });
+    const out = await w.call(w.sup, "slp_resolve", { feature: "cache", challenge: "C2", outcome: "rejected", reason: "the bench in the brief already covers retries", replacement: { kind: "decision", title: "never recorded" } });
+    expect(out).toMatchObject({ text: expect.stringMatching(/^C1, C2 rejected\. Replacement ignored: a rejected challenge changes no premise\.[\s\S]*Decided without you/) });
+    expect(w.events().filter((e) => e.kind === "premise")).toHaveLength(2);
+    expect(out.isError).toBeFalsy();
+    const st = deriveFeature("cache", w.events());
+    expect([st.challenges.get("C1"), st.challenges.get("C2")]).toMatchObject([{ open: false, outcome: "rejected" }, { open: false, outcome: "rejected" }]);
+    expect(w.events().filter((e) => e.kind === "challenge_resolved").map((e) => e.data)).toEqual([
+      { outcome: "rejected", reason: "the bench in the brief already covers retries", decided_by: "supervisor" },
+      { outcome: "rejected", reason: "the bench in the brief already covers retries", decided_by: "supervisor" },
+    ]);
+    expect(st.premises.get("D1")!.status).toBe("active");
+    expect(toLead(w).at(-1)).toMatch(/C1, C2 rejected by the Supervisor: the bench in the brief already covers retries\. D1 stands; tasks parked on it are free again/);
+    expect(w.events().filter((e) => e.kind === "human_decision").map((e) => e.data.decides)).toEqual(["approve_spec"]);
+  });
+  it("accepts one as an amendment: with a replacement the old premise is replaced at once, without one only the challenge closes", async () => {
+    const w = world();
+    await approved(w);
+    await w.call(w.lead, "slp_challenge", { target: "D2", level: "spec", ...CH });
+    const out = await w.call(w.sup, "slp_resolve", { feature: "cache", challenge: "C1", outcome: "accepted", reason: "200 ms is what the bench ran", replacement: { kind: "decision", title: "debounce 200 ms" } });
+    expect(out).toMatchObject({ text: expect.stringMatching(/^C1 accepted\. D2 is replaced by D3 \(debounce 200 ms\)[\s\S]*slp_approve_spec \{version, changes, amendments: \["C1"\]\}/) });
+    let st = deriveFeature("cache", w.events());
+    expect(st.premises.get("D2")).toMatchObject({ status: "superseded", supersededBy: "D3" });
+    expect(st.premises.get("D3")).toMatchObject({ status: "active", source: "supervisor", fromBrief: false });
+    expect(w.events().find((e) => e.kind === "challenge_resolved")!.data).toEqual({ outcome: "accepted", reason: "200 ms is what the bench ran", decided_by: "supervisor", replacement: "D3" });
+    expect(toLead(w).at(-1)).toMatch(/C1 accepted by the Supervisor as an amendment: 200 ms is what the bench ran\. D2 is replaced by D3[\s\S]*Write the next spec version[\s\S]*do not wait for the human/);
+    await w.call(w.lead, "slp_challenge", { target: "the usage line of the spec", ...CH });
+    expect((await w.call(w.sup, "slp_resolve", { feature: "cache", challenge: "C2", outcome: "accepted", reason: "pnpm ping runs npm's ping" })).text).toMatch(/^C2 accepted\. When the Lead's next spec version/);
+    st = deriveFeature("cache", w.events());
+    expect(st.challenges.get("C2")).toMatchObject({ open: false, outcome: "accepted" });
+    expect([...st.premises.keys()]).toEqual(["D1", "D2", "D3"]);
+    expect(w.events().some((e) => e.kind === "human_decision" && e.data.decides !== "approve_spec")).toBe(false);
+  });
+  it("leaves replacing a decision the human made to the human, and the human's path still closes the challenge", async () => {
+    const w = world();
+    await approved(w);
+    await w.call(w.lead, "slp_challenge", { target: "D1", level: "spec", ...CH });
+    const before = w.events().length;
+    expect(await w.call(w.sup, "slp_resolve", { feature: "cache", challenge: "C1", outcome: "accepted", reason: "Postgres is enough", replacement: { kind: "decision", title: "Postgres" } }))
+      .toMatchObject({ isError: true, text: expect.stringMatching(/D1 is a decision the human made: replacing it is theirs\. Raise your own slp_challenge on D1, so that the wait on the human shows and is reminded[\s\S]*slp_human_decision/) });
+    expect(w.events()).toHaveLength(before);
+    await w.call(w.sup, "slp_challenge", { feature: "cache", target: "D1", level: "spec", ...CH });
+    await w.human(w.sup, "ừ, dùng Postgres");
+    expect((await w.call(w.sup, "slp_human_decision", { feature: "cache", decides: "supersede", target: "D1", quote: "dùng Postgres", replacement: { kind: "decision", title: "Postgres", source: "human" } })).isError).toBeFalsy();
+    const st = deriveFeature("cache", w.events());
+    expect([...st.challenges.values()].every((c) => !c.open && c.outcome === "accepted")).toBe(true);
+    expect(st.premises.get("D1")).toMatchObject({ status: "superseded", supersededBy: "D3" });
+    expect(w.events().filter((e) => e.kind === "challenge_resolved").some((e) => "decided_by" in e.data)).toBe(false);
+  });
+  it("never closes a question the Supervisor put to the human: that challenge stays open, still waits on the human, and cannot be resolved by its raiser", async () => {
+    const w = world();
+    await approved(w);
+    await w.call(w.sup, "slp_challenge", { feature: "cache", target: "D1", level: "spec", ...CH }); // C1: the Supervisor asks the human
+    await w.call(w.lead, "slp_challenge", { target: "D1", level: "spec", ...CH });                 // C2: the Lead escalates another point on D1
+    const out = await w.call(w.sup, "slp_resolve", { feature: "cache", challenge: "C2", outcome: "rejected", reason: "the brief covers it" });
+    expect(out.text).toMatch(/^C2 rejected\. C1 stays open: it is your question to the human, and only their answer closes it\./);
+    const st = deriveFeature("cache", w.events());
+    expect(st.challenges.get("C2")).toMatchObject({ open: false, outcome: "rejected" });
+    expect(st.challenges.get("C1")).toMatchObject({ open: true, outcome: null });
+    expect(st.waitingOnHuman).toEqual(["decide C1 on D1"]);
+    expect(w.events().filter((e) => e.kind === "challenge_resolved").map((e) => e.refs)).toEqual([["C2"]]);
+    expect(toLead(w).at(-1)).toMatch(/C2 rejected by the Supervisor: the brief covers it\. C1 on D1 still waits for the human's answer, so tasks parked on D1 stay parked\./);
+    expect(await w.call(w.sup, "slp_resolve", { feature: "cache", challenge: "C1", outcome: "rejected", reason: "changed my mind" })).toMatchObject({ isError: true, text: expect.stringMatching(/C1 is a question you put to the human: only their answer closes it \(slp_human_decision\)/) });
+    await w.human(w.sup, "giữ D1");
+    expect((await w.call(w.sup, "slp_human_decision", { feature: "cache", decides: "keep", target: "D1", quote: "giữ D1", reason: "r" })).isError).toBeFalsy();
+    expect(deriveFeature("cache", w.events()).challenges.get("C1")).toMatchObject({ open: false, outcome: "rejected" });
+  });
+  it("still lets only the parent role resolve a plan-level challenge, and says that a replacement sent with one is ignored", async () => {
+    const w = world();
+    await w.call(w.peer, "slp_challenge", { target: "T1", ...CH });
+    expect((await w.call(w.sup, "slp_resolve", { feature: "cache", challenge: "C1", outcome: "rejected", reason: "skipping the Lead" })).text).toMatch(/raised by peer-impl; only its parent role/);
+    expect((await w.call(w.lead, "slp_resolve", { challenge: "C1", outcome: "accepted", reason: "reproduced", replacement: { kind: "decision", title: "ignored" } })).text).toBe("C1 accepted. Replacement ignored: it applies only when the Supervisor accepts a spec-level challenge.");
+    expect(w.events().some((e) => e.kind === "premise")).toBe(false);
+    expect(w.events().find((e) => e.kind === "challenge_resolved")!.data).toEqual({ outcome: "accepted", reason: "reproduced" });
   });
 });

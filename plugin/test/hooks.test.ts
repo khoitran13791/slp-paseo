@@ -268,6 +268,23 @@ describe("permissions, archive, tick", () => {
     expect(got[1]!.body).toContain("31 min");
     expect(got[1]!.key).not.toBe(got[0]!.key);
   });
+  it("nudges about a spec-level challenge in words that are true now that the Supervisor decides it, and about a plan-level one as before (rev 5.24)", async () => {
+    const w = world();
+    w.store.append({ feature: "cache", kind: "challenge", by_role: "lead", by_agent: "lead-1", idPrefix: "C", data: { target: "D1", level: "spec", claim: "c" } });
+    w.store.append({ feature: "cache", kind: "challenge", by_role: "peer-impl", by_agent: "peer-1", idPrefix: "C", data: { target: "T1", level: "plan", claim: "c" } });
+    const told = (agentId: string, role: string) => [...w.ctx.router.pending().filter((p) => p.to.role === role).map((p) => p.text), ...w.paseo.sent.filter((s) => s.agentId === agentId).map((s) => s.text)];
+    w.ctx.now = () => new Date(Date.now() + 31 * 60_000);
+    await tick(w.ctx);
+    const lead = told("lead-1", "lead");
+    expect(lead.filter((t) => /C1 on D1 is spec-level and has waited 31 min\. You cannot resolve it: if the Supervisor has not seen it, escalate it[\s\S]*otherwise remind the Supervisor/.test(t))).toHaveLength(1);
+    expect(lead.filter((t) => /C2 has waited 31 min\. Resolve it \(slp_resolve \/ slp_rule\) or escalate it\./.test(t))).toHaveLength(1);
+    w.ctx.now = () => new Date(Date.now() + 61 * 60_000);
+    await tick(w.ctx);
+    await tick(w.ctx);
+    const sup = told("sup-1", "supervisor");
+    expect(sup.filter((t) => /cache: spec-level challenge C1 on D1 has waited 61 min\. Decide it with slp_resolve when its outcome stays on your side, or take it to the human\./.test(t))).toHaveLength(1);
+    expect(sup.filter((t) => /cache: challenge C2 on T1 has waited 61 min without an answer from the Lead\./.test(t))).toHaveLength(1);
+  });
   it("does not remind the human about a feature that was halted or shipped", async () => {
     const w = world();
     const got: unknown[] = [];

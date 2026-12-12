@@ -143,7 +143,7 @@ export function deriveFeature(slug: string, events: readonly SlpEvent[]): Featur
       case "supersede": {
         const old = e.supersedes ? st.premises.get(e.supersedes) : undefined;
         if (old) Object.assign(old, { status: "superseded", supersededBy: e.refs[0] ?? null, supersededAtSeq: e.seq });
-        // The human chose the replacement, with a quote (supersede comes only from slp_human_decision): it is in force at once.
+        // The replacement is in force at once: the human chose it with a quote (slp_human_decision), or the Supervisor accepted it as an amendment (slp_resolve, rev 5.24).
         const repl = st.premises.get(e.refs[0] ?? "");
         if (repl?.status === "proposed") repl.status = repl.kind === "hypothesis" ? "open" : "active";
         break;

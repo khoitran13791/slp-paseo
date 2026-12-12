@@ -10,7 +10,8 @@ import { optionSummaries, renderSurvey, SurveyInput, surveyProblem } from "../su
 import { exampleIds, sectionOf, subsectionOf } from "../specSections";
 import { edgeAllowed, type Address } from "../router";
 import type { Role } from "../roles";
-import { chosenOption, deriveFeature, surveyPending, taskDef, type FeatureState, type PlanTask, type PremiseState, type SurveyState } from "../store/derive";
+import { chosenOption, deriveFeature, surveyPending, taskDef, type ChallengeState, type FeatureState, type PlanTask, type PremiseState, type SurveyState } from "../store/derive";
+import { LINE_A } from "../decidedAlone";
 import { defineTool, ToolError } from "./define";
 import { checkRepo, headsOf, joinRepo } from "./repoWork";
 import { qualify } from "../touch";
@@ -77,7 +78,7 @@ function matchBriefPremises(known: readonly PremiseState[], input: readonly z.in
 }
 const Task = z.object({ id: z.string().regex(/^T\d+[a-z]?$/), title: z.string().min(1), outcome: z.string().min(1).optional(), dependsOn: z.array(z.string()).default([]), verifies: z.array(z.string()).default([]), touchSet: z.array(z.string()).default([]), verify: z.string(), model: z.string().optional(), waitsOn: z.array(SLUG).default([]), repo: SLUG.optional() });
 
-function addPremises(ctx: Ctx, who: Identity, feature: string, premises: z.infer<typeof Premise>[], spec?: string, origin?: "brief"): string[] {
+function addPremises(ctx: Ctx, who: Identity, feature: string, premises: z.infer<typeof Premise>[], spec?: string, origin?: "brief" | "amendment"): string[] {
   for (const p of premises) if (p.kind === "hypothesis" && !p.verify_by) throw new ToolError(`hypothesis "${p.title}" needs verify_by: a measurement that can fail`);
   // source: who chose it, stored with spec §5.2's values ("self" becomes the caller's role). The spec review shows the self-chosen ones apart (spec §6.1).
   return premises.map((p) => appendAs(ctx, who, feature, { kind: "premise", idPrefix: p.kind === "decision" ? "D" : "H", data: { ...p, source: p.source === "human" ? "human" : who.role === "lead" ? "lead" : "supervisor", spec, ...(origin ? { origin } : {}) } }).id!);
@@ -131,6 +132,37 @@ function settleRequest(id: string, a: { reason: string; cost_if_wrong: string; s
     `Answer once: slp_settle {ruling: "${id}", verdict: "agree" | "object", note}. Judge from the human's side: the brief, what the human decided, the budget.`,
     "Ask the human first, in one question, when the fix changes something the human decided, adds a task or goes over the estimate, or when the ruling leaves lost data or a security hole unfixed; then pass their exact words as quote.",
   ].join("\n");
+}
+
+/**
+ * Rev 5.24: the Supervisor closes a spec-level challenge of the Lead or a Peer, together with every other open one of theirs on the same
+ * target (as slp_human_decision does). A challenge the Supervisor raised is its question to the human, so it stays open: only the human's
+ * answer closes it. decided_by marks the event for the ship package's "Decided without you".
+ */
+function resolveSpecLevel(ctx: Ctx, who: Identity, feature: string, st: FeatureState, c: ChallengeState, a: { outcome: "accepted" | "rejected"; reason: string; replacement?: z.infer<typeof SpecPremise> }): string {
+  const old = st.premises.get(c.target);
+  const replacement = a.outcome === "accepted" ? a.replacement : undefined;
+  // Line A: a change to what the human decided is the human's. Checked before anything is written.
+  if (replacement && old?.source === "human") throw new ToolError(`${c.target} is a decision the human made: replacing it is theirs. Raise your own slp_challenge on ${c.target}, so that the wait on the human shows and is reminded, ask them, and record slp_human_decision {decides: "supersede"}; or accept the amendment without replacement when ${c.target} itself stands`);
+  let newId: string | undefined;
+  let note = "";
+  if (replacement) {
+    [newId] = addPremises(ctx, who, feature, [replacement], undefined, "amendment");
+    if (old && old.status !== "superseded") {
+      appendAs(ctx, who, feature, { kind: "supersede", supersedes: c.target, refs: [newId!], data: { by: "supervisor", reason: a.reason } });
+      note = ` ${c.target} is replaced by ${newId} (${replacement.title}); accepted tasks that depend on ${c.target} are stale.`;
+    } else note = ` New premise ${newId} (${replacement.title}), in force once an approved spec version names it.`;
+  } else if (a.replacement) note = " Replacement ignored: a rejected challenge changes no premise.";
+  const open = [...st.challenges.values()].filter((x) => x.open && x.level === "spec" && x.target === c.target);
+  const same = open.filter((x) => x.byRole !== "supervisor");
+  const asked = open.filter((x) => x.byRole === "supervisor").map((x) => x.id).join(", ");
+  for (const x of same) appendAs(ctx, who, feature, { kind: "challenge_resolved", refs: [x.id], data: { outcome: a.outcome, reason: a.reason, decided_by: "supervisor", ...(newId ? { replacement: newId } : {}) } });
+  const ids = same.map((x) => x.id).join(", ");
+  const waits = asked ? `${asked} on ${c.target} still waits for the human's answer, so tasks parked on ${c.target} stay parked.` : null;
+  routeFrom(ctx, who, leadAddress(who.project, feature), a.outcome === "accepted"
+    ? `${ids} accepted by the Supervisor as an amendment: ${a.reason}.${note} Write the next spec version with it (slp_spec); the Supervisor approves a version that only carries its amendments, so do not wait for the human. ${waits ?? `Tasks parked on ${c.target} are free again; tell the Peer that raised it.`}`
+    : `${ids} rejected by the Supervisor: ${a.reason}. ${waits ?? `${c.target} stands; tasks parked on it are free again. Tell the Peer that raised it.`}`);
+  return `${ids} ${a.outcome}.${note}${a.outcome === "accepted" ? ` When the Lead's next spec version only carries your amendments, approve it with slp_approve_spec {version, changes, amendments: [${same.map((x) => `"${x.id}"`).join(", ")}]}.` : ""}${asked ? ` ${asked} stays open: it is your question to the human, and only their answer closes it.` : ""} The ship package lists this under "Decided without you".`;
 }
 
 export function decisionTools(ctx: Ctx): ToolDef[] {
@@ -468,21 +500,30 @@ export function decisionTools(ctx: Ctx): ToolDef[] {
         const ev = appendAs(ctx, who, feature, { kind: "challenge", idPrefix: "C", refs: [target], data: { ...a, target, level, task: who.task } });
         markCall(who);
         const to = parentAddress(who);
-        const escalate = level === "spec" && to?.role === "lead" ? `\nOnly the human decides this. Escalate it to the Supervisor with slp_challenge {target: "${target}", level: "spec"}, adding your own assessment and evidence.` : "";
+        // Rev 5.24: the Supervisor decides a spec-level challenge whose outcome stays on its side; the rest goes to the human.
+        const escalate = level !== "spec" ? ""
+          : to?.role === "lead" ? `\nThe Supervisor decides this, or the human when it touches their side. Escalate it to the Supervisor with slp_challenge {target: "${target}", level: "spec"}, adding your own assessment and evidence.`
+          : to?.role === "supervisor" ? `\nDecide it yourself with slp_resolve {challenge: "${ev.id}"} when the outcome stays on your side: reject it, or accept it as an amendment (wording, a technical detail, a correction to match what was run or what was accepted). It goes to the human only when its outcome touches their side: ${LINE_A}.`
+          : "";
         if (to) routeFrom(ctx, who, to, `Challenge ${ev.id} on ${target} (${level}): ${a.claim}\nEvidence: ${a.evidence}\nImpact: ${a.impact}\nSmallest correction: ${a.smallest_correction}${escalate}`);
         return who.role === "supervisor" ? `Recorded ${ev.id}. Now ask the human, offering: supersede, keep (with a reason), or change the goal.` : `Recorded ${ev.id}. End your turn; your ${to?.role} decides.`;
       },
     }),
     defineTool({
-      name: "slp_resolve", description: "Resolve a plan-level challenge raised by one of your subordinates.",
+      name: "slp_resolve", description: 'Resolve a plan-level challenge raised by one of your subordinates. Supervisor (rev 5.24): also a spec-level challenge whose outcome stays on your side: "rejected", or "accepted" as an amendment (wording, a technical detail, a correction to match what was run or what was accepted). It closes every open spec-level challenge of the Lead and the Peers on the same target; a challenge you raised yourself is your question to the human and stays open. replacement (with "accepted"): the premise that replaces the challenged one, or a new premise when the target is not a premise.',
       roles: ["lead", "supervisor"],
-      input: z.object({ feature: SLUG.optional(), challenge: z.string().regex(/^C\d+$/), outcome: z.enum(["accepted", "rejected"]), reason: z.string().min(1) }),
+      input: z.object({ feature: SLUG.optional(), challenge: z.string().regex(/^C\d+$/), outcome: z.enum(["accepted", "rejected"]), reason: z.string().min(1), replacement: SpecPremise.optional() }),
       run(who, a) {
         const feature = requireFeature(who, a.feature);
         const events = ctx.stores.feature(who.project, feature).all();
-        const c = deriveFeature(feature, events).challenges.get(a.challenge);
+        const st = deriveFeature(feature, events);
+        const c = st.challenges.get(a.challenge);
         if (!c?.open) throw new ToolError(`${a.challenge} is not open`);
-        if (c.level === "spec") throw new ToolError(`${a.challenge} is spec-level: only the human decides it (slp_human_decision)`);
+        if (c.level === "spec") {
+          if (who.role !== "supervisor") throw new ToolError(`${a.challenge} is spec-level: the Supervisor decides it, or the human when it touches their side. If the Supervisor has not seen it, escalate it with slp_challenge {target: "${c.target}", level: "spec"}`);
+          if (c.byRole === "supervisor") throw new ToolError(`${a.challenge} is a question you put to the human: only their answer closes it (slp_human_decision). For a correction of your own, raise no challenge: send it to the Lead and approve the spec version the Lead writes`);
+          return resolveSpecLevel(ctx, who, feature, st, c, a);
+        }
         // Only the raiser's parent role resolves it, and that is checked before anything is written.
         const ev = events.find((e) => e.kind === "challenge" && e.id === a.challenge)!;
         const raiser = ctx.identities.byAgent(ev.by_agent ?? "");
@@ -490,7 +531,7 @@ export function decisionTools(ctx: Ctx): ToolDef[] {
         if (who.role !== parentRoleOf(to.role)) throw new ToolError(`${a.challenge} was raised by ${to.role}; only its parent role resolves it`);
         appendAs(ctx, who, feature, { kind: "challenge_resolved", refs: [a.challenge], data: { outcome: a.outcome, reason: a.reason } });
         if (raiser) routeFrom(ctx, who, to, `${a.challenge} ${a.outcome}: ${a.reason}`);
-        return `${a.challenge} ${a.outcome}.`;
+        return `${a.challenge} ${a.outcome}.${a.replacement ? " Replacement ignored: it applies only when the Supervisor accepts a spec-level challenge." : ""}`;
       },
     }),
     defineTool({

@@ -123,7 +123,6 @@ function briefNext(ctx: Ctx, project: string, st: FeatureState): string {
   return BRIEF_NEXT_OLD;
 }
 
-/** What the Supervisor reads before it answers a settling ruling (rev 5.23). */
 /** What the Supervisor reads when a design round arrives (rev 5.25): flagged files, the check, the one question, how to record the pick, then the lines to show. */
 function designRequest(feature: string, r: { round: number; dir: string; directions: readonly DesignDirection[] }, markdown: string, flags: readonly string[]): string {
   return [
@@ -150,6 +149,7 @@ function prototypeLeft(ctx: Ctx, who: Identity, st: FeatureState): string[] {
   });
 }
 
+/** What the Supervisor reads before it answers a settling ruling (rev 5.23). */
 function settleRequest(id: string, a: { reason: string; cost_if_wrong: string; settle: { review: string; findings: SettleItem[] } }, open: OutsideFinding[]): string {
   return [
     `${id} settles the findings outside the spec of ${a.settle.review === FINAL ? "the final review" : a.settle.review}.`,

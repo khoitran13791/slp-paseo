@@ -1316,3 +1316,50 @@ describe("the Supervisor approves an amended spec version (rev 5.24)", () => {
     expect((await w.call(w.lead, "slp_plan", PLAN)).isError).toBeFalsy();
   });
 });
+
+describe("survey gaps, concerns and the plan (rev 5.26)", () => {
+  const GAPS = ["did not read HoursDaySheet internals", "did not run the migration on a copy of real data"];
+  const CONCERNS = { security: "not affected: no new input reaches the server", scale: "one list query per staff row; contract C4 caps the page at 200", operations: "not affected: no new job, no new config", data: "a new column; H1 covers the backfill" };
+  const brief = { feature: "cache", title: "C", markdown: "x", premises: [{ kind: "hypothesis", title: "the day sheet keeps one draft per week", verify_by: "open two tabs and save both" }] };
+  const TASKS = [{ id: "T1", title: "probe the day sheet", dependsOn: [], verifies: ["H1"], touchSet: [], verify: "true" }, { id: "T2", title: "build the hours editor", dependsOn: ["H1"], verifies: [], touchSet: [], verify: "true" }];
+  const STATUSES = [{ gap: "G1", status: "carried", note: "T1 opens two tabs and saves both", hypothesis: "H1" }, { gap: "G2", status: "accepted", note: "only O1 migrates, and O2 is chosen" }];
+  /** A survey event as rev 5.18 to 5.25 recorded it: no gaps on the event, so its gaps have no ids. */
+  const oldSurvey = (w: ReturnType<typeof world>) => w.ctx.stores.feature("demo", "cache").append({ feature: "cache", kind: "survey", by_role: "lead", by_agent: "lead-1", data: { ...w.ctx.stores.writeDoc("demo", "cache", "survey", "# Survey — cache\n\n## Gaps\n- did not read HoursDaySheet internals\n"), capability: "c", options: [{ id: "O1", name: "a", smallest: false, size: { tasks: 6, newArtifacts: 1 } }, { id: "O2", name: "b", smallest: true, size: { tasks: 4, newArtifacts: 0 } }], recommend: { option: "O2", reason: "r" } } });
+  async function specAfter(w: ReturnType<typeof world>, survey: () => Promise<unknown> | unknown = () => w.call(w.lead, "slp_survey", surveyArgs({ gaps: GAPS, concerns: CONCERNS })), chosen?: { survey: number; option: string }) {
+    await w.call(w.sup, "slp_brief", brief);
+    await survey();
+    if (chosen) expect((await w.call(w.sup, "slp_brief", { ...brief, chosen })).isError).toBeFalsy();
+    await w.call(w.lead, "slp_spec", specArgs("# Spec\nH1\n## Decisions added by the Lead\nNone."));
+    await w.human(w.sup, "spec ok");
+    expect((await w.call(w.sup, "slp_human_decision", { feature: "cache", decides: "approve_spec", quote: "spec ok" })).isError).toBeFalsy();
+  }
+  const planEvents = (w: ReturnType<typeof world>) => w.events().filter((e) => e.kind === "plan");
+  const toSupervisor = (w: ReturnType<typeof world>, part: string) => w.ctx.router.pending().filter((p) => p.to.role === "supervisor" && p.text.includes(part));
+
+  it("records the survey's gaps as G1, G2… on the event, and tells the Supervisor which concern areas are missing", async () => {
+    const w = world();
+    await w.call(w.sup, "slp_brief", brief);
+    expect((await w.call(w.lead, "slp_survey", surveyArgs({ gaps: GAPS, concerns: { security: CONCERNS.security } }))).isError).toBeFalsy();
+    const ev = w.events().filter((e) => e.kind === "survey").at(-1)!;
+    expect(ev.data.gaps).toEqual([{ id: "G1", text: GAPS[0] }, { id: "G2", text: GAPS[1] }]);
+    expect(deriveFeature("cache", w.events()).survey!.gaps).toEqual([{ id: "G1", text: GAPS[0] }, { id: "G2", text: GAPS[1] }]);
+    expect(readFileSync(String(ev.data.path), "utf8")).toContain("- G1: did not read HoursDaySheet internals");
+    expect(toSupervisor(w, "Survey v1")[0]!.text).toMatch(/Concerns: one line for each of security, scale, operations and data; this survey leaves out scale, operations, data, so send it back for those lines\./);
+    expect((await w.call(w.lead, "slp_survey", surveyArgs({ gaps: [], concerns: CONCERNS }))).isError).toBeFalsy();
+    expect(toSupervisor(w, "Survey v2")[0]!.text).toMatch(/Concerns: one line for each of security, scale, operations and data\. A line says "not affected" with the reason/);
+    expect(toSupervisor(w, "Survey v2")[0]!.text).not.toMatch(/leaves out/);
+    expect(deriveFeature("cache", w.events()).survey!.gaps).toEqual([]);
+  });
+  it("records no gap ids for a survey without the concerns field (a Lead started before the reload), and tells the Supervisor to ask for the lines by message (pre-flight I2)", async () => {
+    const w = world();
+    await w.call(w.sup, "slp_brief", brief);
+    expect((await w.call(w.lead, "slp_survey", surveyArgs({ gaps: GAPS }))).isError).toBeFalsy();
+    const ev = w.events().filter((e) => e.kind === "survey").at(-1)!;
+    expect(ev.data).not.toHaveProperty("gaps");
+    expect(deriveFeature("cache", w.events()).survey!.gaps).toBeNull();
+    const md = readFileSync(String(ev.data.path), "utf8");
+    expect(md).toContain("## Gaps\n- did not read HoursDaySheet internals\n");
+    expect(md).not.toContain("## Concerns");
+    expect(toSupervisor(w, "Survey v1")[0]!.text).toMatch(/Concerns: the survey has no concerns field \(the Lead may predate rev 5\.26\): ask for the four lines \(security, scale, operations, data\) by slp_send; no new version needed\./);
+  });
+});

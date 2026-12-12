@@ -1,4 +1,4 @@
-import type { SurveyOptionSummary } from "../survey";
+import type { SurveyGap, SurveyOptionSummary } from "../survey";
 import { UI_KINDS, type UiKind } from "../survey";
 import type { DesignDirection, DesignRound } from "../design";
 import type { SlpEvent } from "./events";
@@ -26,7 +26,9 @@ export interface RepoJoin { repo: string; path: string; worktree: string; branch
 /** A survey version as its event records it (spec §5.2 rev 5.18). */
 export interface SurveyState { version: number; sha256: string; path: string; seq: number; options: SurveyOptionSummary[]; recommend: { option: string; reason: string } | null; onlyOption?: string;
   /** Rev 5.25: what a person sees of the change; null for a survey recorded before rev 5.25. */
-  ui: UiKind | null }
+  ui: UiKind | null;
+  /** Rev 5.26: the gaps numbered G1, G2…; null when the survey event carries none (recorded before rev 5.26, or sent without concerns), so a plan is asked for no status. */
+  gaps: SurveyGap[] | null }
 export interface FeatureState {
   slug: string; brief: DocState | null; spec: DocState | null; plan: DocState | null;
   /** The latest survey: the survey event with the highest version (spec §5.3 rev 5.18). */
@@ -176,7 +178,7 @@ export function deriveFeature(slug: string, events: readonly SlpEvent[]): Featur
         break;
       }
       case "survey": {
-        const s: SurveyState = { version: Number(e.data.version), sha256: String(e.data.sha256), path: String(e.data.path), seq: e.seq, options: (e.data.options as SurveyOptionSummary[] | undefined) ?? [], recommend: (e.data.recommend as SurveyState["recommend"] | undefined) ?? null, ui: (UI_KINDS as readonly unknown[]).includes(e.data.ui) ? (e.data.ui as UiKind) : null, ...(typeof e.data.onlyOption === "string" ? { onlyOption: e.data.onlyOption } : {}) };
+        const s: SurveyState = { version: Number(e.data.version), sha256: String(e.data.sha256), path: String(e.data.path), seq: e.seq, options: (e.data.options as SurveyOptionSummary[] | undefined) ?? [], recommend: (e.data.recommend as SurveyState["recommend"] | undefined) ?? null, ui: (UI_KINDS as readonly unknown[]).includes(e.data.ui) ? (e.data.ui as UiKind) : null, ...(typeof e.data.onlyOption === "string" ? { onlyOption: e.data.onlyOption } : {}), gaps: Array.isArray(e.data.gaps) ? (e.data.gaps as SurveyGap[]) : null };
         st.surveys.set(s.version, s);
         if (!st.survey || s.version > st.survey.version) st.survey = s;
         break;

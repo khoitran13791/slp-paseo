@@ -194,7 +194,7 @@ export async function buildPack(ctx: Ctx, project: string, feature: string, tick
   if (waiting.length) parts.push(["## Waiting for the Lead's decision", ...waiting].join("\n"));
   const open = openItems(events);
   if (open.size) parts.push(["## Your open items (close one with verdict ok and a note saying what resolved it)", ...[...open].map(([agent, s]) => `- ${agent}: ${s}`)].join("\n"));
-  parts.push(`Judge each agent: ok, watch (look again next time) or intervene. Record it with slp_watch_result { tick: ${tick}, verdicts: [{ agent, verdict, note }] }, then end your turn. If every agent is ok, tell the human one line. To intervene, steer the Lead (slp_send { to: "lead", mode: "steer" }) with one observation and one open question; never message a Peer. A cut-off pack is an observation gap, not a violation: read slp_activity first.`);
+  parts.push(`Judge each agent: ok, watch (look again next time) or intervene. Record it with slp_watch_result { tick: ${tick}, verdicts: [{ agent, verdict, note }] }, then end your turn. Say nothing to the human on this tick unless it changed something for them: a new request, a changed one, or a result they are waiting for. To intervene, steer the Lead (slp_send { to: "lead", mode: "steer" }) with one observation and one open question; never message a Peer. A cut-off pack is an observation gap, not a violation: read slp_activity first.`);
   return parts.join("\n\n");
 }
 

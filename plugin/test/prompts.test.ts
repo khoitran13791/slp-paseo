@@ -8,6 +8,7 @@ import { finalReviewBrief, finalReviewPrompt, peerReviewPrompt } from "../server
 import { qaBrief, qaPrompt } from "../server/prompts/qa";
 import { earlierReviews } from "../server/tools/work";
 import { supervisorPrompt } from "../server/prompts/supervisor";
+import { LINE_A } from "../server/decidedAlone";
 import type { PremiseState, TaskState } from "../server/store/derive";
 
 const ident = (role: Identity["role"], extra: Partial<Identity> = {}): Identity =>
@@ -110,11 +111,11 @@ describe("role prompts", () => {
     expect(p).toContain("purpose first");
     expect(p).toContain("2–3 approaches");
     expect(p).toContain("edge cases and failure modes");
-    expect(p).toContain("Never settle a point yourself to keep the interview short");
+    expect(p).toContain("never settle a point that is the human's to keep the interview short");
     expect(p).toContain('source "human"');
     expect(p).toContain("call the Lead in");
     expect(p).toContain("at most two rounds");
-    expect(p).toContain("the two gates (spec, ship)");
+    expect(p).toContain("the first approval of the spec; ship");
     expect(p).not.toContain("heartbeat");
     expect(p).not.toContain("brief is approved");
   });
@@ -133,7 +134,7 @@ describe("role prompts", () => {
     expect(p).toContain("evidence from the repo");
     expect(p).toContain("Do not concede without evidence");
     expect(p).toContain("## Decisions added by the Lead");
-    expect(p).toContain("A premise binds work only once the human approves a spec that names it");
+    expect(p).toContain("A premise binds work only once a spec version that names it is approved");
   });
   it("peer-impl prompt names its worktree and verify command and forbids commits", () => {
     const p = promptFor(ident("peer-impl"), { task });
@@ -276,9 +277,11 @@ describe("rev 5.16 prompt rules", () => {
     expect(sup).toMatch(/never the feature's code/);
     expect(sup).toMatch(/local mode.*merge feat\//s);
   });
-  it("Supervisor: record the item first, then ask; end every message to the human with their to-do line", () => {
+  it("Supervisor: record the item first, then ask; the to-do line ends only a message with a new or changed request (rev 5.24)", () => {
     expect(sup).toMatch(/Record the item in SLP first/);
-    expect(sup).toMatch(/Việc của m: không có/);
+    expect(sup).toMatch(/Việc của m: duyệt spec v2/);
+    expect(sup).not.toMatch(/Việc của m: không có/);
+    expect(sup).not.toMatch(/End every message to the human/);
   });
   it("Lead: researches the web and registries freely", () => {
     expect(lead).toMatch(/WebFetch, WebSearch/);
@@ -405,5 +408,46 @@ describe("several repos (rev 5.21)", () => {
     const p = supervisorPrompt("demo", "f");
     expect(p).toContain("## Several repos (rev 5.21)");
     for (const s of ["slp_brief repos", 'digest\'s "Repos:" line', "merge feat/<slug> into the base of every repo that stayed local"]) expect(p).toContain(s);
+  });
+});
+
+describe("rev 5.24 prompts: the Supervisor decides small things", () => {
+  const sup = supervisorPrompt("demo", "f"), lead = leadPrompt("f");
+  it("Supervisor: line A says what goes to the human, word for word, and the rest is its own", () => {
+    expect(sup).toContain('What goes to the human, and nothing else (rev 5.24): the goal; scope or cost (work beyond the spec that needs a new task or goes over the estimate; a new one-way door); a change to behaviour the human decided (a D# with source "human"); an action that cannot be undone or that leaves the machine; the first approval of the spec; ship. Everything else is yours');
+    expect(sup).toContain(`What goes to the human, and nothing else (rev 5.24): ${LINE_A}. Everything else is yours`);
+    expect(sup).not.toMatch(/Escalating to the human only/);
+    expect(sup).not.toMatch(/Decide a premise change yourself/);
+    expect(sup).toMatch(/You never[\s\S]*Replace a decision the human made \(a D# with source "human"\) yourself/);
+  });
+  it("Supervisor: resolves a spec-level challenge on its side, approves an amended spec version, and one reply answers several questions", () => {
+    expect(sup).toMatch(/Spec-level challenges \(rev 5\.24\)[\s\S]*slp_resolve \{challenge, outcome, reason\}[\s\S]*accept it as an amendment \(wording, a technical detail, a correction to match what was run or what was accepted\)/);
+    expect(sup).toMatch(/slp_approve_spec \{version, changes, amendments\}[\s\S]*so the plan, spawns and accepts are not held/);
+    expect(sup).toMatch(/A spec approval and a ship approval each need a message of their own/);
+    expect(sup).toMatch(/One message may answer several premise questions \(supersede, keep\) and settlements/);
+    expect(sup).not.toMatch(/one message backs only one decision/);
+    expect(sup).not.toMatch(/ask about each one separately/);
+    expect(sup).toMatch(/Your own slp_challenge is always a question to the human, and only their answer closes it\. For a correction of your own with no challenge behind it, raise none: send the correction to the Lead with slp_send and approve the version the Lead writes with slp_approve_spec/);
+    expect(sup).toMatch(/When the human disagrees with something you decided alone, raise slp_challenge on it, ask them, and record their answer with slp_human_decision/);
+  });
+  it("Supervisor: asks once, says nothing on a quiet watch tick, and the plugin's reminder is the only repeat", () => {
+    expect(sup).toMatch(/Ask once \(rev 5\.24\)\. Tell the human what you need from them when the need appears and when it changes/);
+    expect(sup).toMatch(/A message that brings no new or changed request ends without that line/);
+    expect(sup).toMatch(/Say nothing to the human on a tick unless it changed something for them/);
+    expect(sup).not.toMatch(/if everything is ok, tell the human one line/);
+    expect(sup).toMatch(/that reminder is the only time you repeat a request/);
+  });
+  it("Supervisor: the brainstorm asks only what the human will notice, proposes the edge cases, and lists its own choices under \"I assume\"", () => {
+    expect(sup).toMatch(/Ask the human only what changes the option, the scope, the cost, or behaviour they will notice/);
+    expect(sup).toMatch(/Where the repo has a precedent or the default is obvious, decide it yourself and record it as a decision D# with source "self"/);
+    expect(sup).toMatch(/propose an answer for each in one list, instead of asking them one by one/);
+    expect(sup).toMatch(/"I assume" \(every choice you made yourself, one line each\), and let the human correct it in one reply/);
+    expect(sup).not.toMatch(/There is no limit on questions/);
+    expect(sup).toMatch(/"Decided without you" section in their language/);
+  });
+  it("Lead: writes the next spec version after an accepted amendment without waiting for the human", () => {
+    expect(lead).toMatch(/The Supervisor decides such a challenge itself, or asks the human when it touches their side \(rev 5\.24\)/);
+    expect(lead).toMatch(/the Supervisor approves a version that only carries its amendments, so do not wait for the human/);
+    expect(lead).toMatch(/A premise binds work only once a spec version that names it is approved/);
   });
 });

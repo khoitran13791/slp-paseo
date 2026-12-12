@@ -96,6 +96,15 @@ describe("watchTick", () => {
     expect(w.paseo.timelineFetches).not.toContain("lead-1");
     expect(w.paseo.timelineFetches).toContain("peer-1");
   });
+  it("tells the Supervisor to say nothing to the human on a tick that changed nothing for them (rev 5.24)", async () => {
+    const w = world();
+    await watchTick(w.ctx);
+    w.paseo.statuses.set("lead-1", "running");
+    w.advance(16); await watchTick(w.ctx);
+    const pack = w.packs()[0]!.text;
+    expect(pack).toMatch(/Say nothing to the human on this tick unless it changed something for them: a new request, a changed one, or a result they are waiting for\./);
+    expect(pack).not.toMatch(/tell the human one line/);
+  });
   it("replaces an undelivered pack, and records the Supervisor's verdict on a sent one", async () => {
     const w = world();
     await watchTick(w.ctx);

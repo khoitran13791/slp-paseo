@@ -38,6 +38,7 @@ const WRITERS: Record<EventKind, readonly Actor[]> = {
   qa: ["supervisor"],
   qa_result: ["plugin"],
   survey: ["lead"],
+  design: ["lead", "supervisor"], // rev 5.25: the Lead's design round; the Supervisor only for a design the human handed in
   repo_join: ["plugin"],
 };
 

@@ -1,5 +1,6 @@
 import type { SurveyOptionSummary } from "../survey";
 import { UI_KINDS, type UiKind } from "../survey";
+import type { DesignDirection, DesignRound } from "../design";
 import type { SlpEvent } from "./events";
 
 /** `outcome`: what the human or the next task can do once the task is done (descriptive; not part of taskDef). */
@@ -60,6 +61,10 @@ export interface FeatureState {
   approvedRepos: string[] | null;
   /** Rev 5.24: the latest approved spec version, its file, and who approved it: the human, or the Supervisor for a version that only carries its amendments. Null before any approval. */
   approvedSpec: { version: number; by: "human" | "supervisor"; path: string } | null;
+  /** Rev 5.25: every design round by its number; a design the human handed in is a round with handed: true. */
+  designs: Map<number, DesignRound>;
+  /** Rev 5.25: the latest design round, or null. */
+  design: DesignRound | null;
 }
 
 const TASK_KINDS = new Set(["assign", "report", "commit", "evidence", "review", "release", "ops"]);
@@ -111,7 +116,7 @@ export function uiOf(st: FeatureState): UiKind | null {
 }
 
 export function deriveFeature(slug: string, events: readonly SlpEvent[]): FeatureState {
-  const st: FeatureState = { slug, brief: null, spec: null, plan: null, survey: null, surveys: new Map(), surveySkipped: null, chosen: null, premises: new Map(), tasks: new Map(), challenges: new Map(), halted: false, waitingOnHuman: [], lastWatch: null, approvedVerify: null, approvedExamples: null, approvedSetup: null, baseBranch: null, baseWarning: null, pushedNotShipped: null, leadKickoff: null, repos: new Map(), repoVerify: new Map(), approvedRepos: null, approvedSpec: null };
+  const st: FeatureState = { slug, brief: null, spec: null, plan: null, survey: null, surveys: new Map(), surveySkipped: null, chosen: null, premises: new Map(), tasks: new Map(), challenges: new Map(), halted: false, waitingOnHuman: [], lastWatch: null, approvedVerify: null, approvedExamples: null, approvedSetup: null, baseBranch: null, baseWarning: null, pushedNotShipped: null, leadKickoff: null, repos: new Map(), repoVerify: new Map(), approvedRepos: null, approvedSpec: null, designs: new Map(), design: null };
   let planTasks: PlanTask[] = [];
   const specPremises = new Map<string, string[]>(); // spec sha256 → Lead premises that version relies on
   const dropped = new Set<string>();
@@ -149,6 +154,12 @@ export function deriveFeature(slug: string, events: readonly SlpEvent[]): Featur
           if (c && typeof c.option === "string") st.chosen = { survey: Number(c.survey), option: c.option };
         }
         break;
+      case "design": {
+        const r: DesignRound = { round: Number(e.data.round), dir: String(e.data.dir), handed: e.data.handed === true, directions: (e.data.directions as DesignDirection[] | undefined) ?? [], seq: e.seq };
+        st.designs.set(r.round, r);
+        if (!st.design || r.round > st.design.round) st.design = r;
+        break;
+      }
       case "survey": {
         const s: SurveyState = { version: Number(e.data.version), sha256: String(e.data.sha256), path: String(e.data.path), seq: e.seq, options: (e.data.options as SurveyOptionSummary[] | undefined) ?? [], recommend: (e.data.recommend as SurveyState["recommend"] | undefined) ?? null, ui: (UI_KINDS as readonly unknown[]).includes(e.data.ui) ? (e.data.ui as UiKind) : null, ...(typeof e.data.onlyOption === "string" ? { onlyOption: e.data.onlyOption } : {}) };
         st.surveys.set(s.version, s);

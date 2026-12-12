@@ -8,7 +8,8 @@ import { chosenOption, deriveFeature } from "../server/store/derive";
 import { EVENT_KINDS } from "../server/store/events";
 import { decisionTools } from "../server/tools/decisions";
 import { decidedAloneLines, LINE_A } from "../server/decidedAlone";
-import { bound, EXAMPLES, humanSays, makeCtx, specArgs, surveyArgs } from "./helpers";
+import { trustRepo } from "../server/git";
+import { bound, EXAMPLES, humanSays, initRepo, makeCtx, pictureAt, specArgs, surveyArgs } from "./helpers";
 
 function world() {
   const w = makeCtx();
@@ -594,6 +595,77 @@ describe("slp_survey ui (rev 5.25)", () => {
     expect(w.events().filter((e) => e.kind === "survey").at(-1)!.data).not.toHaveProperty("ui");
     expect(deriveFeature("cache", w.events()).survey!.ui).toBeNull();
     expect(w.ctx.router.pending().some((p) => p.to.role === "supervisor" && /UI: the survey states no ui\. If the request shows a person anything, send it back/.test(p.text))).toBe(true);
+  });
+});
+
+describe("slp_design (rev 5.25)", () => {
+  const two = (w: ReturnType<typeof world>) => ({ directions: [{ name: "Calm cards", summary: "Cards on a grey page.", pictures: [pictureAt(w.home, "a.png")] }, { name: "Dense table", summary: "One table.", pictures: [pictureAt(w.home, "b.png")] }] });
+  const designDir = (w: ReturnType<typeof world>, n: number) => join(w.ctx.stores.featureDir("demo", "cache"), "design", String(n));
+  it("copies the pictures, records the round, writes round.md, and sends the Supervisor the lines to show with one question", async () => {
+    const w = world();
+    const r = await w.call(w.lead, "slp_design", two(w));
+    expect(r.isError, r.text).toBeFalsy();
+    expect(r.text).toMatch(/^Saved design round 1 \(2 directions, 2 pictures\)/);
+    const dir = designDir(w, 1);
+    expect(existsSync(join(dir, "1-1.png")) && existsSync(join(dir, "2-1.png"))).toBe(true);
+    const ev = w.events().find((e) => e.kind === "design")!;
+    expect(ev.by_role).toBe("lead");
+    expect(ev.data).toMatchObject({ round: 1, dir, handed: false, directions: [{ n: 1, name: "Calm cards", pictures: [join(dir, "1-1.png")] }, { n: 2, name: "Dense table", pictures: [join(dir, "2-1.png")] }] });
+    expect(readFileSync(join(dir, "round.md"), "utf8")).toContain(`![1 — Calm cards (1/1)](${join(dir, "1-1.png")})\n${join(dir, "1-1.png")}`);
+    const sent = w.ctx.router.pending().filter((p) => p.to.role === "supervisor" && p.text.includes("Design round 1 for cache"));
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.text).toMatch(/A weak round goes back to the Lead[\s\S]*ask one question: which direction[\s\S]*slp_brief \{design: \{round: 1, direction: <number>\}\}[\s\S]*## 2 — Dense table/);
+    expect(deriveFeature("cache", w.events()).design).toMatchObject({ round: 1, handed: false });
+    expect((await w.call(w.lead, "slp_design", two(w))).text).toMatch(/^Saved design round 2/);
+    expect([...deriveFeature("cache", w.events()).designs.keys()]).toEqual([1, 2]);
+  });
+  it("writes nothing for a picture file that is missing, and stores but flags one that does not look like a picture (Review Focus 2)", async () => {
+    const w = world();
+    const before = w.events().length;
+    const bad = two(w);
+    bad.directions[1]!.pictures = [join(w.home, "nope.png")];
+    const r = await w.call(w.lead, "slp_design", bad);
+    expect(r).toMatchObject({ isError: true, text: expect.stringMatching(/1 picture cannot be stored:\n- direction 2: [^\n]*nope\.png: no such file\nNothing was saved/) });
+    expect(w.events().length).toBe(before);
+    expect(existsSync(join(w.ctx.stores.featureDir("demo", "cache"), "design"))).toBe(false);
+    expect(w.ctx.router.pending().some((p) => p.text.includes("Design round"))).toBe(false);
+    writeFileSync(join(w.home, "error.png"), "<html>502</html>");
+    bad.directions[1]!.pictures = [join(w.home, "error.png")];
+    const flagged = await w.call(w.lead, "slp_design", bad);
+    expect(flagged.isError, flagged.text).toBeFalsy();
+    expect(flagged.text).toMatch(/\nFlagged for the Supervisor:\n- direction 2: [^\n]*error\.png: does not look like a PNG/);
+    expect(w.ctx.router.pending().some((p) => p.to.role === "supervisor" && /Open these files before you show the round[^\n]*\n- direction 2: [^\n]*error\.png: does not look like a PNG \(a failed screenshot\?\)/.test(p.text))).toBe(true);
+  });
+  it("records a design the human handed in, any file or a link, from the Supervisor or the Lead, and asks nobody to choose", async () => {
+    const w = world();
+    writeFileSync(join(w.home, "mock.pdf"), "%PDF-1.7");
+    const r = await w.call(w.sup, "slp_design", { directions: [{ name: "The human's mock", summary: "Sent in the chat on 2026-12-12.", pictures: [join(w.home, "mock.pdf"), "https://www.figma.com/file/abc"] }] });
+    expect(r.isError, r.text).toBeFalsy();
+    expect(r.text).toMatch(/^Recorded the design the human handed in as round 1[\s\S]*slp_brief \{design: \{round: 1, direction: 1\}\}[\s\S]*No design round is needed\.$/);
+    expect(w.events().find((e) => e.kind === "design")!.data).toMatchObject({ handed: true, directions: [{ n: 1, pictures: [join(designDir(w, 1), "1-1.pdf"), "https://www.figma.com/file/abc"] }] });
+    expect(w.ctx.router.pending().some((p) => p.to.role === "supervisor" && p.text.includes("which direction"))).toBe(false);
+    expect(w.ctx.router.pending().some((p) => p.to.role === "lead" && /The human handed in a design: round 1[\s\S]*Make no design round/.test(p.text))).toBe(true);
+    const fromLead = await w.call(w.lead, "slp_design", { handed: true, directions: [{ name: "Mock v2", summary: "s", pictures: [pictureAt(w.home, "m.png")] }] });
+    expect(fromLead.text).toMatch(/^Recorded the design the human handed in as round 2[\s\S]*The Supervisor records it as the chosen design/);
+    expect(w.ctx.router.pending().some((p) => p.to.role === "supervisor" && /The Lead recorded a design the human handed in as round 2[\s\S]*slp_brief \{design: \{round: 2, direction: 1\}\}/.test(p.text))).toBe(true);
+  });
+  it("tells the Lead what its prototype left in its worktrees, reads a relative picture from its worktree, and refuses a halted feature (Review Focus 5)", async () => {
+    const w = world();
+    const wt = initRepo(); const wt2 = initRepo();
+    trustRepo(wt); trustRepo(wt2); // the plugin's git helper reads only repos SLP registered; a real Lead's worktrees belong to them
+    writeFileSync(join(wt, "proto.html"), "<html>"); pictureAt(wt, "shot.png"); writeFileSync(join(wt2, "proto.css"), "a{}");
+    w.ctx.stores.feature("demo", "cache").append({ feature: "cache", kind: "repo_join", by_role: "plugin", by_agent: null, data: { repo: "desktop", path: "/repos/desktop", worktree: wt2, branch: "feat/cache", baseBranch: "main" } });
+    const lead2 = bound(w.ctx, { role: "lead", project: "demo", feature: "cache", task: null, worktree: wt, reviewCommit: null, parentAgentId: "sup-1" }, "lead-2");
+    const r = await w.call(lead2, "slp_design", { directions: [{ name: "Calm cards", summary: "s", pictures: ["shot.png"] }] });
+    expect(r.isError, r.text).toBeFalsy();
+    expect(r.text).toMatch(/Your worktree still holds what git does not know or sees changed: proto\.html, shot\.png, desktop:proto\.css\. Remove these before any task is accepted: a leftover file can block a merge/);
+    w.ctx.stores.feature("demo", "cache").append({ feature: "cache", kind: "human_decision", by_role: "supervisor", by_agent: "sup-1", data: { decides: "change_goal", target: "", quote: "q" } });
+    expect(await w.call(w.lead, "slp_design", two(w))).toMatchObject({ isError: true, text: "feature cache is halted: the human changed the goal; start a new feature" });
+  });
+  it("is a tool of the Lead and the Supervisor only, and design is an event kind", async () => {
+    const w = world();
+    expect((await w.call(w.peer, "slp_design", two(w))).text).toBe("not available to peer-impl");
+    expect(EVENT_KINDS).toContain("design");
   });
 });
 

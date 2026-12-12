@@ -20,6 +20,14 @@ const accepted = (t: string, commit: string) => [
 ];
 
 describe("deriveFeature", () => {
+  it("keeps every design round and the latest one; a design the human handed in is a round (rev 5.25)", () => {
+    const round = (n: number, handed = false) => ev("design", { round: n, dir: `/h/f/design/${n}`, handed, directions: [{ n: 1, name: "Calm cards", summary: "s", pictures: [`/h/f/design/${n}/1-1.png`] }] });
+    expect(deriveFeature("f", []).design).toBeNull();
+    const st = deriveFeature("f", [round(1), round(2, true)]);
+    expect([...st.designs.keys()]).toEqual([1, 2]);
+    expect(st.design).toMatchObject({ round: 2, handed: true, dir: "/h/f/design/2", directions: [{ n: 1, name: "Calm cards" }] });
+    expect(st.designs.get(1)!.handed).toBe(false);
+  });
   it("reads ui from a survey and null from one recorded before rev 5.25; uiOf follows the chosen survey, else the latest (rev 5.25)", () => {
     const brief = (data: Record<string, unknown> = {}) => ev("brief", { version: 1, sha256: "b", path: "p", ...data }, { by_role: "supervisor" });
     const survey = (v: number, ui?: string) => ev("survey", { version: v, sha256: `s${v}`, path: `s${v}`, options: [{ id: "O1", name: "a", smallest: true, size: { tasks: 3, newArtifacts: 0 } }], recommend: { option: "O1", reason: "r" }, ...(ui ? { ui } : {}) });

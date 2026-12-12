@@ -1,7 +1,10 @@
+import { existsSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { z } from "zod";
 import { appendAs, claimContracts, heldByOthers, humanMessagesFor, leadAddress, notify, refreshDigest, releaseContracts, repoOf, requireFeature, routeFrom, supervisorAddress, syncHumanMessages, waitsOfOthers, type Ctx } from "../context";
 import { FINAL, finalReviewOn } from "../finalReview";
-import { headOf } from "../git";
+import { DesignInput, designFlags, designProblem, renderDesign, storeDesign, type DesignDirection } from "../design";
+import { changedFiles, headOf } from "../git";
 import type { Identity } from "../identity";
 import type { ToolDef } from "../mcp/server";
 import { checkPlan, contractsOf } from "../planCheck";
@@ -121,6 +124,32 @@ function briefNext(ctx: Ctx, project: string, st: FeatureState): string {
 }
 
 /** What the Supervisor reads before it answers a settling ruling (rev 5.23). */
+/** What the Supervisor reads when a design round arrives (rev 5.25): flagged files, the check, the one question, how to record the pick, then the lines to show. */
+function designRequest(feature: string, r: { round: number; dir: string; directions: readonly DesignDirection[] }, markdown: string, flags: readonly string[]): string {
+  return [
+    `Design round ${r.round} for ${feature}: ${r.directions.length} direction${r.directions.length === 1 ? "" : "s"}, stored in ${r.dir} (round.md there holds the lines below).`,
+    ...(flags.length ? ["Open these files before you show the round; one that is not a picture of the direction goes back to the Lead:", ...flags] : []),
+    "Check it before the human sees it: the directions really differ, and the pictures show the main screens of the chosen option. A weak round goes back to the Lead with slp_send; do not ask the human about it.",
+    "Then show the human every picture and ask one question: which direction. Copy the picture lines below as they are (the Paseo chat shows a local picture written as a markdown image; the plain path under it is for when it does not), put each summary in the human's language, and ask nothing else in that message.",
+    `When the human picks, record it with slp_brief {design: {round: ${r.round}, direction: <number>}} and, in the same call, a decision D# with source "human" that names the direction and the folder ${r.dir}, quoting the human. If they want a direction changed, ask the Lead for a new round; the pick then names that round.`,
+    "",
+    markdown,
+  ].join("\n");
+}
+
+/**
+ * What `git status` still shows in the Lead's worktrees after a round (rev 5.25). A safety net: the prompt says to write nothing there,
+ * because an untracked file where a merged commit adds one makes the merge in the Lead's worktree fail (pre-flight review I3).
+ * A worktree that cannot be read is skipped.
+ */
+function prototypeLeft(ctx: Ctx, who: Identity, st: FeatureState): string[] {
+  const places = [{ label: "", path: who.worktree }, ...[...st.repos.values()].map((j) => ({ label: `${j.repo}:`, path: j.worktree as string | null }))];
+  return places.flatMap((p) => {
+    if (!p.path || !existsSync(p.path)) return [];
+    try { return changedFiles(p.path).map((f) => `${p.label}${f}`); } catch (error) { ctx.log(`could not read ${p.path} after slp_design`, error); return []; }
+  });
+}
+
 function settleRequest(id: string, a: { reason: string; cost_if_wrong: string; settle: { review: string; findings: SettleItem[] } }, open: OutsideFinding[]): string {
   return [
     `${id} settles the findings outside the spec of ${a.settle.review === FINAL ? "the final review" : a.settle.review}.`,
@@ -390,6 +419,37 @@ export function decisionTools(ctx: Ctx): ToolDef[] {
         appendAs(ctx, who, feature, { kind: "spec_approved", data: { sha256: sha, version: v, changes: a.changes, amendments: known, activated, ...(gates.length ? { changedGates: gates } : {}) } });
         routeFrom(ctx, who, leadAddress(who.project, feature), `The Supervisor approved spec v${v} as amended: ${a.changes}. Carry on; write a new plan version only if the amendment changes a task.`);
         return `Approved spec v${v} (${st.spec.sha256.slice(0, 12)}) as amended${known.length ? ` (challenges ${known.join(", ")})` : ""}.${activated.length ? ` It puts ${activated.join(", ")} in force.` : ""} The ship package lists it under "Decided without you".${gates.length ? ` It changes what the human approved: ${gates.join("; ")}. The human sees this in the ship package, under "Decided without you".` : ""}${unknown.length ? ` Left out of amendments: ${unknown.join(", ")} (not a spec-level challenge you accepted with slp_resolve; a contract of the spec is also written C#: name it in changes instead).` : ""}`;
+      },
+    }),
+    defineTool({
+      name: "slp_design", description: 'Rev 5.25, before the spec of a feature whose survey says ui "new": submit a design round of 2–3 directions, each with a name, a summary and pictures (PNG, JPEG, GIF or WebP files: screenshots of a throwaway prototype or of static HTML, made in the design folder\'s work/ subfolder, never in your worktree; absolute paths). The plugin copies the pictures to the feature\'s design/<round>/ folder and sends them to the Supervisor, who shows the human and asks one question: which direction. handed: true records a design the human handed in instead (one direction; its files may be of any type, or an http(s) link), and no round is made. A Supervisor\'s call is always recorded as handed in.',
+      roles: ["lead", "supervisor"],
+      input: DesignInput.extend({ feature: SLUG.optional() }),
+      run(who, a) {
+        const feature = requireFeature(who, a.feature);
+        const st = deriveFeature(feature, ctx.stores.feature(who.project, feature).all());
+        if (st.halted) throw new ToolError(haltedMessage(feature)); // before anything is written
+        // A Supervisor makes no directions: what it records is a design the human handed in.
+        const input = { directions: a.directions, handed: a.handed || who.role === "supervisor" };
+        const problem = designProblem(input, who.worktree);
+        if (problem) throw new ToolError(problem); // nothing is written
+        const saved = storeDesign(ctx.stores.featureDir(who.project, feature), input, who.worktree);
+        const markdown = renderDesign(feature, { ...saved, handed: input.handed });
+        writeFileSync(join(saved.dir, "round.md"), markdown, { mode: 0o600 });
+        appendAs(ctx, who, feature, { kind: "design", data: { round: saved.round, dir: saved.dir, handed: input.handed, directions: saved.directions } });
+        if (input.handed) {
+          const record = `slp_brief {design: {round: ${saved.round}, direction: ${saved.directions.length === 1 ? "1" : "<number>"}}} and, in the same call, a decision D# with source "human" that names it and quotes the human`;
+          if (who.role === "lead") routeFrom(ctx, who, supervisorAddress(who.project, feature), `The Lead recorded a design the human handed in as round ${saved.round} (${saved.dir}; round.md lists its files). No design round is needed. Record it as the chosen design: ${record}.`);
+          else if (ctx.identities.current("lead", who.project, feature)) routeFrom(ctx, who, leadAddress(who.project, feature), `The human handed in a design: round ${saved.round} in ${saved.dir} (round.md lists its files). Make no design round; the spec's "## Design" follows this design.`);
+          return `Recorded the design the human handed in as round ${saved.round} (${saved.dir}). ${who.role === "lead" ? "The Supervisor records it as the chosen design." : `Now record it as the chosen design: ${record}.`} No design round is needed.`;
+        }
+        const flags = designFlags(input, who.worktree); // stored anyway; the Supervisor opens them first (pre-flight review I2)
+        routeFrom(ctx, who, supervisorAddress(who.project, feature), designRequest(feature, saved, markdown, flags));
+        const pictures = saved.directions.reduce((n, d) => n + d.pictures.length, 0);
+        const left = prototypeLeft(ctx, who, st);
+        const leftNote = left.length ? ` Your worktree still holds what git does not know or sees changed: ${left.slice(0, 10).join(", ")}${left.length > 10 ? ` and ${left.length - 10} more` : ""}. Remove these before any task is accepted: a leftover file can block a merge into your worktree, and a changed tracked file stops it. Make the next prototype in the design folder's work/ subfolder.` : "";
+        const flagNote = flags.length ? `\nFlagged for the Supervisor:\n${flags.join("\n")}` : "";
+        return `Saved design round ${saved.round} (${saved.directions.length} direction${saved.directions.length === 1 ? "" : "s"}, ${pictures} picture${pictures === 1 ? "" : "s"}) in ${saved.dir}. The Supervisor shows them to the human and asks which direction; end your turn.${leftNote}${flagNote}`;
       },
     }),
     defineTool({

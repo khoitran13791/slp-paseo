@@ -119,6 +119,7 @@ function designPickProblem(designs: ReadonlyMap<number, DesignRound>, pick: { ro
 
 /** Rev 5.25: the last sentence of slp_brief's result about the design step, with a leading space; "" when nothing is to be said. */
 function designNext(st: FeatureState): string {
+  if (st.approvedSpec) return ""; // Ruling 9: after the first approval the design question is settled (final review M1)
   const pick = chosenDirection(st);
   if (pick) return ` Design: round ${pick.round}, direction ${pick.n} (${pick.name}); its pictures are in ${pick.dir}.`;
   if (st.designSkipped !== null) return ` Design: skipped (${st.designSkipped}).`;

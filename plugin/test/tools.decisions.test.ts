@@ -705,6 +705,18 @@ describe("slp_brief design (rev 5.25)", () => {
     await other.call(other.lead, "slp_survey", surveyArgs({ ui: "existing", uiBasis: "the settings list, src/settings/List.tsx" }));
     expect((await other.call(other.sup, "slp_brief", { ...base, chosen: { survey: 1, option: "O2" } })).text).not.toMatch(/Design:/);
   });
+  it("says nothing about the design step once a spec version is approved: the design question is settled (rev 5.25 final review M1)", async () => {
+    const w = world();
+    await w.call(w.sup, "slp_brief", base);
+    await w.call(w.lead, "slp_survey", surveyArgs({ ui: "new", uiBasis: "a new quiz screen" }));
+    expect((await w.call(w.sup, "slp_brief", { ...base, chosen: { survey: 1, option: "O2" } })).text).toMatch(/Ask the Lead for the design round now/);
+    await w.call(w.lead, "slp_spec", specArgs("# Spec\n## Decisions added by the Lead\nNone."));
+    await w.human(w.sup, "spec ok");
+    expect((await w.call(w.sup, "slp_human_decision", { feature: "cache", decides: "approve_spec", quote: "spec ok" })).isError).toBeFalsy();
+    const after = await w.call(w.sup, "slp_brief", base);
+    expect(after.isError, after.text).toBeFalsy();
+    expect(after.text).not.toMatch(/Design:/);
+  });
   it("records a design step the human skipped, on one line, and stops asking for the round (Review Focus 4)", async () => {
     const w = world();
     await w.call(w.sup, "slp_brief", base);

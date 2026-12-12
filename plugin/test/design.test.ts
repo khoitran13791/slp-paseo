@@ -1,7 +1,9 @@
 import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { DesignInput, designFlags, designProblem, fileProblem, pictureFlag, renderDesign, storeDesign } from "../server/design";
+import { DesignInput, designCheck, designFlags, designProblem, fileProblem, pictureFlag, renderDesign, storeDesign } from "../server/design";
+import { deriveFeature } from "../server/store/derive";
+import type { SlpEvent } from "../server/store/events";
 import { pictureAt, PNG_BYTES, tmpDir } from "./helpers";
 
 const input = (over: Record<string, unknown> = {}) => DesignInput.parse({ directions: [{ name: "Calm cards", summary: "Cards on a grey page.", pictures: ["a.png"] }, { name: "Dense table", summary: "One table.", pictures: ["b.png", "c.png"] }], ...over });
@@ -71,5 +73,40 @@ describe("design pictures (rev 5.25)", () => {
     ].join("\n"));
     const handed = renderDesign("cache", { round: 2, handed: true, directions: [{ n: 1, name: "Mock", summary: "s", pictures: ["https://www.figma.com/file/abc", "/h/design/2/1-2.pdf"] }] });
     expect(handed).toBe("# Design round 2 — cache (handed in by the human)\n\n## 1 — Mock\ns\n\nhttps://www.figma.com/file/abc\n\n/h/design/2/1-2.pdf\n");
+  });
+});
+
+let seq = 0;
+const ev = (kind: SlpEvent["kind"], data: Record<string, unknown> = {}, by_role: SlpEvent["by_role"] = "lead"): SlpEvent =>
+  ({ seq: ++seq, ts: "2026-12-12T00:00:00.000Z", feature: "f", kind, id: null, by_role, by_agent: null, refs: [], supersedes: null, data });
+const brief = (data: Record<string, unknown> = {}) => ev("brief", { version: 1, sha256: "b", path: "/h/f/brief.v1.md", ...data }, "supervisor");
+const survey = (ui?: string) => ev("survey", { version: 1, sha256: "s", path: "/h/f/survey.v1.md", options: [{ id: "O1", name: "a", smallest: true, size: { tasks: 3, newArtifacts: 0 } }], recommend: { option: "O1", reason: "r" }, ...(ui ? { ui } : {}) });
+const round = (handed = false) => ev("design", { round: 1, dir: "/h/f/design/1", handed, directions: [{ n: 1, name: "Calm cards", summary: "s", pictures: ["/h/f/design/1/1-1.png"] }, { n: 2, name: "Dense table", summary: "s", pictures: ["/h/f/design/1/2-1.png"] }] });
+const picked = brief({ design: { round: 1, direction: 2 } });
+const SPEC = "# Spec\n## Examples\n| E1 | a | b |\n";
+const WITH_DESIGN = `${SPEC}## Design\nDirection 2, Dense table [D4].\n`;
+
+describe("the spec's design check (rev 5.25)", () => {
+  const check = (events: SlpEvent[], md: string) => designCheck(deriveFeature("f", events), md);
+  it("names a ui-new feature with no chosen direction, and a missing Design section", () => {
+    expect(check([brief(), survey("new")], SPEC)).toEqual([
+      'the survey says ui "new" and no design direction is chosen: the design round comes first (the Lead\'s slp_design, then the human\'s pick recorded with slp_brief design), or the human hands a design in',
+      'the spec has no "## Design" section: the chosen direction and its D#, each screen with the picture it follows, what is fixed (layout, components, type), and the E# rows QA checks against a picture',
+    ]);
+    expect(check([brief(), survey("new"), round()], WITH_DESIGN)).toHaveLength(1); // a round nobody picked from is not a chosen direction
+    expect(check([brief(), survey("new"), round(), picked], SPEC)).toEqual([expect.stringMatching(/^the spec has no "## Design" section/)]);
+    expect(check([brief(), survey("new"), round(), picked], WITH_DESIGN)).toEqual([]);
+    expect(check([brief(), survey("new"), brief({ design_skipped: "the human: no design round" })], SPEC)).toEqual([]); // the human skipped it (Review Focus 4)
+  });
+  it("accepts a design the human handed in as the chosen direction, whatever the survey says", () => {
+    expect(check([brief(), survey("new"), round(true), picked], WITH_DESIGN)).toEqual([]);
+    expect(check([brief(), round(true), picked], SPEC)).toEqual([expect.stringMatching(/^the spec has no "## Design" section/)]);
+  });
+  it("asks a ui-existing spec only for the section, and says nothing for ui none or a survey from before rev 5.25 (Review Focus 1)", () => {
+    expect(check([brief(), survey("existing")], SPEC)).toEqual(['the survey says ui "existing" and the spec has no "## Design" section naming the screen and pattern it reuses, with its path']);
+    expect(check([brief(), survey("existing")], WITH_DESIGN)).toEqual([]);
+    expect(check([brief(), survey("none")], SPEC)).toEqual([]);
+    expect(check([brief(), survey()], SPEC)).toEqual([]);
+    expect(check([brief()], SPEC)).toEqual([]);
   });
 });

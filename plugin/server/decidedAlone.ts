@@ -1,6 +1,6 @@
 import type { FeatureState } from "./store/derive";
 import type { SlpEvent } from "./store/events";
-import { exampleRows } from "./specSections";
+import { exampleRows, sectionOf } from "./specSections";
 
 /**
  * Line A (rev 5.24): what goes to the human. Everything else is the Supervisor's to decide, and the ship package lists it under
@@ -20,7 +20,7 @@ const setupOf = (s: string | null | undefined): string => (s ? `\`${s}\`` : "non
 
 /**
  * What the latest spec version changes against the approved one in what the human approved explicitly: the verify and setup commands
- * (each repo's) and the Examples (rev 5.24 final review F3). Read mechanically and recorded, never refused. `read` gives a spec file's
+ * (each repo's) and the Examples (rev 5.24 final review F3). Rev 5.25: and the "## Design" section. Read mechanically and recorded, never refused. `read` gives a spec file's
  * text, or null when it cannot be read. Empty when nothing is approved yet or nothing changed.
  */
 export function changedGates(st: FeatureState, read: (path: string) => string | null): string[] {
@@ -52,6 +52,11 @@ export function changedGates(st: FeatureState, read: (path: string) => string | 
       if (changed.length) out.push(`examples changed: ${changed.join(", ")}`);
     }
   }
+  // Rev 5.25: "## Design" holds the direction the human picked; a later version that changes it is printed like the gates above, never
+  // refused (pre-flight review I5). Whitespace does not count. Nothing is said when a spec file cannot be read.
+  const oldDoc = read(was.path), newDoc = read(spec.path);
+  const design = (doc: string) => (sectionOf(doc, "Design") ?? "").replace(/\s+/g, " ").trim();
+  if (oldDoc !== null && newDoc !== null && design(oldDoc) !== design(newDoc)) out.push("design section changed");
   return out;
 }
 

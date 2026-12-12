@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { z } from "zod";
 import { appendAs, claimContracts, heldByOthers, humanMessagesFor, leadAddress, notify, refreshDigest, releaseContracts, repoOf, requireFeature, routeFrom, supervisorAddress, syncHumanMessages, waitsOfOthers, type Ctx } from "../context";
 import { FINAL, finalReviewOn } from "../finalReview";
-import { DesignInput, designFlags, designProblem, renderDesign, storeDesign, type DesignDirection, type DesignRound } from "../design";
+import { DesignInput, designCheck, designFlags, designProblem, renderDesign, storeDesign, type DesignDirection, type DesignRound } from "../design";
 import { changedFiles, headOf } from "../git";
 import type { Identity } from "../identity";
 import type { ToolDef } from "../mcp/server";
@@ -395,6 +395,12 @@ export function decisionTools(ctx: Ctx): ToolDef[] {
         if (names.length && ctx.config.flags.qa && sectionOf(a.markdown, "Run") === null) throw new ToolError(`a spec with more than one repo needs a "## Run" section: how to run ${[who.project, ...names].join(" and ")} together, so QA can run the feature end to end (rev 5.21)`);
         const examples = exampleIds(a.markdown);
         if (!examples.length) throw new ToolError('the spec needs a "## Examples" section: a table with one row per example, ids E1, E2… in the first column, then what the user does and what they see, concrete enough to check; normal, edge and error cases (rev 5.17). Before ship a QA agent runs every row on the real app.');
+        // Rev 5.25: lines for the Supervisor's spec check, only while no version is approved: after the human's first approval the
+        // design question is settled, and a later version is rev 5.24's to approve (pre-flight review I4). The spec is saved either way.
+        const designLines = last === null ? designCheck(before, a.markdown) : [];
+        const designNote = designLines.length ? `\nDesign check (rev 5.25): ${designLines.join("; ")}. Send this spec back to the Lead first (slp_send); do not approve it and do not ask the human to approve it. If the human said to skip the design step, record it with slp_brief design_skipped: "<their words>" and a decision D# with source "human"; this check is silent after that.` : "";
+        const designResult = designLines.length ? ` Design check: ${designLines.join("; ")}. The Supervisor sends this version back instead of having it approved: fix what is yours in a new version; for a missing direction, wait for the design round.` : "";
+        const walkDesign = sectionOf(a.markdown, "Design") !== null ? 'its "## Design" section, after the Examples, ' : "";
         const doc = ctx.stores.writeDoc(who.project, feature, "spec", a.markdown);
         for (const g of regs) joinRepo(ctx, who.project, feature, g.input);
         const ids = addPremises(ctx, who, feature, a.premises, doc.sha256);
@@ -402,10 +408,10 @@ export function decisionTools(ctx: Ctx): ToolDef[] {
         appendAs(ctx, who, feature, { kind: "spec", data: { ...doc, premises: [...carried, ...ids], verify: a.verify, examples, ...(a.setup ? { setup: a.setup } : {}), ...(names.length ? { repos: a.repos.map((r, i) => ({ repo: names[i]!, verify: r.verify, ...(r.setup ? { setup: r.setup } : {}) })) } : {}) } });
         const repoNote = names.length ? ` Repos: ${a.repos.map((r, i) => `${names[i]} — verify ${r.verify.map((c) => `\`${c}\``).join("; ")}${r.setup ? `, setup \`${r.setup}\`` : ""}`).join("; ")} (ship order: ${[who.project, ...names].join(", ")}).${sectionOf(a.markdown, "Repos") === null ? ' Warning: the spec has no "## Repos" section; ask the Lead for one (one line per repo: name, main checkout, role; the merge order if it matters).' : ""}` : "";
         routeFrom(ctx, who, supervisorAddress(who.project, feature), `Spec v${doc.version} for ${feature} is ready at ${doc.path}${ids.length ? ` (new premises ${ids.join(", ")}, active once this version is approved)` : ""}. The verify command(s) it recorded, which ship runs: ${a.verify.map((c) => `\`${c}\``).join("; ")}.${a.setup ? ` The setup command, which the plugin runs in every new Peer, reviewer and QA worktree and before the ship verify: \`${a.setup}\`.` : ""}${repoNote} ${last === null
-          ? `Check it against the brainstorm record, walk the human through it in their language (what it does, its \"## Examples\" table (${examples.join(", ")}), translated as it is, not a table of your own: QA runs exactly these rows, the Lead's added decisions, the verify command and its baseline, what makes it fail when no test runs, the setup command (if any), the path), then ask them to approve the spec.`
-          : `Check it against the brainstorm record and against spec v${last.version}, the last approved version (${last.path}). If every change is an amendment on your side (wording, a technical detail, a correction to match what was run or what was accepted) and nothing in it touches the human's side (${LINE_A}), approve it yourself now with slp_approve_spec {version, changes, amendments}: plan, spawns and accepts wait for it. Otherwise walk the human through what changed, in their language (the changed \"## Examples\" rows as they are (${examples.join(", ")}), the Lead's added decisions, the verify and setup commands if they changed, the path), and ask them to approve it.`}${before.baseWarning ? `\nBase warning: ${before.baseWarning} Tell the human.` : ""}`);
+          ? `Check it against the brainstorm record, walk the human through it in their language (what it does, its \"## Examples\" table (${examples.join(", ")}), translated as it is, not a table of your own: QA runs exactly these rows, ${walkDesign}the Lead's added decisions, the verify command and its baseline, what makes it fail when no test runs, the setup command (if any), the path), then ask them to approve the spec.`
+          : `Check it against the brainstorm record and against spec v${last.version}, the last approved version (${last.path}). If every change is an amendment on your side (wording, a technical detail, a correction to match what was run or what was accepted) and nothing in it touches the human's side (${LINE_A}), approve it yourself now with slp_approve_spec {version, changes, amendments}: plan, spawns and accepts wait for it. Otherwise walk the human through what changed, in their language (the changed \"## Examples\" rows as they are (${examples.join(", ")}), the Lead's added decisions, the verify and setup commands if they changed, the path), and ask them to approve it.`}${before.baseWarning ? `\nBase warning: ${before.baseWarning} Tell the human.` : ""}${designNote}`);
         return last === null
-          ? `Saved spec v${doc.version} (examples ${examples.join(", ")}). Wait for the human's approval before planning.`
+          ? `Saved spec v${doc.version} (examples ${examples.join(", ")}). Wait for the human's approval before planning.${designResult}`
           : `Saved spec v${doc.version} (examples ${examples.join(", ")}). The Supervisor approves it itself when it only carries its amendments, otherwise the human does; the plan, spawns and accepts wait for that approval.`;
       },
     }),

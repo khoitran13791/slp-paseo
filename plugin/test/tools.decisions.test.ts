@@ -727,6 +727,69 @@ describe("slp_brief design (rev 5.25)", () => {
   });
 });
 
+describe("slp_spec design check (rev 5.25)", () => {
+  const base = { feature: "cache", title: "C", markdown: "# B", premises: [] };
+  const spec = (design = "") => specArgs(`# Spec\n## Decisions added by the Lead\nNone.${design ? `\n## Design\n${design}` : ""}`);
+  const toSup = (w: ReturnType<typeof world>) => w.ctx.router.pending().filter((p) => p.to.role === "supervisor" && p.text.includes("Spec v")).at(-1)!.text;
+  async function surveyed(ui: string) {
+    const w = world();
+    await w.call(w.sup, "slp_brief", base);
+    await w.call(w.lead, "slp_survey", surveyArgs({ ui, uiBasis: "the basis" }));
+    return w;
+  }
+  it("saves the spec of a ui-new feature with no chosen direction, and tells the Supervisor to send it back before the human is asked", async () => {
+    const w = await surveyed("new");
+    const r = await w.call(w.lead, "slp_spec", spec());
+    expect(r.isError, r.text).toBeFalsy();
+    expect(r.text).toMatch(/^Saved spec v1[\s\S]*Design check: the survey says ui "new" and no design direction is chosen[\s\S]*the spec has no "## Design" section[\s\S]*The Supervisor sends this version back instead of having it approved/);
+    expect(toSup(w)).toMatch(/Design check \(rev 5\.25\): the survey says ui "new" and no design direction is chosen[\s\S]*Send this spec back to the Lead first \(slp_send\); do not approve it and do not ask the human to approve it/);
+    expect(toSup(w)).not.toMatch(/its "## Design" section, after the Examples/);
+    expect(deriveFeature("cache", w.events()).spec!.version).toBe(1);
+  });
+  it("is silent once a direction is chosen and the spec has its Design section, which the walkthrough shows after the Examples", async () => {
+    const w = await surveyed("new");
+    await w.call(w.lead, "slp_design", { directions: [{ name: "Calm cards", summary: "s", pictures: [pictureAt(w.home, "a.png")] }, { name: "Dense table", summary: "s", pictures: [pictureAt(w.home, "b.png")] }] });
+    await w.call(w.sup, "slp_brief", { ...base, design: { round: 1, direction: 1 } });
+    expect((await w.call(w.lead, "slp_spec", spec("Direction 1, Calm cards [D1]."))).text).not.toMatch(/Design check/);
+    expect(toSup(w)).not.toMatch(/Design check/);
+    expect(toSup(w)).toMatch(/QA runs exactly these rows, its "## Design" section, after the Examples, the Lead's added decisions/);
+  });
+  it("is silent after the human skipped the design step, and on a version after an approved one (Review Focus 4)", async () => {
+    const w = await surveyed("new");
+    await w.call(w.sup, "slp_brief", { ...base, design_skipped: "the human: no design round, build it" });
+    expect((await w.call(w.lead, "slp_spec", spec())).text).not.toMatch(/Design check/);
+    expect(toSup(w)).not.toMatch(/Design check/);
+    const later = await surveyed("new");
+    expect((await later.call(later.lead, "slp_spec", spec())).text).toMatch(/Design check/);
+    await later.human(later.sup, "spec ok");
+    expect((await later.call(later.sup, "slp_human_decision", { feature: "cache", decides: "approve_spec", quote: "spec ok" })).isError).toBeFalsy();
+    const v2 = await later.call(later.lead, "slp_spec", specArgs("# Spec v2\n## Decisions added by the Lead\nNone."));
+    expect(v2.isError, v2.text).toBeFalsy();
+    expect(v2.text).toMatch(/^Saved spec v2/);
+    expect(v2.text).not.toMatch(/Design check/);
+    expect(toSup(later)).toMatch(/approve it yourself now with slp_approve_spec/);
+    expect(toSup(later)).not.toMatch(/Design check/);
+  });
+  it("skips the round for a design the human handed in", async () => {
+    const w = await surveyed("new");
+    expect((await w.call(w.sup, "slp_design", { directions: [{ name: "The human's mock", summary: "s", pictures: [pictureAt(w.home, "mock.png")] }] })).isError).toBeFalsy();
+    await w.call(w.sup, "slp_brief", { ...base, design: { round: 1, direction: 1 } });
+    expect(w.ctx.router.pending().some((p) => p.to.role === "supervisor" && p.text.includes("which direction"))).toBe(false);
+    expect((await w.call(w.lead, "slp_spec", spec("Follows the human's mock [D1]."))).text).not.toMatch(/Design check/);
+    expect(toSup(w)).not.toMatch(/Design check/);
+  });
+  it("asks a ui-existing spec for its Design section, and nothing of a feature whose survey states no ui (Review Focus 1)", async () => {
+    const w = await surveyed("existing");
+    expect((await w.call(w.lead, "slp_spec", spec())).text).toMatch(/Design check: the survey says ui "existing" and the spec has no "## Design" section/);
+    expect((await w.call(w.lead, "slp_spec", spec("Reuses the settings list (src/settings/List.tsx)."))).text).not.toMatch(/Design check/);
+    const old = world();
+    await old.call(old.sup, "slp_brief", base);
+    old.ctx.stores.feature("demo", "cache").append({ feature: "cache", kind: "survey", by_role: "lead", by_agent: "lead-1", data: { version: 1, sha256: "s", path: "/x/survey.v1.md", options: [{ id: "O1", name: "a", smallest: true, size: { tasks: 3, newArtifacts: 0 } }], recommend: { option: "O1", reason: "r" } } });
+    expect((await old.call(old.lead, "slp_spec", spec())).text).not.toMatch(/Design check/);
+    expect(toSup(old)).not.toMatch(/Design check/);
+  });
+});
+
 describe("slp_survey (rev 5.18)", () => {
   const surveyOf = (w: ReturnType<typeof world>) => w.events().filter((e) => e.kind === "survey").at(-1)!;
   it("saves a new survey version, records O# by position with name, smallest and size, and sends the render to the Supervisor", async () => {

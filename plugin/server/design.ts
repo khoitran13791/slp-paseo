@@ -2,6 +2,8 @@ import { closeSync, copyFileSync, existsSync, mkdirSync, openSync, readSync, sta
 import { extname, join, resolve } from "node:path";
 import { z } from "zod";
 import { expandHome } from "./config";
+import { sectionOf } from "./specSections";
+import { chosenDirection, uiOf, type FeatureState } from "./store/derive";
 
 /** Rev 5.25: slp_design's input. A round of directions the Lead made before the spec, or (handed) a design the human handed in. */
 export const DesignInput = z.object({
@@ -118,4 +120,22 @@ export function renderDesign(feature: string, r: { round: number; handed: boolea
     d.pictures.forEach((p, i) => out.push("", ...pictureLines(`${d.n} — ${d.name}`, p, i + 1, d.pictures.length)));
   }
   return `${out.join("\n")}\n`;
+}
+
+/**
+ * Rev 5.25: what the Supervisor's spec check sends back to the Lead before the human is asked to approve. Lines for slp_spec's message;
+ * never a refusal (like the survey's chosen option: an input check of the spec, not a gate). Empty for ui "none", for a survey that
+ * states no ui, once the human skipped the design step (slp_brief design_skipped), and when all is in place.
+ */
+export function designCheck(st: FeatureState, markdown: string): string[] {
+  const ui = uiOf(st);
+  const pick = chosenDirection(st);
+  if (!pick && st.designSkipped !== null) return []; // the human said so: nothing to send back (pre-flight review I4)
+  const out: string[] = [];
+  if (ui === "new" && !pick) out.push('the survey says ui "new" and no design direction is chosen: the design round comes first (the Lead\'s slp_design, then the human\'s pick recorded with slp_brief design), or the human hands a design in');
+  if (sectionOf(markdown, "Design") === null) {
+    if (ui === "new" || pick) out.push('the spec has no "## Design" section: the chosen direction and its D#, each screen with the picture it follows, what is fixed (layout, components, type), and the E# rows QA checks against a picture');
+    else if (ui === "existing") out.push('the survey says ui "existing" and the spec has no "## Design" section naming the screen and pattern it reuses, with its path');
+  }
+  return out;
 }

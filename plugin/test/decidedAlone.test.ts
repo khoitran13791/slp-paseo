@@ -103,3 +103,22 @@ describe("what the Supervisor decided without the human (rev 5.24)", () => {
     expect(lines(events)).toEqual(["- Assumed in the brainstorm: D2 TTL 60 s"]);
   });
 });
+
+describe("changedGates: the Design section (rev 5.25)", () => {
+  it("prints a Design section that changed, and not a change of whitespace or a spec without the section on both sides", () => {
+    const docs = new Map([
+      ["v1.md", "# Spec\n## Design\nDirection 2, Dense table [D4].\nFixed: one table.\n## Examples\n"],
+      ["v2.md", "# Spec\n## Design\nDirection 2,  Dense table [D4].\n\nFixed: one table.\n## Examples\n"],
+      ["v3.md", "# Spec\n## Design\nDirection 1, Calm cards [D5].\n## Examples\n"],
+      ["none.md", "# Spec\n## Examples\n"],
+    ]);
+    const read = (path: string) => docs.get(path) ?? null;
+    const v = (version: number, path: string) => ev("spec", { version, sha256: `s${version}`, path, premises: [] }, { by_role: "lead" });
+    const gates = (from: string, to: string, r = read) => changedGates(deriveFeature("cache", [v(1, from), humanOk("s1"), v(2, to)]), r);
+    expect(gates("v1.md", "v2.md")).toEqual([]);
+    expect(gates("v1.md", "v3.md")).toEqual(["design section changed"]);
+    expect(gates("none.md", "v1.md")).toEqual(["design section changed"]);
+    expect(gates("none.md", "none.md")).toEqual([]);
+    expect(gates("v1.md", "v3.md", () => null)).toEqual([]);
+  });
+});

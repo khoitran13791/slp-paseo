@@ -108,6 +108,8 @@ export function checkPlan(tasks: PlanTask[], ctx: { premises: Map<string, Premis
   const late = tasks.flatMap((t, i) => {
     if (!t.visible || ctx.accepted?.has(t.id)) return [];
     const need = needs(t);
+    // What an earlier visible task needs runs before it anyway (final review I2): with two visible tasks on separate prerequisites, one order is clean.
+    for (const v of tasks.slice(0, i)) if (v.visible) for (const id of needs(v)) need.add(id);
     const before = tasks.slice(0, i).filter((x) => !x.visible && !need.has(x.id) && !ctx.accepted?.has(x.id)).map((x) => x.id);
     return before.length ? [`${t.id} could run before ${before.join(", ")}`] : [];
   });

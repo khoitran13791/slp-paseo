@@ -122,4 +122,12 @@ describe("visible tasks (rev 5.25)", () => {
     expect(late([bare("T1"), bare("T2", { visible: true })], ["T1"])).toEqual([]);
     expect(late([bare("T1"), bare("T2", { visible: true })], ["T2"])).toEqual([]);
   });
+  it("does not count what an earlier visible task needs, so two visible tasks with separate prerequisites have an order with no warning (rev 5.25 final review I2)", () => {
+    const api = (id: string) => bare(id);
+    const screen = (id: string, needs: string) => bare(id, { visible: true, dependsOn: [needs] });
+    expect(late([api("T1"), screen("T2", "T1"), api("T3"), screen("T4", "T3")])).toEqual([]);
+    expect(late([api("T1"), api("T3"), screen("T2", "T1"), screen("T4", "T3")]).map((i) => i.message)).toEqual([
+      "T2 could run before T3: a task that shows something a person sees comes as early as its dependencies allow. Move it up, or say in the plan why it stays.",
+    ]);
+  });
 });

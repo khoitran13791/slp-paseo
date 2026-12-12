@@ -528,3 +528,63 @@ describe("a task's mechanism (rev 5.26)", () => {
     expect(reviewBrief("cache", task, "abc1234", "x")).not.toContain("## Mechanism");
   });
 });
+
+describe("rev 5.26 prompts: the Lead closes what it does not know before the plan", () => {
+  it("Lead: numbered gaps and the four concern areas in the survey, only with the flag on", () => {
+    const p = leadPrompt("f");
+    expect(p).toMatch(/write one gap for each thing you did not read or did not run, concrete enough to close later/);
+    expect(p).toMatch(/The plugin numbers them G1, G2… by position/);
+    expect(p).toMatch(/concerns: one line for each of security; scale \(load, data volume, performance\); operations \(deploy, rollback, monitoring\); data \(migration, backup\)/);
+    expect(p).toMatch(/"not affected: <why>", or names the concern and where the spec will handle it \(a contract, an H#, a risk, a non-goal\)/);
+    expect(p).toMatch(/Always send concerns, with all four lines filled from the code/);
+    expect(promptFor(ident("lead"), { survey: false })).not.toMatch(/G1, G2|concerns: one line/);
+  });
+  it("Lead: a fact from outside the repo is run once or written as an H#, and nothing else is run first, with or without the survey", () => {
+    for (const p of [leadPrompt("f"), promptFor(ident("lead"), { survey: false })]) {
+      expect(p).toMatch(/what the spec says about a tool \(its flags, its output, how it reads a file\), a service, or the environment the feature runs in is either something you ran once before you submit the spec, with the command and what it returned written next to the sentence, or an H# with a verify_by/);
+      expect(p).toMatch(/behaviour that is not deterministic \(a model, timing, performance\)/);
+      expect(p).toMatch(/This is the only "run it first" rule: code inside the repo you read, you do not run it first/);
+    }
+  });
+  it("Lead: the survey's gaps and concerns reach the spec, and every gap gets a status in slp_plan, only with the flag on", () => {
+    const p = leadPrompt("f");
+    expect(p).toMatch(/before you submit the spec, go through the gaps \(G#\) and the concerns of the survey you follow/);
+    expect(p).toMatch(/If closing it grows the chosen option's size or adds a one-way door, list that in "## Decisions added by the Lead"/);
+    expect(p).toMatch(/One you cannot close yet becomes an H# of this spec/);
+    expect(p).toMatch(/slp_plan takes gaps, one entry for every G# of the survey you follow: \{gap, status, note\}/);
+    expect(p).toMatch(/"carried": hypothesis names an H# of the approved spec; a task verifies it \(verifies\), and the tasks that build on that area depend on it \(dependsOn\)/);
+    expect(p).toMatch(/No H# for a gap you must carry: submit a spec version with that H# first; the Supervisor approves it itself \(rev 5\.24\) unless it touches the human's side/);
+    expect(p).toMatch(/"accepted": note says why the gap cannot change the size or the design/);
+    expect(p).toMatch(/The plugin refuses a plan that leaves a gap without a status/);
+    expect(p).toMatch(/A later plan version keeps the statuses of the last one/);
+    expect(p).toMatch(/A survey whose gaps have no G# \(recorded before rev 5\.26, or sent without concerns\): leave gaps out/);
+    expect(promptFor(ident("lead"), { survey: false })).not.toMatch(/slp_plan takes gaps|go through the gaps/);
+  });
+  it("Lead: a task that is easy to get subtly wrong names its mechanism, with or without the survey", () => {
+    for (const p of [leadPrompt("f"), promptFor(ident("lead"), { survey: false })]) {
+      expect(p).toMatch(/easy to get subtly wrong \(conflict handling, concurrency, the order of a migration\), give that task a mechanism: the existing pattern in the repo it reuses, with the file, or, when the repo has none, the design in a few lines/);
+      expect(p).toMatch(/Look for the repo's own pattern before you design one/);
+    }
+  });
+  it("Supervisor: every concern area in the survey check, the concerns in the spec check, the gap statuses in the plan review, only with the flag on", () => {
+    const p = supervisorPrompt("demo", "f");
+    expect(p).toMatch(/the survey has one concerns line for each of security, scale, operations and data/);
+    expect(p).toMatch(/A missing area \(the plugin's message names it\) or a "not affected" with no reason goes back to the Lead the same way/);
+    expect(p).toMatch(/When the plugin's message says the survey has no concerns field \(a Lead started before rev 5\.26\), ask the Lead for the four lines with slp_send; no new version is needed/);
+    expect(p).toMatch(/do not ask the human about them; the plan gives each one a status/);
+    expect(p).toMatch(/each concern the survey names is handled in the spec where its line said/);
+    expect(p).toMatch(/the plan message lists every gap of the survey with its status/);
+    expect(p).toMatch(/an accepted gap in code the plan's tasks touch goes back to the Lead, and one that could lose data or open a security hole goes to the human/);
+    expect(p).toMatch(/A closed gap that adds work beyond the spec or goes over the estimate goes to the human \(see "What goes to the human"\)/);
+    expect(p).toMatch(/The plugin refuses only a gap with no status; whether a status is good enough is your call/);
+    expect(p).toMatch(/gap_carried_unverified/);
+    expect(promptFor(ident("supervisor"), { survey: false })).not.toMatch(/concerns line|gap_carried_unverified|every gap of the survey/);
+  });
+  it("Supervisor: facts from outside the repo in the spec check and the mechanism in the plan check, with or without the survey", () => {
+    for (const p of [supervisorPrompt("demo", "f"), promptFor(ident("supervisor"), { survey: false })]) {
+      expect(p).toMatch(/what the spec says about a tool, a service or the environment outside the repo, or about behaviour that is not deterministic \(a model, timing, performance\), either shows what the Lead ran and what it returned, or is an H#/);
+      expect(p).toMatch(/A sentence that does neither goes back to the Lead before you approve the spec or ask the human to; do not ask the human about it/);
+      expect(p).toMatch(/a task that builds conflict handling, concurrency or the order of a migration has a mechanism: the repo's existing pattern with its file, or the design in a few lines/);
+    }
+  });
+});

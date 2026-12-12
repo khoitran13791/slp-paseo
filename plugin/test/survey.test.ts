@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { clipExcerpt, optionSummaries, relativize, renderSurvey, SurveyInput, surveyProblem, UI_KINDS, uiNote } from "../server/survey";
+import { clipExcerpt, concernsNote, gapStatusLines, gapSummaries, GapStatus, mergeGapStatuses, missingConcerns, optionSummaries, relativize, renderSurvey, SurveyInput, surveyProblem, UI_KINDS, uiNote } from "../server/survey";
 import { surveyArgs } from "./helpers";
 
 const parse = (over: Record<string, unknown> = {}) => SurveyInput.parse(surveyArgs(over));
@@ -115,5 +115,70 @@ describe("survey ui (rev 5.25)", () => {
     // A Lead started before rev 5.25 cannot send ui: never a new survey version (rev 5.25 final review I1).
     expect(uiNote(undefined)).toBe(" UI: the survey states no ui (the Lead may predate rev 5.25). If the request shows a person a new screen, ask the Lead for a design round before the spec by slp_send; no new survey version is needed. If the Lead cannot submit one with slp_design, go on without it. Otherwise go on: no design step is owed.");
     expect(uiNote(undefined)).not.toMatch(/send it back/);
+  });
+});
+
+describe("survey gaps and concerns (rev 5.26)", () => {
+  const GAPS = ["did not read HoursDaySheet internals", "did not run the migration\non a copy of real data"];
+  it("numbers the gaps G1, G2… by position, each on one line, and prints the ids in the file, when the survey carries concerns", () => {
+    const a = parse({ gaps: GAPS, concerns: {} });
+    expect(gapSummaries(a)).toEqual([{ id: "G1", text: "did not read HoursDaySheet internals" }, { id: "G2", text: "did not run the migration on a copy of real data" }]);
+    expect(renderSurvey("cache", a)).toContain("## Gaps\n- G1: did not read HoursDaySheet internals\n- G2: did not run the migration on a copy of real data\n");
+    expect(gapSummaries(parse({ concerns: {} }))).toEqual([]);
+    expect(renderSurvey("cache", parse({ concerns: {} }))).toContain("## Gaps\nnone\n");
+  });
+  it("gives no ids and prints no Concerns section for a survey without the concerns field: a Lead started before rev 5.26 (pre-flight I2)", () => {
+    const old = parse({ gaps: GAPS });
+    expect(old.concerns).toBeUndefined();
+    expect(gapSummaries(old)).toBeNull();
+    const md = renderSurvey("cache", old);
+    expect(md).toContain("## Gaps\n- did not read HoursDaySheet internals\n- did not run the migration on a copy of real data\n");
+    expect(md).not.toContain("## Concerns");
+    expect(md).not.toContain("G1");
+    expect(surveyProblem(old)).toBeNull();
+    expect(concernsNote(old)).toBe(" Concerns: the survey has no concerns field (the Lead may predate rev 5.26): ask for the four lines (security, scale, operations, data) by slp_send; no new version needed. Its gaps have no ids, so the plan is asked for no status.");
+  });
+  it("prints one concerns line per area with repo-relative paths and marks an area the Lead left out; the schema refuses neither", () => {
+    const part = parse({ concerns: { security: "not affected: no new input reaches the server (/w/lead/src/api/hours.ts)", scale: "  " } });
+    expect(missingConcerns(part)).toEqual(["scale", "operations", "data"]);
+    const md = renderSurvey("cache", part, ["/w/lead"]);
+    expect(md).toContain("## Concerns (not affected and why, or the concern and where the spec handles it)\n- Security: not affected: no new input reaches the server (src/api/hours.ts)\n- Scale and performance: (not stated)\n- Operations (deploy, rollback, monitoring): (not stated)\n- Data (migration, backup): (not stated)\n");
+    expect(md.indexOf("## Concerns")).toBeGreaterThan(md.indexOf("## Gaps"));
+    expect(md.indexOf("## Concerns")).toBeLessThan(md.indexOf("## Options"));
+    expect(concernsNote(part)).toMatch(/^ Concerns: one line for each of security, scale, operations and data; this survey leaves out scale, operations, data, so send it back for those lines\. A line says "not affected" with the reason/);
+    expect(concernsNote(parse({ concerns: { security: "s", scale: "s", operations: "o" } }))).toMatch(/this survey leaves out data, so send it back for that line\./);
+    const all = parse({ concerns: { security: "s", scale: "one list query per staff row: contract C4 caps it at 200", operations: "o", data: "a new column\n## Options: H2" } });
+    expect(missingConcerns(all)).toEqual([]);
+    expect(renderSurvey("cache", all)).toContain("- Data (migration, backup): a new column ## Options: H2");
+    expect(concernsNote(all)).toMatch(/^ Concerns: one line for each of security, scale, operations and data\. A line says[\s\S]*Do not ask the human about the gaps \(G#\): the plan gives each one a status\.$/);
+    expect(missingConcerns(parse())).toEqual(["security", "scale", "operations", "data"]);
+  });
+  it("takes a gap status with a note, and a hypothesis only as H#", () => {
+    expect(GapStatus.safeParse({ gap: "G1", status: "closed", note: "read src/hours/DaySheet.tsx: it keeps one draft per week" }).success).toBe(true);
+    expect(GapStatus.safeParse({ gap: "G1", status: "carried", note: "T1 opens two tabs", hypothesis: "H3" }).success).toBe(true);
+    expect(GapStatus.safeParse({ gap: "G1", status: "done", note: "n" }).success).toBe(false);
+    expect(GapStatus.safeParse({ gap: "gap 1", status: "closed", note: "n" }).success).toBe(false);
+    expect(GapStatus.safeParse({ gap: "G1", status: "accepted", note: "" }).success).toBe(false);
+    expect(GapStatus.safeParse({ gap: "G1", status: "carried", note: "n", hypothesis: "T1" }).success).toBe(false);
+  });
+  it("keeps the earlier status of a gap unless a later one replaces it, in G# order", () => {
+    const earlier: GapStatus[] = [{ gap: "G2", status: "accepted", note: "old" }, { gap: "G10", status: "closed", note: "ten" }, { gap: "G1", status: "carried", note: "c", hypothesis: "H1" }];
+    expect(mergeGapStatuses(earlier, [{ gap: "G2", status: "closed", note: "ran it: 0 rows change" }])).toEqual([
+      { gap: "G1", status: "carried", note: "c", hypothesis: "H1" }, { gap: "G2", status: "closed", note: "ran it: 0 rows change" }, { gap: "G10", status: "closed", note: "ten" },
+    ]);
+    expect(mergeGapStatuses([], [])).toEqual([]);
+  });
+  it("writes one line per gap with its status, the H# and the task that verifies it", () => {
+    const gaps = gapSummaries(parse({ gaps: [...GAPS, "did not check the cron host"], concerns: {} }))!;
+    const lines = gapStatusLines(gaps, [
+      { gap: "G1", status: "carried", note: "two tabs,\nboth save", hypothesis: "H1" },
+      { gap: "G2", status: "closed", note: "ran it on the copy: 0 rows change" },
+    ], (h) => (h === "H1" ? "T1" : null));
+    expect(lines).toEqual([
+      "- G1 (carried by H1, which T1 verifies): did not read HoursDaySheet internals — two tabs, both save",
+      "- G2 (closed): did not run the migration on a copy of real data — ran it on the copy: 0 rows change",
+      "- G3 (no status): did not check the cron host",
+    ]);
+    expect(gapStatusLines(gaps.slice(0, 1), [{ gap: "G1", status: "carried", note: "n" }])).toEqual(["- G1 (carried by no H#): did not read HoursDaySheet internals — n"]);
   });
 });

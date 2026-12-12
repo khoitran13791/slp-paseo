@@ -5,6 +5,11 @@ export const DOOR_KINDS = ["contract", "data", "job", "permission", "security"] 
 /** Rev 5.18 (spec §7.2, §13): each search result is quoted at most this long. */
 export const EXCERPT_LINES = 5;
 export const EXCERPT_CHARS = 200;
+/** Rev 5.26 (spec §7.2): the areas a survey answers with one line each. */
+export const CONCERN_AREAS = ["security", "scale", "operations", "data"] as const;
+export type ConcernArea = (typeof CONCERN_AREAS)[number];
+const CONCERN_LABELS: Record<ConcernArea, string> = { security: "Security", scale: "Scale and performance", operations: "Operations (deploy, rollback, monitoring)", data: "Data (migration, backup)" };
+const CONCERNS_HELP = 'concerns has one line for each of security, scale (load, data volume, performance), operations (deploy, rollback, monitoring) and data (migration, backup): "not affected: <why>", or the concern and where the spec will handle it (a contract, an H#, a risk, a non-goal)';
 
 /** Rev 5.25: what a person sees of the change. "existing": inside screens and patterns the repo has; "new": new screens or a new look. */
 export const UI_KINDS = ["none", "existing", "new"] as const;
@@ -39,6 +44,9 @@ export const SurveyInput = z.object({
   onlyOption: z.string().min(1).optional(),
   recommend: z.object({ option: z.string(), reason: z.string().min(1) }),
   unknowns: z.array(z.string().min(1)).default([]),
+  // Rev 5.26. Optional, with no default (pre-flight review I2): a Lead started before the reload has the old schema and sends no concerns.
+  // Its survey is recorded as before, with no gap ids, so its plan is asked for no status. A missing area is the Supervisor's check, not a refusal.
+  concerns: z.object({ security: z.string(), scale: z.string(), operations: z.string(), data: z.string() }).partial().optional().describe(CONCERNS_HELP),
 });
 export type SurveyInput = z.infer<typeof SurveyInput>;
 
@@ -77,6 +85,49 @@ export function relativize(text: string, roots: readonly string[]): string {
 /** Free text on one line: a run of whitespace with a line break becomes one space, so a field cannot start a heading or a block (review 2 F6). */
 const oneLine = (s: string): string => s.replace(/\s+/g, (m) => (/[\r\n]/.test(m) ? " " : m)); // linear: no backtracking over long blank runs
 
+/** Rev 5.26 (spec §7.2): a survey gap as the survey event records it. */
+export interface SurveyGap { id: string; text: string }
+/**
+ * The gaps numbered G1, G2… by position, each on one line (rev 5.26). null when the survey carries no concerns field: it comes from a Lead
+ * with the schema of before rev 5.26, which cannot send gap statuses either, so its gaps get no ids (pre-flight review I2).
+ */
+export function gapSummaries(a: SurveyInput): SurveyGap[] | null {
+  return a.concerns ? a.gaps.map((g, i) => ({ id: `G${i + 1}`, text: oneLine(g) })) : null;
+}
+/** The concern areas the survey leaves out or leaves blank (rev 5.26). The Supervisor's survey check wants all four. */
+export function missingConcerns(a: SurveyInput): ConcernArea[] {
+  return CONCERN_AREAS.filter((k) => !a.concerns?.[k]?.trim());
+}
+/** Rev 5.26: what the survey's concerns mean for the Supervisor's check; one part of the survey message, with a leading space. */
+export function concernsNote(a: SurveyInput): string {
+  if (!a.concerns) return " Concerns: the survey has no concerns field (the Lead may predate rev 5.26): ask for the four lines (security, scale, operations, data) by slp_send; no new version needed. Its gaps have no ids, so the plan is asked for no status.";
+  const lacking = missingConcerns(a);
+  return ` Concerns: one line for each of security, scale, operations and data${lacking.length ? `; this survey leaves out ${lacking.join(", ")}, so send it back for ${lacking.length === 1 ? "that line" : "those lines"}` : ""}. A line says "not affected" with the reason, or names the concern and where the spec will handle it; a "not affected" with no reason goes back too. Do not ask the human about the gaps (G#): the plan gives each one a status.`;
+}
+
+/** Rev 5.26 (spec §6.3): what a plan says about one survey gap. note: closed, what was read or run and the result; accepted, why it cannot change the size or the design. */
+export const GapStatus = z.object({ gap: z.string().regex(/^G\d+$/), status: z.enum(["closed", "carried", "accepted"]), note: z.string().min(1), hypothesis: z.string().regex(/^H\d+$/).optional() });
+export type GapStatus = z.infer<typeof GapStatus>;
+
+/** One status per gap, a later one replacing an earlier one, in G# order (rev 5.26): a new plan version keeps what the last one said. */
+export function mergeGapStatuses(earlier: readonly GapStatus[], now: readonly GapStatus[]): GapStatus[] {
+  const by = new Map<string, GapStatus>();
+  for (const s of [...earlier, ...now]) by.set(s.gap, s);
+  return [...by.values()].sort((x, y) => Number(x.gap.slice(1)) - Number(y.gap.slice(1)));
+}
+
+/** One line per survey gap with its status, for the plan file and the Supervisor (rev 5.26). `verifier`: the task of the plan that verifies an H#. */
+export function gapStatusLines(gaps: readonly SurveyGap[], statuses: readonly GapStatus[], verifier: (hypothesis: string) => string | null = () => null): string[] {
+  const by = new Map(statuses.map((s) => [s.gap, s]));
+  return gaps.map((g) => {
+    const s = by.get(g.id);
+    if (!s) return `- ${g.id} (no status): ${g.text}`;
+    const task = s.hypothesis ? verifier(s.hypothesis) : null;
+    const how = s.status === "carried" ? `carried by ${s.hypothesis ?? "no H#"}${task ? `, which ${task} verifies` : ""}` : s.status;
+    return `- ${g.id} (${how}): ${g.text} — ${oneLine(s.note)}`;
+  });
+}
+
 /** A fence longer than any backtick run in `body`, so quoted text cannot close the block. */
 const fenceFor = (body: string): string => "`".repeat(Math.max(3, ...[...body.matchAll(/`+/g)].map((m) => m[0].length + 1)));
 
@@ -97,7 +148,10 @@ export function renderSurvey(feature: string, a: SurveyInput, roots: readonly st
   out.push("## Architecture docs read", ...list(a.docsRead.map(line), "none"), "");
   out.push("## Siblings (same shape in the repo)", ...list(a.siblings.map((s) => `${oneLine(s.what)} — ${line(s.where)}`), "none found"), "");
   out.push("## Reuse", ...list(a.reuse.map((s) => `${oneLine(s.what)} — ${line(s.where)}`), "none"), "");
-  out.push("## Gaps", ...list(a.gaps.map(oneLine), "none"), "");
+  // Rev 5.26: with a concerns field the gaps carry their ids and the four concern lines follow; without it the file reads as before.
+  const numbered = gapSummaries(a);
+  out.push("## Gaps", ...list(numbered ? numbered.map((g) => `${g.id}: ${g.text}`) : a.gaps.map(oneLine), "none"), "");
+  if (a.concerns) out.push("## Concerns (not affected and why, or the concern and where the spec handles it)", ...CONCERN_AREAS.map((k) => `- ${CONCERN_LABELS[k]}: ${a.concerns![k]?.trim() ? line(a.concerns![k]!) : "(not stated)"}`), "");
   out.push("## Options");
   const summaries = optionSummaries(a);
   a.options.forEach((o, i) => {

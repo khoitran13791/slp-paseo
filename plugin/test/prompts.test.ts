@@ -418,13 +418,15 @@ describe("rev 5.24 prompts: the Supervisor decides small things", () => {
     expect(sup).toContain(`What goes to the human, and nothing else (rev 5.24): ${LINE_A}. Everything else is yours`);
     expect(sup).not.toMatch(/Escalating to the human only/);
     expect(sup).not.toMatch(/Decide a premise change yourself/);
-    expect(sup).toMatch(/You never[\s\S]*Replace a decision the human made \(a D# with source "human"\) yourself/);
+    expect(sup).toMatch(/You never[\s\S]*Replace a decision the human made \(a D# with source "human", or one the human put in force by supersede or told you to keep\) yourself/);
+    expect(sup).toContain('the ship package lists it under "Decided without you". A D# the human put in force by supersede, or told you to keep, counts as one the human decided.');
   });
   it("Supervisor: resolves a spec-level challenge on its side, approves an amended spec version, and one reply answers several questions", () => {
     expect(sup).toMatch(/Spec-level challenges \(rev 5\.24\)[\s\S]*slp_resolve \{challenge, outcome, reason\}[\s\S]*accept it as an amendment \(wording, a technical detail, a correction to match what was run or what was accepted\)/);
     expect(sup).toMatch(/slp_approve_spec \{version, changes, amendments\}[\s\S]*so the plan, spawns and accepts are not held/);
     expect(sup).toMatch(/A spec approval and a ship approval each need a message of their own/);
     expect(sup).toMatch(/One message may answer several premise questions \(supersede, keep\) and settlements/);
+    expect(sup).toContain("ask one bundled question with options (supersede, keep with a reason, change the goal); one reply may answer all of them, except a spec or ship approval, which needs a message of its own.");
     expect(sup).not.toMatch(/one message backs only one decision/);
     expect(sup).not.toMatch(/ask about each one separately/);
     expect(sup).toMatch(/Your own slp_challenge is always a question to the human, and only their answer closes it\. For a correction of your own with no challenge behind it, raise none: send the correction to the Lead with slp_send and approve the version the Lead writes with slp_approve_spec/);

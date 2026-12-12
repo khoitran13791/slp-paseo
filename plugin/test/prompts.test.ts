@@ -469,3 +469,47 @@ describe("rev 5.24 prompts: the Supervisor decides small things", () => {
     expect(lead).toMatch(/A premise binds work only once a spec version that names it is approved/);
   });
 });
+
+describe("rev 5.25 prompts: the design step", () => {
+  it("Lead: states ui in the survey, makes the round outside the repo, writes ## Design, and marks visible tasks", () => {
+    const p = promptFor(ident("lead"), {});
+    expect(p).toContain("- ui (rev 5.25): say what a person sees of this change.");
+    expect(p).toContain("When you are unsure between existing and new, say new");
+    expect(p).toContain("## Design round (slp_design, rev 5.25)");
+    expect(p).toMatch(/Make 2–3 directions[^\n]*that really differ/);
+    expect(p).toMatch(/work\/ subfolder, outside every repo/);
+    expect(p).toContain("Write nothing in your worktree: a file left there can block a later merge into it");
+    expect(p).toContain('git archive HEAD | tar -x -C "$d"');
+    expect(p).toContain("never pkill or killall");
+    expect(p.indexOf("- ui (rev 5.25)")).toBeLessThan(p.indexOf("- After slp_survey, end your turn."));
+    expect(p).toContain('a feature that shows a person something has a "## Design" section');
+    expect(p).toMatch(/visible: true[^\n]*as early as their dependencies allow/);
+    expect(p.indexOf("## Consulting in the brainstorm")).toBeLessThan(p.indexOf("## Design round"));
+    expect(p.indexOf("## Design round")).toBeLessThan(p.indexOf("## Spec (slp_spec)"));
+  });
+  it("Lead: flags.survey off leaves out the ui field and the design round, and keeps the plan order rule", () => {
+    const p = promptFor(ident("lead"), { survey: false });
+    expect(p).not.toMatch(/slp_design|uiBasis|## Design round|"## Design" section/);
+    expect(p).toMatch(/visible: true/);
+  });
+  it("Supervisor: checks ui, asks for the round, shows the pictures with one question, records the pick, takes a handed-in design, and has the spec, plan and first-screen rules", () => {
+    const p = promptFor(ident("supervisor"), {});
+    expect(p).toContain("## Design step for a feature with UI (rev 5.25)");
+    expect(p).toMatch(/"existing" names the screens or patterns with paths/);
+    expect(p).toMatch(/A survey without ui \(one from before rev 5\.25, or a skipped survey\) owes no design step; if the change shows a new screen, ask the Lead for a design round anyway/);
+    expect(p).toMatch(/ask the Lead for a design round \(slp_send\)/);
+    expect(p).toMatch(/ask one question: which direction\. Nothing else goes in that message/);
+    expect(p).toMatch(/slp_brief with design: \{round, direction\}[^\n]*a decision D# with source "human"/);
+    expect(p).toMatch(/The pick is the human's[^\n]*Never pick a direction yourself/);
+    expect(p).toMatch(/slp_design \{handed: true, directions: \[\{name, summary, pictures: \[<file paths or links>\]\}\]\}/);
+    expect(p).toMatch(/ask for the file once/);
+    expect(p).toMatch(/If the human says to skip the design step, write slp_brief with design_skipped: "<their words>" and a decision D# with source "human"/);
+    expect(p).toMatch(/"Design check" line[^\n]*send the spec back to the Lead first/);
+    expect(p).toMatch(/changes something the human decided: take it to the human, unless they just picked that direction themself/);
+    expect(p).toMatch(/visible_late warning[^\n]*never blocks the plan/);
+    expect(p).toMatch(/Pass them on to the human as information[^\n]*ask nothing/);
+  });
+  it("Supervisor: flags.survey off has no design step", () => {
+    expect(promptFor(ident("supervisor"), { survey: false })).not.toMatch(/slp_design|Design step|visible_late/);
+  });
+});

@@ -587,4 +587,12 @@ describe("rev 5.26 prompts: the Lead closes what it does not know before the pla
       expect(p).toMatch(/a task that builds conflict handling, concurrency or the order of a migration has a mechanism: the repo's existing pattern with its file, or the design in a few lines/);
     }
   });
+  it("Supervisor: asks for a mechanism only for a task not yet accepted, accepts one stated in the outcome by an old Lead, and reads a plan message with no gap list (final review I1)", () => {
+    for (const p of [supervisorPrompt("demo", "f"), promptFor(ident("supervisor"), { survey: false })]) {
+      expect(p).toMatch(/When a task not yet accepted has none, ask the Lead for it\. A Lead started before rev 5\.26 may have no mechanism field: it states the mechanism in the task's outcome instead; accept that\./);
+      expect(p).not.toMatch(/When one is missing, ask the Lead for it\./);
+    }
+    expect(supervisorPrompt("demo", "f")).toMatch(/A plan message with no gap list means there is nothing to check: the survey's gaps have no G# \(recorded before rev 5\.26, or sent without concerns\), or, when plans auto-approve, the statuses are those of the last plan version\./);
+    expect(promptFor(ident("supervisor"), { survey: false })).not.toMatch(/no gap list/);
+  });
 });

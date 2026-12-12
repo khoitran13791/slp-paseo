@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { SlpEvent } from "../server/store/events";
-import { acceptanceBlockers, deriveFeature, surveyPending, type PlanTask } from "../server/store/derive";
+import { acceptanceBlockers, deriveFeature, specBlocker, specWait, surveyPending, type PlanTask } from "../server/store/derive";
 
 let seq = 0;
 function ev(kind: SlpEvent["kind"], data: Record<string, unknown> = {}, extra: Partial<SlpEvent> = {}): SlpEvent {
@@ -260,6 +260,44 @@ describe("deriveFeature", () => {
     const a2 = ev("assign", { role: "lead", agentId: "l2", baseBranch: "origin/other" }, { by_role: "supervisor" });
     expect(deriveFeature("f", []).baseBranch).toBeNull();
     expect(deriveFeature("f", [a1, a2]).baseBranch).toBe("origin/main");
+  });
+});
+
+describe("a spec version the Supervisor approves (rev 5.24)", () => {
+  const humanOk = (sha: string) => ev("human_decision", { decides: "approve_spec", target: sha, quote: "ok" }, { by_role: "supervisor" });
+  const supOk = (sha: string, version: number) => ev("spec_approved", { sha256: sha, version, changes: "wording", amendments: [] }, { by_role: "supervisor" });
+  it("counts like the human's approval: verify, setup, examples and the version's premises take effect", () => {
+    const events = [
+      ev("spec", { version: 1, sha256: "s1", path: "p", verify: ["npm test"], examples: ["E1"], premises: [] }), humanOk("s1"),
+      premise("D1", "decision", "lead"),
+      ev("spec", { version: 2, sha256: "s2", path: "p", verify: ["npm test -- --run"], setup: "npm ci", examples: ["E1", "E2"], premises: ["D1"] }),
+    ];
+    let st = deriveFeature("f", events);
+    expect(st.spec).toMatchObject({ version: 2, approved: false });
+    expect(st).toMatchObject({ approvedSpec: { version: 1, by: "human", path: "p" }, approvedVerify: ["npm test"] });
+    expect(st.premises.get("D1")!.status).toBe("proposed");
+    st = deriveFeature("f", [...events, supOk("s2", 2)]);
+    expect(st.spec).toMatchObject({ version: 2, approved: true });
+    expect(st).toMatchObject({ approvedSpec: { version: 2, by: "supervisor" }, approvedVerify: ["npm test -- --run"], approvedSetup: "npm ci", approvedExamples: ["E1", "E2"], waitingOnHuman: [] });
+    expect(st.premises.get("D1")!.status).toBe("active");
+    expect(specWait(st)).toBeNull();
+    expect(specBlocker(st)).toBeNull();
+  });
+  it("says who a waiting version waits for: the human for the first approval, the Supervisor or the human after it", () => {
+    const first = [ev("spec", { version: 1, sha256: "s1", path: "p" })];
+    expect(specWait(deriveFeature("f", first))).toEqual({ what: "approve spec v1", supervisorMay: false });
+    expect(specBlocker(deriveFeature("f", first))).toBe("the spec is not approved yet: v1 waits for the human");
+    expect(specBlocker(deriveFeature("f", []))).toBe("the spec is not approved yet: there is no spec");
+    const later = deriveFeature("f", [...first, humanOk("s1"), ev("spec", { version: 2, sha256: "s2", path: "p" })]);
+    expect(specWait(later)).toEqual({ what: "approve spec v2 (the Supervisor approves it instead when it only carries its amendments)", supervisorMay: true });
+    expect(later.waitingOnHuman).toEqual(["approve spec v2 (the Supervisor approves it instead when it only carries its amendments)"]);
+    expect(specBlocker(later)).toBe("the spec is not approved yet: v2 waits for the Supervisor (slp_approve_spec, when it only carries its amendments) or for the human");
+  });
+  it("does not let an approval of an older version approve the latest one, and reads an old log as before", () => {
+    const events = [ev("spec", { version: 1, sha256: "s1", path: "p" }), humanOk("s1"), ev("spec", { version: 2, sha256: "s2", path: "p" }), ev("spec", { version: 3, sha256: "s3", path: "p" }), supOk("s2", 2)];
+    expect(deriveFeature("f", events)).toMatchObject({ spec: { version: 3, approved: false }, approvedSpec: { version: 1, by: "human" } });
+    const old = deriveFeature("f", [ev("spec", { version: 1, sha256: "s1", path: "p" }), humanOk("s1")]);
+    expect(old).toMatchObject({ spec: { approved: true }, approvedSpec: { version: 1, by: "human" }, waitingOnHuman: [] });
   });
 });
 

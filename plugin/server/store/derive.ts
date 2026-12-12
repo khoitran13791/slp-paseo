@@ -55,6 +55,8 @@ export interface FeatureState {
   repoVerify: Map<string, { verify: string[]; setup: string | null }>;
   /** Rev 5.21: the extra repos the latest approved spec lists, in its order; null before any approved spec. */
   approvedRepos: string[] | null;
+  /** Rev 5.24: the latest approved spec version, its file, and who approved it: the human, or the Supervisor for a version that only carries its amendments. Null before any approval. */
+  approvedSpec: { version: number; by: "human" | "supervisor"; path: string } | null;
 }
 
 const TASK_KINDS = new Set(["assign", "report", "commit", "evidence", "review", "release", "ops"]);
@@ -78,16 +80,47 @@ export function chosenOption(st: FeatureState): SurveyOptionSummary | null {
   return st.surveys.get(st.chosen.survey)?.options.find((o) => o.id === st.chosen!.option) ?? null;
 }
 
+/**
+ * The latest spec version waits for an approval, or null. supervisorMay (rev 5.24): an earlier version was approved, so the Supervisor
+ * approves this one itself when it only carries its amendments, and the human is not asked at once.
+ */
+export function specWait(st: FeatureState): { what: string; supervisorMay: boolean } | null {
+  if (!st.spec || st.spec.approved) return null;
+  const supervisorMay = st.approvedSpec !== null;
+  return { what: `approve spec v${st.spec.version}${supervisorMay ? " (the Supervisor approves it instead when it only carries its amendments)" : ""}`, supervisorMay };
+}
+
+/** Why slp_plan, slp_spawn and slp_accept wait on the spec, or null when its latest version is approved (rev 5.24 names who approves it). */
+export function specBlocker(st: FeatureState): string | null {
+  if (!st.spec) return "the spec is not approved yet: there is no spec";
+  if (st.spec.approved) return null;
+  return `the spec is not approved yet: v${st.spec.version} waits for ${st.approvedSpec ? "the Supervisor (slp_approve_spec, when it only carries its amendments) or for the human" : "the human"}`;
+}
+
 /** A survey is still expected: flag on, none recorded, not skipped, no spec yet (spec §5.3, §6.1, §7.2). */
 export function surveyPending(st: FeatureState, on: boolean): boolean {
   return on && !st.survey && st.surveySkipped === null && !st.spec;
 }
 
 export function deriveFeature(slug: string, events: readonly SlpEvent[]): FeatureState {
-  const st: FeatureState = { slug, brief: null, spec: null, plan: null, survey: null, surveys: new Map(), surveySkipped: null, chosen: null, premises: new Map(), tasks: new Map(), challenges: new Map(), halted: false, waitingOnHuman: [], lastWatch: null, approvedVerify: null, approvedExamples: null, approvedSetup: null, baseBranch: null, baseWarning: null, pushedNotShipped: null, leadKickoff: null, repos: new Map(), repoVerify: new Map(), approvedRepos: null };
+  const st: FeatureState = { slug, brief: null, spec: null, plan: null, survey: null, surveys: new Map(), surveySkipped: null, chosen: null, premises: new Map(), tasks: new Map(), challenges: new Map(), halted: false, waitingOnHuman: [], lastWatch: null, approvedVerify: null, approvedExamples: null, approvedSetup: null, baseBranch: null, baseWarning: null, pushedNotShipped: null, leadKickoff: null, repos: new Map(), repoVerify: new Map(), approvedRepos: null, approvedSpec: null };
   let planTasks: PlanTask[] = [];
   const specPremises = new Map<string, string[]>(); // spec sha256 → Lead premises that version relies on
   const dropped = new Set<string>();
+  /** The latest spec version is approved: by the human's quoted word, or by the Supervisor's spec_approved (rev 5.24). */
+  const approveSpec = (sha: string, by: "human" | "supervisor") => {
+    if (!st.spec || st.spec.sha256 !== sha) return;
+    st.spec.approved = true;
+    st.approvedSpec = { version: st.spec.version, by, path: st.spec.path };
+    st.approvedVerify = st.spec.verify ?? null;
+    st.approvedSetup = st.spec.setup ?? null;
+    st.approvedExamples = st.spec.examples ?? null;
+    st.approvedRepos = (st.spec.repos ?? []).map((r) => r.repo);
+    for (const r of st.spec.repos ?? []) st.repoVerify.set(r.repo, { verify: r.verify, setup: r.setup ?? null });
+    // Only the premises this spec version lists; a premise proposed with an abandoned version stays proposed (review Codex 2026-10-22).
+    const listed = specPremises.get(sha) ?? [];
+    for (const p of st.premises.values()) if (p.status === "proposed" && listed.includes(p.id)) p.status = p.kind === "hypothesis" ? "open" : "active";
+  };
 
   for (const e of events) {
     switch (e.kind) {
@@ -124,18 +157,11 @@ export function deriveFeature(slug: string, events: readonly SlpEvent[]): Featur
         break;
       }
       case "human_decision":
-        if (e.data.decides === "approve_spec" && st.spec && st.spec.sha256 === e.data.target) {
-          st.spec.approved = true;
-          st.approvedVerify = st.spec.verify ?? null;
-          st.approvedSetup = st.spec.setup ?? null;
-          st.approvedExamples = st.spec.examples ?? null;
-          st.approvedRepos = (st.spec.repos ?? []).map((r) => r.repo);
-          for (const r of st.spec.repos ?? []) st.repoVerify.set(r.repo, { verify: r.verify, setup: r.setup ?? null });
-          // Only the premises this spec version lists; a premise proposed with an abandoned version stays proposed (review Codex 2026-10-22).
-          const listed = specPremises.get(String(e.data.target)) ?? [];
-          for (const p of st.premises.values()) if (p.status === "proposed" && listed.includes(p.id)) p.status = p.kind === "hypothesis" ? "open" : "active";
-        }
+        if (e.data.decides === "approve_spec") approveSpec(String(e.data.target), "human");
         if (e.data.decides === "change_goal") st.halted = true;
+        break;
+      case "spec_approved":
+        approveSpec(String(e.data.sha256), "supervisor");
         break;
       case "plan_approved":
         if (st.plan && st.plan.sha256 === e.data.sha256) st.plan.approved = true;
@@ -253,7 +279,8 @@ export function deriveFeature(slug: string, events: readonly SlpEvent[]): Featur
     if (moved) ts.status = "stale";
   }
 
-  if (st.spec && !st.spec.approved) st.waitingOnHuman.push(`approve spec v${st.spec.version}`);
+  // Rev 5.24: a version after an approved one may be the Supervisor's to approve; the line says so, because the human reads the digest too.
+  if (st.spec && !st.spec.approved) st.waitingOnHuman.push(specWait(st)!.what);
   for (const c of st.challenges.values()) if (c.open && c.byRole === "supervisor") st.waitingOnHuman.push(`decide ${c.id} on ${c.target}`);
   const lastPkg = [...events].reverse().find((e) => e.kind === "ship_package");
   if (lastPkg && !events.some((e) => e.kind === "shipped" && e.seq > lastPkg.seq)) {

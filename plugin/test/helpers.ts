@@ -243,3 +243,11 @@ export const surveyArgs = (over: Record<string, unknown> = {}): Record<string, u
   uiBasis: "a tool for agents: no person sees a change",
   ...over,
 });
+
+/** A file that passes the picture check (rev 5.25): the PNG signature and a few bytes. */
+export const PNG_BYTES = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]);
+export function pictureAt(dir: string, name: string): string {
+  const path = join(dir, name);
+  writeFileSync(path, PNG_BYTES);
+  return path;
+}

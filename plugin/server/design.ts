@@ -1,0 +1,121 @@
+import { closeSync, copyFileSync, existsSync, mkdirSync, openSync, readSync, statSync } from "node:fs";
+import { extname, join, resolve } from "node:path";
+import { z } from "zod";
+import { expandHome } from "./config";
+
+/** Rev 5.25: slp_design's input. A round of directions the Lead made before the spec, or (handed) a design the human handed in. */
+export const DesignInput = z.object({
+  directions: z.array(z.object({
+    name: z.string().min(1).describe("Two or three words"),
+    summary: z.string().min(1).describe("What the direction is and its trade-off, in a few sentences"),
+    pictures: z.array(z.string().min(1)).min(1).describe("Files: absolute paths, or relative to your worktree. PNG, JPEG, GIF or WebP show in the chat; another file or an http(s) link is recorded and, in a round, flagged to the Supervisor"),
+  })).min(1),
+  handed: z.boolean().default(false).describe("true: the human handed this design in; no round is made"),
+});
+export type DesignInput = z.infer<typeof DesignInput>;
+
+/** A direction as the design event records it: n by position; pictures are the copies under ~/.slp (or the link of a handed-in design). */
+export interface DesignDirection { n: number; name: string; summary: string; pictures: string[] }
+/** A design round as its event records it; a design the human handed in is a round with handed: true. */
+export interface DesignRound { round: number; dir: string; handed: boolean; directions: DesignDirection[]; seq: number }
+
+/** What the Paseo chat shows as a picture (its file reader goes by these extensions), and the first bytes each format has. */
+const IMAGE_TYPES: Record<string, (b: Buffer) => boolean> = {
+  ".png": (b) => b.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])),
+  ".jpg": (b) => b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff,
+  ".jpeg": (b) => b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff,
+  ".gif": (b) => b.subarray(0, 4).toString("latin1") === "GIF8",
+  ".webp": (b) => b.subarray(0, 4).toString("latin1") === "RIFF" && b.subarray(8, 12).toString("latin1") === "WEBP",
+};
+export const isUrl = (s: string): boolean => /^https?:\/\//i.test(s);
+
+/** Free text on one line (the rule of survey.ts): a field cannot start a heading of its own in round.md or in a message. */
+const oneLine = (s: string): string => s.replace(/\s+/g, (m) => (/[\r\n]/.test(m) ? " " : m)).trim();
+
+function firstBytes(path: string, n = 12): Buffer {
+  const fd = openSync(path, "r");
+  try { const b = Buffer.alloc(n); return b.subarray(0, readSync(fd, b, 0, n, 0)); } finally { closeSync(fd); }
+}
+
+/** Why `path` cannot be copied, or null. The only reason slp_design refuses a picture (pre-flight review I2). */
+export function fileProblem(path: string): string | null {
+  if (!existsSync(path)) return "no such file";
+  if (!statSync(path).isFile()) return "not a file";
+  return null;
+}
+
+const FORMAT: Record<string, string> = { ".png": "PNG", ".jpg": "JPEG", ".jpeg": "JPEG", ".gif": "GIF", ".webp": "WebP" };
+/** Why a file that can be copied may not show as a picture, or null: its extension, or first bytes that do not match it. A flag, never a refusal. */
+export function pictureFlag(path: string): string | null {
+  const ext = extname(path).toLowerCase();
+  const check = IMAGE_TYPES[ext];
+  if (!check) return "not a picture the chat can show (PNG, JPEG, GIF or WebP)";
+  return check(firstBytes(path)) ? null : `does not look like a ${FORMAT[ext]} (a failed screenshot?)`;
+}
+
+interface Source { direction: number; given: string; file: string | null } // file null: a link, recorded as it is
+/** Every picture of the input with the file it names: `~` expanded, a relative path read from `cwd` (the caller's worktree). */
+const sourcesOf = (a: DesignInput, cwd: string | null): Source[] =>
+  a.directions.flatMap((d, i) => d.pictures.map((given) => ({ direction: i + 1, given, file: isUrl(given) ? null : resolve(cwd ?? "/", expandHome(given)) })));
+
+const AGAIN = "Nothing was saved; fix it and call slp_design again in this turn.";
+/** slp_design's input check, or null: a file it cannot copy. Not a gate: a wrong path must not record a round nobody can look at. */
+export function designProblem(a: DesignInput, cwd: string | null): string | null {
+  const bad = sourcesOf(a, cwd).flatMap((s) => {
+    const why = s.file === null ? null : fileProblem(s.file);
+    return why ? [`- direction ${s.direction}: ${s.given}: ${why}`] : [];
+  });
+  return bad.length ? `${bad.length} picture${bad.length === 1 ? "" : "s"} cannot be stored:\n${bad.join("\n")}\n${AGAIN}` : null;
+}
+
+/**
+ * Lines about the pictures of a round the Supervisor should open before it shows the round: a link, a file that is not a picture the
+ * chat shows, a file whose first bytes do not match its extension. Never a refusal. Empty for a design the human handed in: their own
+ * files are not judged. Call after designProblem.
+ */
+export function designFlags(a: DesignInput, cwd: string | null): string[] {
+  if (a.handed) return [];
+  return sourcesOf(a, cwd).flatMap((s) => {
+    const why = s.file === null ? "a link, not a picture: the human sees the link only" : pictureFlag(s.file);
+    return why ? [`- direction ${s.direction}: ${s.given}: ${why}`] : [];
+  });
+}
+
+/** Copies the pictures to <featureDir>/design/<round>/ as <direction>-<n><ext>. Call designProblem first: this function checks nothing. */
+export function storeDesign(featureDir: string, a: DesignInput, cwd: string | null): { round: number; dir: string; directions: DesignDirection[] } {
+  const root = join(featureDir, "design");
+  let round = 1;
+  while (existsSync(join(root, String(round)))) round += 1;
+  const dir = join(root, String(round));
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const sources = sourcesOf(a, cwd);
+  const directions = a.directions.map((d, i) => ({
+    n: i + 1, name: oneLine(d.name), summary: oneLine(d.summary),
+    pictures: sources.filter((s) => s.direction === i + 1).map((s, k) => {
+      if (s.file === null) return s.given;
+      const dest = join(dir, `${i + 1}-${k + 1}${extname(s.file).toLowerCase()}`);
+      copyFileSync(s.file, dest);
+      return dest;
+    }),
+  }));
+  return { round, dir, directions };
+}
+
+/**
+ * A picture as the Supervisor passes it on: a markdown image when the chat can show it (the Paseo chat reads a local path through
+ * the daemon), then the plain path or link, for when the image does not show. A path with a space or a parenthesis goes in <…>.
+ */
+export function pictureLines(label: string, path: string, i: number, of: number): string[] {
+  const shown = !isUrl(path) && extname(path).toLowerCase() in IMAGE_TYPES;
+  return [...(shown ? [`![${label.replace(/[[\]]/g, "")} (${i}/${of})](${/[\s()<>]/.test(path) ? `<${path}>` : path})`] : []), path];
+}
+
+/** round.md, and the lines the Supervisor shows the human: every direction with its summary and pictures. */
+export function renderDesign(feature: string, r: { round: number; handed: boolean; directions: readonly DesignDirection[] }): string {
+  const out: string[] = [`# Design round ${r.round} — ${feature}${r.handed ? " (handed in by the human)" : ""}`];
+  for (const d of r.directions) {
+    out.push("", `## ${d.n} — ${d.name}`, d.summary);
+    d.pictures.forEach((p, i) => out.push("", ...pictureLines(`${d.n} — ${d.name}`, p, i + 1, d.pictures.length)));
+  }
+  return `${out.join("\n")}\n`;
+}

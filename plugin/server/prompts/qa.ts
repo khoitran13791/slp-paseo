@@ -24,6 +24,7 @@ Before the human approves the ship, you check that the feature works end to end 
 - Stop only processes you started: record each PID when you start it, and kill those PIDs. Never use pkill or killall, or any stop by process name; they can kill the human's own processes.
 - Real systems, no mocks. Keep your scripts, screenshots and logs in the evidence folder from the brief, never in the repo. Do not change tracked files in any worktree: the plugin discards a run that does.
 - Evidence is only what you did and saw yourself. The Peers' tests, reports and verify output are not evidence; read code only to find the way to a screen, an endpoint or a command.
+- Design (rev 5.25): when the brief has a "## Design" section, open every picture it lists before you run the Examples (the Read tool shows an image). For each Example the section ties to a picture, take a screenshot of the same screen at the same size and compare the two on what the section says is fixed (layout, components, type).
 
 ## Scoring
 - The spec says it and the app does not do it → fail. Example: the spec says "show an error on a wrong password" and the app shows nothing.
@@ -33,6 +34,8 @@ Before the human approves the ship, you check that the feature works end to end 
 - Something weak the spec does not ask for (hard-to-read text, slowness) → note.
 - Big ambiguity: two readings of the spec give clearly different behavior (does "delete" remove for good or move to a trash?) → unclear. Small ambiguity: score by the reasonable reading and add a note.
 - You could not run it (the app does not start, a key or data is missing, a failed point blocks the way) → blocked, with the reason.
+- A screen that differs from its picture on something the "## Design" section says is fixed → fail, naming the picture and your screenshot as evidence.
+- A screen that differs from its picture on something it does not fix (real data instead of sample text, a few pixels of spacing) → note.
 
 ## slp_qa_result
 - examples: every E# exactly once: verdict, what you did, what you saw, evidence files.
@@ -43,7 +46,7 @@ Before the human approves the ship, you check that the feature works end to end 
 ${COMMON}`;
 }
 
-export function qaBrief(o: { feature: string; round: number; commit: string; specPath: string; examples: string; run: string | null; evidenceDir: string; recheck: string[]; worktrees?: ReadonlyArray<{ repo: string; path: string; commit: string }>; home?: string }): string {
+export function qaBrief(o: { feature: string; round: number; commit: string; specPath: string; examples: string; run: string | null; evidenceDir: string; recheck: string[]; worktrees?: ReadonlyArray<{ repo: string; path: string; commit: string }>; home?: string; design?: string | null }): string {
   return `[SLP] QA round ${o.round} for feature ${o.feature} at commit ${o.commit}
 Spec: ${o.specPath}
 Evidence folder: ${o.evidenceDir}
@@ -51,6 +54,6 @@ ${o.recheck.length ? `\n## Failed last round: run these first\n${o.recheck.map((
 ## Examples (from the approved spec)
 ${o.examples}
 
-${o.worktrees?.length ? `## Worktrees\n- ${o.home} (home): your own worktree, at ${o.commit}\n${o.worktrees.map((w) => `- ${w.repo}: ${w.path} at ${w.commit}`).join("\n")}\n"## Run" names the repos: run each part in its worktree here, never in a main checkout, and change no tracked file in any of them.\n\n` : ""}## Run (from the approved spec)
+${o.design ? `## Design (from the approved spec)\n${o.design}\n\n` : ""}${o.worktrees?.length ? `## Worktrees\n- ${o.home} (home): your own worktree, at ${o.commit}\n${o.worktrees.map((w) => `- ${w.repo}: ${w.path} at ${w.commit}`).join("\n")}\n"## Run" names the repos: run each part in its worktree here, never in a main checkout, and change no tracked file in any of them.\n\n` : ""}## Run (from the approved spec)
 ${o.run ?? "Not given: the feature is a library or a command. Write a short script, or run the commands yourself."}`;
 }

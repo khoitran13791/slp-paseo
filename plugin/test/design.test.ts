@@ -1,7 +1,7 @@
 import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { DesignInput, designCheck, designFlags, designProblem, fileProblem, pictureFlag, renderDesign, storeDesign } from "../server/design";
+import { DesignInput, designCheck, designForQa, designFlags, designProblem, fileProblem, pictureFlag, renderDesign, storeDesign } from "../server/design";
 import { deriveFeature } from "../server/store/derive";
 import type { SlpEvent } from "../server/store/events";
 import { pictureAt, PNG_BYTES, tmpDir } from "./helpers";
@@ -108,5 +108,15 @@ describe("the spec's design check (rev 5.25)", () => {
     expect(check([brief(), survey("none")], SPEC)).toEqual([]);
     expect(check([brief(), survey()], SPEC)).toEqual([]);
     expect(check([brief()], SPEC)).toEqual([]);
+  });
+});
+
+describe("QA's design section (rev 5.25)", () => {
+  const forQa = (events: SlpEvent[], md: string) => designForQa(deriveFeature("f", events), md);
+  it("gives QA the spec's Design section and the chosen direction's pictures, and nothing for a feature with neither", () => {
+    expect(forQa([brief()], SPEC)).toBeNull();
+    expect(forQa([brief(), survey("existing")], `${SPEC}## Design\nReuses the settings list (src/settings/List.tsx).\n`)).toBe("Reuses the settings list (src/settings/List.tsx).");
+    expect(forQa([brief(), survey("new"), round(), picked], WITH_DESIGN)).toBe("Direction 2, Dense table [D4].\n\nPictures of the chosen direction (round 1, direction 2 — Dense table):\n- /h/f/design/1/2-1.png");
+    expect(forQa([brief(), survey("new"), round(), picked], SPEC)).toMatch(/^The spec has no "## Design" section\.\n\nPictures of the chosen direction/);
   });
 });

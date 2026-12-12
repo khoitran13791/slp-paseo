@@ -20,6 +20,17 @@ const premises = new Map<string, PremiseState>([
 ]);
 
 describe("role prompts", () => {
+  it("gives QA the Design section in its brief and the rule for checking a screen against its picture (rev 5.25)", () => {
+    const base = { feature: "login", round: 1, commit: "abc1234", specPath: "/s.md", examples: "| E1 | a | b |", run: null, evidenceDir: "/e", recheck: [] };
+    const b = qaBrief({ ...base, design: "Direction 2, Dense table.\n- /h/design/1/2-1.png" });
+    expect(b).toMatch(/## Examples \(from the approved spec\)\n\| E1 \| a \| b \|\n\n## Design \(from the approved spec\)\nDirection 2, Dense table\.\n- \/h\/design\/1\/2-1\.png\n\n## Run/);
+    expect(qaBrief(base)).not.toMatch(/## Design/);
+    expect(qaBrief({ ...base, design: null })).not.toMatch(/## Design/);
+    const p = qaPrompt("login", "abc1234");
+    expect(p).toMatch(/Design \(rev 5\.25\): when the brief has a "## Design" section, open every picture it lists/);
+    expect(p).toMatch(/differs from its picture on something the "## Design" section says is fixed → fail/);
+    expect(p).toMatch(/on something it does not fix[^\n]*→ note/);
+  });
   it("gives QA its role prompt and a brief with the spec's tables and the points to recheck (rev 5.17)", () => {
     const p = qaPrompt("login", "abc1234");
     expect(p).toMatch(/end to end/); expect(p).toMatch(/slp_qa_result/); expect(p).toMatch(/slp_qa_base/); expect(p).toMatch(/not evidence/);

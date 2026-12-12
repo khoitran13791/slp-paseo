@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { headOf } from "../server/git";
 import { onTurnEnded, onTurnStarted, reconcile } from "../server/hooks";
 import { featureBase, finalizeReview } from "../server/tools/work";
-import { approveSetup, dropAll, sh, TEST_SETUP, withLeadAndPlan } from "./helpers";
+import { approveSetup, dropAll, EXAMPLES, pictureAt, sh, TEST_SETUP, withLeadAndPlan } from "./helpers";
 
 type World = Awaited<ReturnType<typeof withLeadAndPlan>>;
 const qaIdent = (r: World) => r.ctx.identities.byAgent(r.paseo.created.at(-1)!.id)!;
@@ -14,6 +14,22 @@ const ops = (r: World, type: string) => r.events().filter((e) => e.kind === "ops
 const toSup = (r: World) => r.paseo.sent.filter((s) => s.agentId === "sup-1" && s.text.startsWith("[SLP qa #"));
 
 describe("slp_qa (rev 5.17)", () => {
+  it("gives QA the spec's Design section and the chosen direction's pictures (rev 5.25)", async () => {
+    const r = await withLeadAndPlan();
+    const shot = pictureAt(r.home, "a.png");
+    expect((await r.call(r.lead, "slp_design", { directions: [{ name: "Calm cards", summary: "cards", pictures: [shot] }, { name: "Dense table", summary: "one table", pictures: [shot] }] })).isError).toBeFalsy();
+    expect((await r.call(r.sup, "slp_brief", { feature: "cache", title: "Cache", markdown: "# Brief", premises: [], design: { round: 1, direction: 2 } })).isError).toBeFalsy();
+    const md = `# Spec v2\n## Decisions added by the Lead\nNone.\n## Design\nDirection 2, Dense table. Fixed: one table, 14px type. E1 is checked against its picture.\n${EXAMPLES}## Verify\n\`true\`\n`;
+    expect((await r.call(r.lead, "slp_spec", { markdown: md, verify: ["true"] })).isError).toBeFalsy();
+    await r.human("duyệt v2");
+    expect((await r.call(r.sup, "slp_human_decision", { feature: "cache", decides: "approve_spec", quote: "duyệt v2" })).isError).toBeFalsy();
+    dropAll(r);
+    const out = await r.call(r.sup, "slp_qa", { feature: "cache" });
+    expect(out.isError, out.text).toBeFalsy();
+    const prompt = String(r.paseo.created.at(-1)!.prompt);
+    expect(prompt).toContain("## Design (from the approved spec)\nDirection 2, Dense table. Fixed: one table, 14px type. E1 is checked against its picture.");
+    expect(prompt).toContain(`Pictures of the chosen direction (round 1, direction 2 — Dense table):\n- ${join(r.ctx.stores.featureDir("demo", "cache"), "design", "1", "2-1.png")}`);
+  });
   it("waits for a clean final review of the feature head when flags.finalReview is on (rev 5.19)", async () => {
     const r = await withLeadAndPlan(undefined, undefined, { flags: { finalReview: true } }); dropAll(r);
     expect(await r.call(r.sup, "slp_qa", { feature: "cache" })).toMatchObject({ isError: true, text: expect.stringMatching(/no clean final review on [0-9a-f]{7}[\s\S]*final: true/) });

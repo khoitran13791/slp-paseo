@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 import { appendAs, appendPlugin, notify, repoOf, requireFeature, supervisorAddress, type Ctx } from "../context";
+import { designForQa } from "../design";
 import { runSetup } from "../evidence";
 import { addWorktree, deleteBranch, git, headOf, removeWorktree, trackedChanges } from "../git";
 import type { Identity } from "../identity";
@@ -69,7 +70,7 @@ export function qaTools(ctx: Ctx): ToolDef[] {
         const evidenceDir = join(ctx.stores.featureDir(who.project, feature), "qa", String(round));
         const md = ctx.stores.readDoc(st.spec!.path);
         const extras = heads ? await makeRepoWorktrees(ctx, who.project, feature, st, heads, `qa-${round}`) : [];
-        const prompt = qaBrief({ feature, round, commit: head, specPath: st.spec!.path, examples: sectionOf(md, "Examples") ?? "", run: sectionOf(md, "Run"), evidenceDir, recheck: recheckList(events), worktrees: extras.map((x) => ({ repo: x.repo, path: x.worktree, commit: x.commit })), home: who.project });
+        const prompt = qaBrief({ feature, round, commit: head, specPath: st.spec!.path, examples: sectionOf(md, "Examples") ?? "", run: sectionOf(md, "Run"), design: designForQa(st, md), evidenceDir, recheck: recheckList(events), worktrees: extras.map((x) => ({ repo: x.repo, path: x.worktree, commit: x.commit })), home: who.project });
         const branch = `slp/${feature}/qa-${round}-${randomUUID().slice(0, 8)}`;
         let recorded = false;
         // Spec §6.8 order: worktree, setup, evidence folder, the qa event, then the agent. A refusal before the event leaves nothing behind.

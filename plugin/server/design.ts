@@ -139,3 +139,14 @@ export function designCheck(st: FeatureState, markdown: string): string[] {
   }
   return out;
 }
+
+/**
+ * Rev 5.25: the spec's "## Design" section for QA's brief, followed by the chosen direction's pictures, so QA can open them even when
+ * the spec names none. null when the feature has neither.
+ */
+export function designForQa(st: FeatureState, markdown: string): string | null {
+  const section = sectionOf(markdown, "Design");
+  const pick = chosenDirection(st);
+  if (section === null && !pick) return null;
+  return [section ?? 'The spec has no "## Design" section.', ...(pick ? ["", `Pictures of the chosen direction (round ${pick.round}, direction ${pick.n} — ${pick.name}):`, ...pick.pictures.map((p) => `- ${p}`)] : [])].join("\n");
+}

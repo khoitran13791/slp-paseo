@@ -46,7 +46,7 @@ Feature: ${feature}
 
 ## Brief from the Lead
 ${leadBrief}
-${task.outcome ? `\n## Outcome\n${task.outcome}\n` : ""}
+${task.outcome ? `\n## Outcome\n${task.outcome}\n` : ""}${task.mechanism ? `\n## Mechanism\nThe Lead's design for the part of this task that is easy to get subtly wrong. Build it this way; if it does not fit, tell the Lead with slp_challenge before you build it another way.\n${task.mechanism}\n` : ""}
 ## Premises this task relies on
 ${lines.length ? lines.join("\n") : "- none listed"}
 

@@ -4,7 +4,8 @@ import type { DesignDirection, DesignRound } from "../design";
 import type { SlpEvent } from "./events";
 
 /** `outcome`: what the human or the next task can do once the task is done (descriptive; not part of taskDef). `visible`: the task produces something a person sees (rev 5.25; descriptive, not part of taskDef). */
-export interface PlanTask { id: string; title: string; outcome?: string; visible?: boolean; dependsOn: string[]; verifies: string[]; touchSet: string[]; verify: string; model?: string; waitsOn?: string[]; repo?: string }
+/** `mechanism` (rev 5.26): how the part that is easy to get subtly wrong works: the repo's pattern it reuses, with the file, or the design in a few lines (descriptive; not part of taskDef). */
+export interface PlanTask { id: string; title: string; outcome?: string; mechanism?: string; visible?: boolean; dependsOn: string[]; verifies: string[]; touchSet: string[]; verify: string; model?: string; waitsOn?: string[]; repo?: string }
 export interface WatchResult { tick: number; ts: string; verdicts: Array<{ agent: string; verdict: string; note?: string }> }
 export type PremiseStatus = "active" | "open" | "confirmed" | "superseded" | "proposed";
 export interface PremiseState { id: string; kind: "decision" | "hypothesis"; title: string; status: PremiseStatus; supersededBy: string | null; supersededAtSeq: number | null; seq: number; byRole: string; source?: "human" | "supervisor" | "lead"; fromBrief?: boolean }

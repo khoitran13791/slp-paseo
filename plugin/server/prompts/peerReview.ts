@@ -48,7 +48,7 @@ Feature: ${feature}
 
 ## Brief from the Lead
 ${leadBrief}
-${task.outcome ? `\n## Outcome\n${task.outcome}\n` : ""}
+${task.outcome ? `\n## Outcome\n${task.outcome}\n` : ""}${task.mechanism ? `\n## Mechanism\nThe Lead's design for the part of this task that is easy to get subtly wrong. Check the code against it. It is not a line of the spec: rate a deviation by the harm it does; another shape that still meets the spec is non_blocking.\n${task.mechanism}\n` : ""}
 ## Touch set
 ${task.touchSet.map((t) => `- ${t}`).join("\n") || "- not specified"}
 

@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { releaseContracts, type Ctx } from "../server/context";
 import type { Identity } from "../server/identity";
 import { contractQueues, holderOf } from "../server/planCheck";
-import { chosenDirection, chosenOption, deriveFeature } from "../server/store/derive";
+import { chosenDirection, chosenOption, deriveFeature, taskDef } from "../server/store/derive";
 import { EVENT_KINDS } from "../server/store/events";
 import { decisionTools } from "../server/tools/decisions";
 import { decidedAloneLines, LINE_A } from "../server/decidedAlone";
@@ -1463,5 +1463,17 @@ describe("survey gaps, concerns and the plan (rev 5.26)", () => {
       expect(r.isError).toBeFalsy();
       expect(planEvents(w).at(-1)!.data).not.toHaveProperty("gaps");
     }
+  });
+
+  it("keeps a task's mechanism in the plan and out of the task definition, so rewording it does not make accepted work stale", async () => {
+    const w = world();
+    await specAfter(w, () => undefined);
+    const mechanism = "reuses the week-draft pattern of src/hours/weekDraft.ts: one draft per week, the save sends the draft's revision";
+    expect((await w.call(w.lead, "slp_plan", { markdown: "# P", tasks: [TASKS[0], { ...TASKS[1], mechanism }] })).isError).toBeFalsy();
+    const t2 = deriveFeature("cache", w.events()).tasks.get("T2")!;
+    expect(t2.mechanism).toBe(mechanism);
+    expect(taskDef(t2)).not.toHaveProperty("mechanism");
+    expect(readFileSync(String(planEvents(w).at(-1)!.data.path), "utf8")).toContain('"mechanism": "reuses the week-draft pattern');
+    expect((await w.call(w.lead, "slp_plan", { markdown: "# P", tasks: [TASKS[0], { ...TASKS[1], mechanism: "" }] })).text).toMatch(/Invalid arguments/);
   });
 });

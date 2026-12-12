@@ -518,3 +518,13 @@ describe("rev 5.25 prompts: the design step", () => {
     expect(promptFor(ident("supervisor"), { survey: false })).not.toMatch(/slp_design|Design step|visible_late/);
   });
 });
+
+describe("a task's mechanism (rev 5.26)", () => {
+  it("puts a task's mechanism in the Peer's and the reviewer's brief, and nothing when the task has none", () => {
+    const mechanism = "reuses the week-draft pattern of src/hours/weekDraft.ts: one draft per week";
+    expect(taskBrief("cache", { ...task, mechanism }, premises, "x")).toContain(`## Mechanism\nThe Lead's design for the part of this task that is easy to get subtly wrong. Build it this way; if it does not fit, tell the Lead with slp_challenge before you build it another way.\n${mechanism}\n\n## Premises this task relies on`);
+    expect(reviewBrief("cache", { ...task, mechanism }, "abc1234", "x")).toContain(`## Mechanism\nThe Lead's design for the part of this task that is easy to get subtly wrong. Check the code against it. It is not a line of the spec: rate a deviation by the harm it does; another shape that still meets the spec is non_blocking.\n${mechanism}\n\n## Touch set`);
+    expect(taskBrief("cache", task, premises, "x")).not.toContain("## Mechanism");
+    expect(reviewBrief("cache", task, "abc1234", "x")).not.toContain("## Mechanism");
+  });
+});

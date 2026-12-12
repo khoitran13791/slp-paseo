@@ -1426,6 +1426,49 @@ describe("survey gaps, concerns and the plan (rev 5.26)", () => {
     expect(told[0]!.text).toMatch(/is running\.\nSurvey gaps and what this plan says about each:\n- G1 \(carried by H1, which T1 verifies\)[\s\S]*- G2 \(accepted\)[\s\S]*A status that does not hold goes back to the Lead with slp_send\.$/);
     expect(told[0]!.text).not.toMatch(/size_over_estimate/);
   });
+  it("puts a gap_carried_unverified warning in the auto-approve message, with the gap lines (final review M1)", async () => {
+    const w = world();
+    w.ctx.config.flags.supervisorPlanApproval = false;
+    await specAfter(w);
+    expect((await w.call(w.lead, "slp_plan", { markdown: "# P", tasks: [{ id: "T1", title: "build", dependsOn: [], verifies: [], touchSet: [], verify: "true" }], gaps: STATUSES })).isError).toBeFalsy();
+    const told = toSupervisor(w, "auto-approved");
+    expect(told).toHaveLength(1);
+    expect(told[0]!.text).toMatch(/- G1 \(carried by H1\): [\s\S]*- G2 \(accepted\): [^\n]*\nWarning:\n- gap_carried_unverified: G1 is carried but no task of this plan verifies H1: a carried gap names an H# that a task of the plan verifies\nA status that does not hold goes back to the Lead with slp_send\.$/);
+  });
+  it("wakes the Supervisor about an auto-approved plan's gaps only when they changed: a fix round with the same statuses sends nothing (final review M2)", async () => {
+    const w = world();
+    w.ctx.config.flags.supervisorPlanApproval = false;
+    await specAfter(w);
+    await w.call(w.lead, "slp_plan", { markdown: "# P", tasks: TASKS, gaps: STATUSES });
+    const fix = [...TASKS, { id: "T3", title: "fix", dependsOn: ["T2"], verifies: [], touchSet: [], verify: "true" }];
+    expect((await w.call(w.lead, "slp_plan", { markdown: "# P v2", tasks: fix })).text).toMatch(/Plan v2 saved and auto-approved/);
+    expect((await w.call(w.lead, "slp_plan", { markdown: "# P v3", tasks: fix, gaps: STATUSES })).text).toMatch(/Plan v3 saved and auto-approved/);
+    expect(toSupervisor(w, "auto-approved")).toHaveLength(1);
+    const closed = { gap: "G2", status: "closed", note: "ran the migration on the copy: 0 rows change" };
+    await w.call(w.lead, "slp_plan", { markdown: "# P v4", tasks: fix, gaps: [closed] });
+    const told = toSupervisor(w, "auto-approved");
+    expect(told).toHaveLength(2);
+    expect(told[1]!.text).toMatch(/Plan v4 for cache was auto-approved [\s\S]*is running\.\nSurvey gaps and what this plan says about each:\n- G1 \(carried by H1, which T1 verifies\)[\s\S]*- G2 \(closed\): did not run the migration on a copy of real data — ran the migration on the copy: 0 rows change\nA status that does not hold/);
+    // A size warning alone still sends its message, without the unchanged gap lines.
+    const sized = world();
+    sized.ctx.config.flags.supervisorPlanApproval = false;
+    await specAfter(sized, undefined, { survey: 1, option: "O2" });
+    await sized.call(sized.lead, "slp_plan", { markdown: "# P", tasks: TASKS, gaps: STATUSES });
+    const many = [...TASKS, ...[3, 4, 5, 6, 7].map((n) => ({ id: `T${n}`, title: `t${n}`, dependsOn: ["T2"], verifies: [], touchSet: [], verify: "true" }))];
+    await sized.call(sized.lead, "slp_plan", { markdown: "# P v2", tasks: many });
+    const both = toSupervisor(sized, "auto-approved");
+    expect(both).toHaveLength(2);
+    expect(both[1]!.text).toMatch(/size_over_estimate/);
+    expect(both[1]!.text).not.toMatch(/Survey gaps/);
+    // Without a survey there is nothing to compare and nothing to send.
+    const none = world();
+    none.ctx.config.flags.supervisorPlanApproval = false;
+    await specAfter(none, () => undefined);
+    const r = await none.call(none.lead, "slp_plan", { markdown: "# P", tasks: TASKS });
+    expect(r.isError).toBeFalsy();
+    expect(r.text).toBe("Plan v1 saved and auto-approved.");
+    expect(toSupervisor(none, "auto-approved")).toHaveLength(0);
+  });
   it("asks an old survey's feature for nothing: a survey recorded before rev 5.26 has no gap ids (Review Focus 1)", async () => {
     const w = world();
     await specAfter(w, () => oldSurvey(w), { survey: 1, option: "O2" });

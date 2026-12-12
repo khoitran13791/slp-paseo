@@ -539,7 +539,14 @@ export function decisionTools(ctx: Ctx): ToolDef[] {
           // Rev 5.18 (spec §6.3): the plan runs at once, but the Supervisor still hears about its size.
           const size = issues.find((i) => i.code === "size_over_estimate");
           // Rev 5.26: the same message carries the gap statuses, so the Supervisor reads them in this mode too.
-          if (size || gapNote) notify(ctx, supervisorAddress(who.project, feature), `Plan v${doc.version} for ${feature} was auto-approved (flags.supervisorPlanApproval is off) and is running.${size ? `\nWarning:\n- size_over_estimate: ${size.message}\nAsk the Lead which task moves the outcome, and compare the plan's stores, jobs and contracts with the chosen option.` : ""}${gapNote ? `${gapNote}\nA status that does not hold goes back to the Lead with slp_send.` : ""}`);
+          // Only when they differ from the last plan version's (final review M2): a fix round with the same statuses wakes no one, as before rev 5.26.
+          const key = (s: GapStatus) => JSON.stringify([s.gap, s.status, s.note, s.hypothesis ?? null]);
+          const sameGaps = !!gapNote && st.planGaps?.survey === survey!.version && st.planGaps.statuses.map(key).join("\n") === statuses.map(key).join("\n");
+          const gapsNow = sameGaps ? "" : gapNote;
+          // A carried gap no task verifies rides in the same message (final review M1).
+          const unverified = issues.filter((i) => i.code === "gap_carried_unverified").map((i) => `- ${i.code}: ${i.message}`);
+          const carriedNote = unverified.length ? `\nWarning${unverified.length > 1 ? "s" : ""}:\n${unverified.join("\n")}` : "";
+          if (size || gapsNow) notify(ctx, supervisorAddress(who.project, feature), `Plan v${doc.version} for ${feature} was auto-approved (flags.supervisorPlanApproval is off) and is running.${size ? `\nWarning:\n- size_over_estimate: ${size.message}\nAsk the Lead which task moves the outcome, and compare the plan's stores, jobs and contracts with the chosen option.` : ""}${gapsNow}${gapsNow || carriedNote ? `${carriedNote}\nA status that does not hold goes back to the Lead with slp_send.` : ""}`);
           return `Plan v${doc.version} saved and auto-approved.${warnings ? `\nWarnings:\n${warnings}` : ""}`;
         }
         routeFrom(ctx, who, supervisorAddress(who.project, feature), `Plan v${doc.version} for ${feature} (${doc.sha256}) is at ${doc.path}.${gapNote}${warnings ? `\nWarnings:\n${warnings}` : ""}\nApprove with slp_approve_plan or send it back.`);

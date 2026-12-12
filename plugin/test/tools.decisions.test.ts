@@ -772,6 +772,10 @@ describe("slp_spec design check (rev 5.25)", () => {
     expect(r.text).toMatch(/^Saved spec v1[\s\S]*Design check: the survey says ui "new" and no design direction is chosen[\s\S]*the spec has no "## Design" section[\s\S]*The Supervisor sends this version back instead of having it approved/);
     expect(toSup(w)).toMatch(/Design check \(rev 5\.25\): the survey says ui "new" and no design direction is chosen[\s\S]*Send this spec back to the Lead first \(slp_send\); do not approve it and do not ask the human to approve it/);
     expect(toSup(w)).not.toMatch(/its "## Design" section, after the Examples/);
+    // The send-back comes before the walkthrough that ends in "ask them to approve" (rev 5.25 final review M4).
+    const at = toSup(w).indexOf("Design check (rev 5.25)");
+    expect(at).toBeGreaterThan(-1);
+    expect(at).toBeLessThan(toSup(w).indexOf("then ask them to approve the spec"));
     expect(deriveFeature("cache", w.events()).spec!.version).toBe(1);
   });
   it("is silent once a direction is chosen and the spec has its Design section, which the walkthrough shows after the Examples", async () => {

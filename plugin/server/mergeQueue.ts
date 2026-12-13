@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import { appendAs, appendPlugin, leadAddress, notify, refreshDigest, type Ctx } from "./context";
-import { runSetup, verifyMerge } from "./evidence";
-import { commitAll, git, headOf, isAncestor, mergeNoHooks, startMerge } from "./git";
+import { commitExclusions, runSetup, verifyMerge } from "./evidence";
+import { changedFiles, commitAll, git, headOf, isAncestor, mergeNoHooks, startMerge } from "./git";
 import type { Identity } from "./identity";
 import { isRunning } from "./parallel";
 import { deriveFeature, taskDef, type FeatureState, type TaskState } from "./store/derive";
@@ -85,8 +85,10 @@ export function runMergeQueue(ctx: Ctx, project: string, feature: string): Promi
         } catch (error) {
           // A step that throws must leave the queue, or the tick would retry it forever. `lost` clears `queued`.
           ctx.log(`merge queue step for ${next.id} failed`, error);
+          // The merge and its release were recorded before the throw: the task is accepted, nothing to accept again.
+          if (deriveFeature(feature, ctx.stores.feature(project, feature).all()).tasks.get(next.id)?.status === "accepted") continue;
           appendPlugin(ctx, project, feature, { kind: "merge_check", data: { task: next.id, outcome: "lost", featHead: null, error: String(error) } });
-          notify(ctx, leadAddress(project, feature), `${next.id} left the merge queue: ${String(error)}; accept it again after fixing the cause`);
+          notify(ctx, leadAddress(project, feature), `${next.id} left the merge queue: ${String(error)}; accept it again after fixing the cause.`);
         }
       }
     } finally { running.delete(key(project, feature)); }
@@ -120,14 +122,19 @@ async function step(ctx: Ctx, project: string, feature: string, st: FeatureState
       notify(ctx, lead, `${t.id} conflicts with ${branch} in ${conflicts.join(", ")}; it went back to its Peer. Accept it again after its report and review.${takeover}`);
       return;
     }
-    commit = commitAll(t.worktree, { message: `${t.id}: merge ${branch}`, trailers: { "SLP-Task": t.id, "SLP-Merge": featHead }, exclude: [] });
+    // The same files the report path never commits (an untracked .env passes slp_accept's gate and must not land on the feature branch).
+    const ex = commitExclusions(t.worktree, changedFiles(t.worktree));
+    commit = commitAll(t.worktree, { message: `${t.id}: merge ${branch}`, trailers: { "SLP-Task": t.id, "SLP-Merge": featHead }, exclude: [...ex.excludedSensitive, ...ex.excludedProtected] });
     appendPlugin(ctx, project, feature, { kind: "commit", data: { task: t.id, hash: commit, base: t.base, scope: "merge", featHead, files: [] } });
   }
   const deps = pipelineDeps(ctx, project, feature, t.slot);
   const setup = t.repo && t.repo !== project ? st.repoVerify.get(t.repo)?.setup ?? null : st.approvedSetup;
   const problem = setup ? await runSetup(deps, feature, t.worktree, setup, { scope: "merge_check", task: t.id }) : null;
   const result = problem ? { ok: false as const, command: setup!, tail: problem, reason: "setup failed" } : await verifyMerge(deps, feature, t.worktree, t.id, commit, checkCommands(t, siblings));
-  if (deriveFeature(feature, ctx.stores.feature(project, feature).all()).halted) { check({ outcome: "stopped", featHead, commit }); return; }
+  // Halted, released or otherwise taken out of the queue while the checks ran: record it, merge nothing, tell nobody.
+  const after = deriveFeature(feature, ctx.stores.feature(project, feature).all());
+  const still = after.tasks.get(t.id);
+  if (after.halted || !still || !still.queued || still.status !== "reported") { check({ outcome: "stopped", featHead, commit }); return; }
   if (!result.ok) {
     check({ outcome: "red", featHead, commit, command: result.command, tail: result.tail });
     notify(ctx, peer, `After merging ${branch} into your worktree (committed as ${commit.slice(0, 7)}), \`${result.command}\` failed (${result.reason}):\n${result.tail}\nMerged since you started:\n${siblingLines(siblings)}\nFix it in your worktree, run your verify, then slp_report.`);

@@ -75,6 +75,16 @@ export class OwnCommitsError extends Error {
 }
 const ASK_LEAD = "The Peer must not run git to fix this; the Lead is told. The Lead runs slp_release, then slp_spawn for a new Peer (slp_spawn refuses while this Peer is alive).";
 
+/** The files the plugin never commits: sensitive paths, and protected hook-dir files or nested repos. Shared by the report path and the merge queue. */
+export function commitExclusions(worktree: string, files: readonly string[]): { excludedSensitive: string[]; excludedProtected: string[] } {
+  const hookDir = hooksDir(worktree);
+  const nested = new Set(nestedRepos(worktree));
+  return {
+    excludedSensitive: files.filter(isSensitivePath),
+    excludedProtected: files.filter((f) => !isSensitivePath(f) && (isProtectedPath(f, hookDir) || nested.has(f.replace(/\/$/, "")))),
+  };
+}
+
 export async function processReport(deps: PipelineDeps, task: TaskState, report: SlpEvent): Promise<ReportOutcome> {
   const worktree = task.worktree;
   const prior = deps.store.all().find((e) => e.data.reportSeq === report.seq && (e.kind === "commit" || (e.kind === "ops" && ["report_rejected", "report_blocked", "report_unchanged"].includes(String(e.data.type)))));
@@ -100,8 +110,7 @@ export async function processReport(deps: PipelineDeps, task: TaskState, report:
   const merging = git(worktree, ["rev-parse", "-q", "--verify", "MERGE_HEAD"], true).code === 0;
   const hookDir = hooksDir(worktree);
   const nested = new Set(nestedRepos(worktree)); const isNested = (f: string) => nested.has(f.replace(/\/$/, ""));
-  const excludedSensitive = files.filter(isSensitivePath);
-  const excludedProtected = files.filter((f) => !isSensitivePath(f) && (isProtectedPath(f, hookDir) || isNested(f)));
+  const { excludedSensitive, excludedProtected } = commitExclusions(worktree, files);
   const kept = files.filter((f) => !isSensitivePath(f) && !isProtectedPath(f, hookDir) && !isNested(f));
   // Rev 5.17 (spec §7.1): nothing stops a Peer from committing. Its own commits since the task's last recorded commit are its work, and
   // they pass the same filter and file limit as the plugin's commits; a hit fails the step (report_failed, the Lead is told), never silently.

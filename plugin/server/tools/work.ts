@@ -24,7 +24,7 @@ import { missingProfileError, missingProviderError, normalizeModel, providerStri
 import { acceptanceBlockers, deriveFeature, evidencePassed, fullSuiteCommand, specBlocker, surveyPending, taskDef, type FeatureState } from "../store/derive";
 import { defineTool, ToolError } from "./define";
 import { freeSlot, isRunning, sharedPaths, touchedFiles } from "../parallel";
-import { mergeAccepted, needsMergeCheck, runMergeQueue, siblingsMergedSince, withFeatureLock } from "../mergeQueue";
+import { mergeAccepted, needsMergeCheck, queueRunning, runMergeQueue, siblingsMergedSince, withFeatureLock } from "../mergeQueue";
 import { headsOf } from "./repoWork";
 
 const SLUG = z.string().regex(/^[a-z0-9][a-z0-9-]*$/);
@@ -724,6 +724,7 @@ export function workTools(ctx: Ctx): ToolDef[] {
         if (!st.plan?.approved) throw new ToolError(`plan v${st.plan?.version ?? "?"} is waiting for approval; accept after it is approved`);
         const held = specBlocker(st);
         if (held) throw new ToolError(held);
+        if (t.status === "accepted") return `${t.id} is accepted; nothing to accept.`;
         if (t.status !== "reported") throw new ToolError(`${a.task} is ${t.status}; only a reported task can be accepted`);
         if (ctx.config.flags.evidenceCheck && !t.evidenceOk) throw new ToolError(`${a.task} has no green evidence on ${t.lastCommit.slice(0, 7)}`);
         if (t.reviewFails.length) throw new ToolError(`${a.task} has no clean review on ${t.lastCommit.slice(0, 7)}: ${t.reviewFails.map((f) => `reviewer ${f.agentId} still has a failing review (${f.blocking} blocking)`).join("; ")}. A later pass by another reviewer does not cancel it. Have the Peer fix it and review again, have that reviewer review again, or, if you overrule it, record slp_rule with dismiss_review: ["${a.task}"] and your reason (it shows in the ship package).`);
@@ -743,16 +744,24 @@ export function workTools(ctx: Ctx): ToolDef[] {
         if (t.repo && t.repo !== who.project && !rj) throw new ToolError(`${a.task} works in ${t.repo}, which has not joined ${who.feature}`);
         const target = rj ? rj.worktree : who.worktree!;
         const feature = who.feature!;
+        const inQueue = `${t.id} is already in the merge queue; you will be told when it is merged or goes back to its Peer.`;
+        if (t.queued) return inQueue;
+        // A merge check holds the feature lock for minutes: do not make the Lead's tool call wait for it. The running loop picks the task up (or the tick does).
+        if (queueRunning(who.project, feature)) {
+          appendAs(ctx, who, feature, { kind: "merge_queued", data: { task: t.id, commit: t.lastCommit, featHead: headOf(target) } });
+          return `${t.id} joined the merge queue behind a running merge check; you will be told when it is merged or goes back to its Peer. Go on with other work.`;
+        }
         // Rev 5.27 (spec Part 3): under the feature lock, so two accepts in one turn cannot both take the fast path.
         return withFeatureLock(who.project, feature, async () => {
           const now = stateOf(ctx, who.project, feature).tasks.get(t.id)!;
-          if (now.queued) return `${t.id} is already in the merge queue; you will be told when it is merged or goes back to its Peer.`;
+          if (now.queued) return inQueue;
+          if (now.status !== "reported") return `${t.id} is ${now.status}; nothing to accept.`;
           if (needsMergeCheck(target, now)) {
             const branch = git(target, ["branch", "--show-current"]).stdout.trim();
             const sibs = siblingsMergedSince(target, ctx.stores.feature(who.project, feature).all(), stateOf(ctx, who.project, feature), now);
             appendAs(ctx, who, feature, { kind: "merge_queued", data: { task: t.id, commit: now.lastCommit, featHead: headOf(target) } });
             void Promise.resolve().then(() => runMergeQueue(ctx, who.project, feature)).catch((e) => ctx.log("merge queue failed", e));
-            const why = now.mergePending ? "its last merge check failed" : `merged since it started: ${sibs.map((s) => s.id).join(", ")}`;
+            const why = now.mergePending ? "its last merge check failed" : sibs.length ? `merged since it started: ${sibs.map((s) => s.id).join(", ")}` : "the feature branch moved since it started";
             return `${t.id} is behind ${branch} (${why}). The plugin merges ${branch} into its worktree and runs its verify and the merged tasks' verifies there; you will be told when it is merged or goes back to its Peer. Go on with other work.`;
           }
           const merged = await mergeAccepted(ctx, who.project, feature, now, target, who);

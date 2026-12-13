@@ -4,11 +4,11 @@ import { join } from "node:path";
 import { freeSlot, schedule, scheduleText, sharedPaths, taskAncestors } from "../server/parallel";
 import { checkOverlaps } from "../server/overlap";
 import { headOf } from "../server/git";
-import { runMergeQueue } from "../server/mergeQueue";
+import { queueRunning, runMergeQueue } from "../server/mergeQueue";
 import { finalizeReview, processReportFor } from "../server/tools/work";
 import { deriveFeature } from "../server/store/derive";
 import type { PlanTask } from "../server/store/derive";
-import { approveSetup, withLeadAndPlan } from "./helpers";
+import { approveSetup, sh, withLeadAndPlan } from "./helpers";
 
 const t = (id: string, dependsOn: string[], touchSet: string[]): PlanTask => ({ id, title: id, dependsOn, verifies: [], touchSet, verify: "true" });
 
@@ -221,5 +221,61 @@ describe("the merge queue (rev 5.27)", () => {
     expect(deriveFeature("cache", r.events()).tasks.get("T2")!.queued).toBe(false);
     await r.ctx.router.flush();
     expect(r.paseo.sent.filter((s) => s.agentId === r.lead.agentId && /T2 left the merge queue: .*; accept it again after fixing the cause/.test(s.text))).toHaveLength(1);
+  });
+  it("keeps an untracked .env out of the queue's merge commit and still merges green", async () => {
+    const r = await withLeadAndPlan(PAR);
+    await spawnPeer(r, "T1"); await spawnPeer(r, "T2");
+    await deliver(r, "T1", { "a.ts": "a\n" }); await deliver(r, "T2", { "b.ts": "b\n" });
+    await r.call(r.lead, "slp_accept", { task: "T1" });
+    writeFileSync(join(peerOf(r, "T2").worktree!, ".env"), "SECRET=1\n");
+    queueManually(r, "T2");
+    await runMergeQueue(r.ctx, "demo", "cache");
+    expect(lastCheck(r, "T2")).toMatchObject({ outcome: "green" });
+    expect(sh(r.lead.worktree!, "git", ["ls-files"]).split("\n")).not.toContain(".env");
+    expect(sh(r.lead.worktree!, "git", ["log", "--all", "--name-only", "--format="])).not.toMatch(/\.env/);
+  });
+  it("answers a second accept of a queued task at once, and a third after it is accepted without queueing again", async () => {
+    const r = await withLeadAndPlan(PAR);
+    await spawnPeer(r, "T1"); await spawnPeer(r, "T2");
+    await deliver(r, "T1", { "a.ts": "a\n" }); await deliver(r, "T2", { "b.ts": "b\n" });
+    await r.call(r.lead, "slp_accept", { task: "T1" });
+    queueManually(r, "T2");
+    expect((await r.call(r.lead, "slp_accept", { task: "T2" })).text).toMatch(/T2 is already in the merge queue/);
+    await runMergeQueue(r.ctx, "demo", "cache");
+    const queuedBefore = r.events().filter((e) => e.kind === "merge_queued").length;
+    expect((await r.call(r.lead, "slp_accept", { task: "T2" })).text).toMatch(/T2 is accepted; nothing to accept/);
+    expect(r.events().filter((e) => e.kind === "merge_queued")).toHaveLength(queuedBefore);
+  });
+  it("stops a queued task that was released before the queue reached it: no merge, no notices", async () => {
+    const r = await withLeadAndPlan(PAR);
+    await spawnPeer(r, "T1"); await spawnPeer(r, "T2");
+    await deliver(r, "T1", { "a.ts": "a\n" }); await deliver(r, "T2", { "b.ts": "b\n" });
+    await r.call(r.lead, "slp_accept", { task: "T1" });
+    queueManually(r, "T2");
+    await r.call(r.lead, "slp_release", { task: "T2", reason: "changed my mind" });
+    await runMergeQueue(r.ctx, "demo", "cache");
+    expect(r.events().some((e) => e.kind === "merge" && e.data.task === "T2")).toBe(false);
+    expect(deriveFeature("cache", r.events()).tasks.get("T2")!.queued).toBe(false);
+  });
+  it("does not make slp_accept wait for a running merge check: the task joins the queue and merges after", async () => {
+    const r = await withLeadAndPlan([
+      { id: "T1", title: "a", dependsOn: [], verifies: [], touchSet: ["a.ts"], verify: "test -f a.ts" },
+      { id: "T2", title: "b", dependsOn: [], verifies: [], touchSet: ["b.ts"], verify: "sleep 1 && test -f b.ts" },
+      { id: "T3", title: "c", dependsOn: [], verifies: [], touchSet: ["c.ts"], verify: "test -f c.ts" },
+    ]);
+    await spawnPeer(r, "T1"); await spawnPeer(r, "T2");
+    await deliver(r, "T1", { "a.ts": "a\n" }); await deliver(r, "T2", { "b.ts": "b\n" });
+    await r.call(r.lead, "slp_accept", { task: "T1" });
+    await spawnPeer(r, "T3"); await deliver(r, "T3", { "c.ts": "c\n" });
+    queueManually(r, "T2");
+    const run = runMergeQueue(r.ctx, "demo", "cache");
+    for (let i = 0; i < 200 && !queueRunning("demo", "cache"); i++) await new Promise((x) => setTimeout(x, 10));
+    expect(queueRunning("demo", "cache")).toBe(true);
+    const res = await r.call(r.lead, "slp_accept", { task: "T3" });
+    expect(res.text).toMatch(/T3 joined the merge queue behind a running merge check/);
+    await run;
+    const st = deriveFeature("cache", r.events());
+    expect(st.tasks.get("T2")!.status).toBe("accepted");
+    expect(st.tasks.get("T3")!.status).toBe("accepted");
   });
 });

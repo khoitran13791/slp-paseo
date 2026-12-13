@@ -612,6 +612,7 @@ describe("prompts for parallel Peers (rev 5.27)", () => {
     const p = peerImplPrompt("cache", "T1", "/w", "true");
     expect(p).toContain("running beside you");
     expect(p).toContain("SLP_SLOT");
+    expect(p).toContain("the plugin commits the merge");
   });
   it("the Supervisor reads the schedule when it approves a plan", () => {
     expect(supervisorPrompt("demo", "f")).toContain("Parallel schedule");

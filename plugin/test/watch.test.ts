@@ -2,9 +2,10 @@ import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { Identity } from "../server/identity";
-import { deriveFeature } from "../server/store/derive";
+import { deriveFeature, type FeatureState } from "../server/store/derive";
+import type { SlpEvent } from "../server/store/events";
 import { buildTools } from "../server/tools";
-import { repeats, summarizeItem, watchTick } from "../server/watch";
+import { parallelLines, repeats, summarizeItem, watchTick } from "../server/watch";
 import { bound, makeCtx, sh } from "./helpers";
 
 const shell = (command: string, exitCode = 1) => ({ type: "tool_call", name: "Bash", status: "completed", detail: { type: "shell", command, exitCode } });
@@ -42,6 +43,27 @@ describe("pack lines", () => {
     expect(summarizeItem(items.at(-1))).toBe("says: Let me think about this again");
     expect(summarizeItem({ type: "reasoning" })).toBeNull();
     expect(repeats(items)).toEqual(["ran 3× $ npm test -- retry", "read 4× src/a.ts"]);
+  });
+
+  it("lists tasks running in parallel, the merge queue, tasks back after a check and open overlaps (rev 5.27)", () => {
+    const st = { tasks: new Map([
+      ["T1", { id: "T1", status: "assigned", queued: false, mergePending: false }],
+      ["T2", { id: "T2", status: "reported", queued: true, mergePending: false }],
+      ["T3", { id: "T3", status: "assigned", queued: false, mergePending: true }],
+      ["T4", { id: "T4", status: "accepted", queued: false, mergePending: false }],
+    ]) } as unknown as FeatureState;
+    const events = [
+      { kind: "ops", data: { type: "overlap", tasks: ["T1", "T3"], path: "x.ts", editor: "T1" } },
+      { kind: "ops", data: { type: "overlap", tasks: ["T1", "T4"], path: "y.ts", editor: "T1" } },
+      { kind: "merge_check", data: { task: "T3", outcome: "conflict", files: ["z.ts"] } },
+    ] as unknown as SlpEvent[];
+    expect(parallelLines(st, events)).toEqual([
+      "- running: T1, T3",
+      "- merge queue: T2 (merging the feature branch and running checks)",
+      "- back with its Peer after the merge check: T3 (conflict in z.ts)",
+      "- overlap: T1 and T3 on x.ts (T1 edits it)",
+    ]);
+    expect(parallelLines({ tasks: new Map([["T1", { id: "T1", status: "assigned", queued: false, mergePending: false }]]) } as unknown as FeatureState, [])).toEqual([]);
   });
 });
 

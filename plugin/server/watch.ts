@@ -4,7 +4,7 @@ import { appendPlugin, refreshDigest, supervisorAddress, type Ctx } from "./cont
 import { changedFiles, git, unsafeGitDrivers } from "./git";
 import type { Identity } from "./identity";
 import { readJson, writeJson } from "./jsonFile";
-import { deriveFeature, specWait } from "./store/derive";
+import { deriveFeature, type FeatureState, specWait } from "./store/derive";
 import type { SlpEvent } from "./store/events";
 
 interface FeatureWatch { tick: number; lastAt: string; lastSeq: number; lastChange: number }
@@ -183,12 +183,36 @@ async function agentPack(ctx: Ctx, ident: Identity, now: Date): Promise<string[]
   return lines;
 }
 
+/** Rev 5.27 (spec Part 4): parallel work for the status pack; empty for a feature with at most one running task and nothing queued. */
+export function parallelLines(st: FeatureState, events: readonly SlpEvent[]): string[] {
+  const tasks = [...st.tasks.values()];
+  const live = tasks.filter((t) => t.status === "assigned" || (t.status === "reported" && !t.queued));
+  const queued = tasks.filter((t) => t.queued);
+  const back = tasks.filter((t) => t.mergePending && t.status === "assigned");
+  const running = new Set(tasks.filter((t) => t.status === "assigned" || t.status === "reported").map((t) => t.id));
+  const overlaps = events.filter((e) => e.kind === "ops" && e.data.type === "overlap" && (e.data.tasks as string[]).every((id) => running.has(id)));
+  if (live.length < 2 && !queued.length && !back.length && !overlaps.length) return [];
+  const lastCheck = (id: string) => [...events].reverse().find((e) => e.kind === "merge_check" && e.data.task === id)?.data;
+  const lines: string[] = [];
+  if (live.length) lines.push(`- running: ${live.map((t) => t.id).join(", ")}`);
+  if (queued.length) lines.push(`- merge queue: ${queued.map((t) => `${t.id} (merging the feature branch and running checks)`).join(", ")}`);
+  for (const t of back) {
+    const c = lastCheck(t.id);
+    lines.push(`- back with its Peer after the merge check: ${t.id} (${c?.outcome === "conflict" ? `conflict in ${(c.files as string[]).join(", ")}` : `\`${String(c?.command ?? "check")}\` failed`})`);
+  }
+  for (const e of overlaps) lines.push(`- overlap: ${(e.data.tasks as string[]).join(" and ")} on ${String(e.data.path)} (${String(e.data.editor)} edits it)`);
+  return lines;
+}
+
 export async function buildPack(ctx: Ctx, project: string, feature: string, tick: number): Promise<string> {
   const now = ctx.now();
   const parts = [`[SLP watch #${tick} · ${feature}] For the Supervisor; no action needed from you.`, refreshDigest(ctx, project, feature).trimEnd()];
   for (const a of watchedAgents(ctx, project, feature)) parts.push((await agentPack(ctx, a, now)).join("\n"));
   const events = ctx.stores.feature(project, feature).all();
-  const own = deriveFeature(feature, events).pushedNotShipped;
+  const state = deriveFeature(feature, events);
+  const own = state.pushedNotShipped;
+  const par = parallelLines(state, events);
+  if (par.length) parts.push(["## Parallel work", ...par].join("\n"));
   if (own) parts.push(["## Waiting on you (Supervisor)", `- ${own.branch} was pushed (${own.commit.slice(0, 7)}) but no PR is open: fix gh, then call slp_ship again (it opens the PR only; do not ask the human to approve again), or, if the human decided to go on without a PR, call slp_ship with without_pr: true and their words`].join("\n"));
   const waiting = waitingForLead(events, feature, now);
   if (waiting.length) parts.push(["## Waiting for the Lead's decision", ...waiting].join("\n"));

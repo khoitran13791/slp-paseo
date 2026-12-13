@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { freeSlot, schedule, scheduleText, sharedPaths, taskAncestors } from "../server/parallel";
+import { checkOverlaps } from "../server/overlap";
 import { deriveFeature } from "../server/store/derive";
 import type { PlanTask } from "../server/store/derive";
 import { withLeadAndPlan } from "./helpers";
@@ -102,5 +103,27 @@ describe("slp_spawn runs Peers in parallel (rev 5.27)", () => {
     expect((await spawnPeer(r, "T1")).text).toMatch(/took over T1/);
     expect(r.paseo.created.at(-1)!.env).toMatchObject({ SLP_SLOT: "1" });
     expect(r.events().filter((e) => e.kind === "assign" && e.data.task === "T1").at(-1)!.data).toMatchObject({ takeover: true, slot: 1 });
+  });
+});
+
+describe("overlap detection (rev 5.27)", () => {
+  it("tells the Lead and both Peers once when a Peer changes a file another running task touches, counting untracked files", async () => {
+    const r = await withLeadAndPlan(PAR);
+    await spawnPeer(r, "T1"); await spawnPeer(r, "T2");
+    writeFileSync(join(peerOf(r, "T1").worktree!, "b.ts"), "x\n"); // untracked; in T2's touch set
+    expect(checkOverlaps(r.ctx, "demo", "cache")).toBe(1);
+    expect(checkOverlaps(r.ctx, "demo", "cache")).toBe(0); // once per pair and path
+    expect(r.events().filter((e) => e.kind === "ops" && e.data.type === "overlap").map((e) => e.data)).toEqual([expect.objectContaining({ tasks: ["T1", "T2"], path: "b.ts", editor: "T1" })]);
+    await r.ctx.router.flush();
+    const to = (id: string) => r.paseo.sent.filter((s) => s.agentId === id).map((s) => s.text).join("\n");
+    expect(to(r.lead.agentId!)).toMatch(/T1 is editing b\.ts, which T2 \(running\) also touches/);
+    expect(to(peerOf(r, "T1").agentId!)).toMatch(/b\.ts belongs to T2, running beside you\. Leave it unless your task needs it/);
+    expect(to(peerOf(r, "T2").agentId!)).toMatch(/T1, running beside you, is editing b\.ts/);
+  });
+  it("does nothing with one running task", async () => {
+    const r = await withLeadAndPlan(PAR);
+    await spawnPeer(r, "T1");
+    writeFileSync(join(peerOf(r, "T1").worktree!, "b.ts"), "x\n");
+    expect(checkOverlaps(r.ctx, "demo", "cache")).toBe(0);
   });
 });

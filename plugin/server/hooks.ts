@@ -6,6 +6,7 @@ import type { TimelineItemLike } from "./human";
 import { checkHostCommits } from "./hostCommits";
 import type { Identity } from "./identity";
 import { agentWorktrees } from "./repos";
+import { checkOverlaps, overlapThrottle, OVERLAP_EVERY_MS } from "./overlap";
 import { decidePermission, type PermissionLike } from "./permissions";
 import type { Address } from "./router";
 import { deriveFeature } from "./store/derive";
@@ -103,6 +104,7 @@ async function afterPeerImplTurn(ctx: Ctx, ident: Identity, calledTool: boolean)
       notify(ctx, leadAddress(ident.project, feature), `${ident.task} committed ${out.commit.slice(0, 7)}; verification waits on the sandbox runner (the Supervisor has been told).${flags}${excluded}${protectedFiles}${said}`);
       told();
       alertTouchingSupervisors(ctx, ident, out.commit);
+      try { checkOverlaps(ctx, ident.project, feature); } catch (error) { ctx.log("overlap check failed", error); }
       return;
     }
     // Rev 5.14 (M-18): the task's own evidence (a challenge's repro may run on the same commit), and the real reason it is red.
@@ -112,6 +114,7 @@ async function afterPeerImplTurn(ctx: Ctx, ident: Identity, calledTool: boolean)
     if (out.evidenceOk === false) notify(ctx, addressOf(ident), `Verify failed on ${out.commit.slice(0, 7)} (${reason}):\n${String(ev?.data.stderrTail ?? "").slice(-1500)}\nFix it and slp_report again.`);
     told();
     alertTouchingSupervisors(ctx, ident, out.commit);
+    try { checkOverlaps(ctx, ident.project, feature); } catch (error) { ctx.log("overlap check failed", error); }
     return;
   }
   if (out?.outcome === "blocked") {
@@ -369,6 +372,9 @@ async function tickOnce(ctx: Ctx): Promise<void> {
           continue;
         }
         const st = deriveFeature(feature, ctx.stores.feature(project, feature).all());
+        // Rev 5.27 (spec Part 2): overlaps between running Peers, at most every 2 minutes per feature.
+        const okey = `${project}/${feature}`;
+        if (ctx.now().getTime() - (overlapThrottle.get(okey) ?? 0) >= OVERLAP_EVERY_MS) { overlapThrottle.set(okey, ctx.now().getTime()); checkOverlaps(ctx, project, feature); }
         for (const c of st.challenges.values()) {
           if (!c.open || c.byRole === "supervisor") continue;
           const age = (ctx.now().getTime() - Date.parse(c.ts)) / 60_000;

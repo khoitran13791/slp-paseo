@@ -138,7 +138,7 @@ describe("role prompts", () => {
   it("lead prompt locks contracts, not implementation, and acts on the Supervisor's watch notes", () => {
     const p = promptFor(ident("lead"), {});
     expect(p).toContain("Lock contracts only");
-    expect(p).toContain("One Peer-impl at a time");
+    expect(p).toContain("Spawn every ready task up to limits.peersPerFeature");
     expect(p).toContain("Never add protective layers");
     expect(p).toContain('"contract:<name>"');
     expect(p).toContain('mode: "interrupt"');
@@ -594,5 +594,26 @@ describe("rev 5.26 prompts: the Lead closes what it does not know before the pla
     }
     expect(supervisorPrompt("demo", "f")).toMatch(/A plan message with no gap list means there is nothing to check: the survey's gaps have no G# \(recorded before rev 5\.26, or sent without concerns\), or, when plans auto-approve, the statuses are those of the last plan version\./);
     expect(promptFor(ident("supervisor"), { survey: false })).not.toMatch(/no gap list/);
+  });
+});
+
+describe("prompts for parallel Peers (rev 5.27)", () => {
+  it("the Lead spawns ready tasks up to the cap and plans file-level touch sets, a skeleton task and hub files", () => {
+    const p = leadPrompt("cache");
+    expect(p).not.toContain("One Peer-impl at a time per feature");
+    expect(p).toContain("Spawn every ready task up to limits.peersPerFeature");
+    expect(p).toContain("touchSet lists files, not directories");
+    expect(p).toContain("skeleton task");
+    expect(p).toContain("hub file");
+    expect(p).toContain("merge=union");
+    expect(p).toContain("is behind");
+  });
+  it("the Peer knows about siblings' notices and SLP_SLOT", () => {
+    const p = peerImplPrompt("cache", "T1", "/w", "true");
+    expect(p).toContain("running beside you");
+    expect(p).toContain("SLP_SLOT");
+  });
+  it("the Supervisor reads the schedule when it approves a plan", () => {
+    expect(supervisorPrompt("demo", "f")).toContain("Parallel schedule");
   });
 });

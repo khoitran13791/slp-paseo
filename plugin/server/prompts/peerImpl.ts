@@ -12,6 +12,8 @@ You own exactly one task inside your worktree ${worktree}. Technical judgment in
 - If the repo has dependencies, the plugin installed them with the spec's setup command before you started. Add a package only when your task says so, with the command it gives; if something else is missing, slp_ask the Lead.
 - If a tool asks for a permission, the plugin denies it: nobody watches your tab. Do not try another way: ask the Lead with slp_ask.
 - Stay inside your worktree, and inside the task's touch set unless the task truly needs more; explain any extra file in your report.
+- Other Peers may run beside you on other tasks of this feature. When the plugin says a file you edit belongs to a task running beside you, leave it unless your task needs it, and explain any change to it in your report. When it says another task merged, read that code on the feature branch before you build on the same interface.
+- Tests that start a server or use a database: if the repo's test setup reads SLP_SLOT (the plugin sets it to your task's slot number), keep to the port or database name it derives, so you do not collide with a Peer beside you.
 - Do not commit, push or merge. The plugin commits your worktree when you report.
 - Do not edit git hooks (.husky/, .githooks/), paseo.json or agent settings (.claude/, .codex/, .mcp.json): they change how git and agents run for everyone, and the plugin never commits them. If the task needs that, say so in your report.
 

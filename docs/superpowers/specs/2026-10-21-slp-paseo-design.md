@@ -384,7 +384,7 @@ Anh ──brainstorm──► Supervisor A (1 / feature, anh mở cho mỗi ý t
   ╎ tranh luận / hỏi thẳng │ slp_spawn (đúng 1 Lead; rev 5.18: gọi ngay sau brief v1 để khảo sát; gọi được khi gặp câu khó, trước mọi cổng)
   ├╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌► Lead A (worktree feat/<slug>; khảo sát → tham vấn → spec → plan → điều phối)
   └╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌► Peer     │ slp_spawn
-                          ├─ Peer-impl (1 task / worktree con, tuần tự)
+                          ├─ Peer-impl (1 task / worktree con; tối đa limits.peersPerFeature cùng lúc, §6.10)
                           └─ Peer-review (worktree dùng-một-lần tại commit cần review)
 Supervisor ──slp_qa──► QA (rev 5.17: worktree dùng-một-lần tại HEAD của feat/<slug>; kiểm end-to-end theo spec, bắt đầu từ bảng `## Examples`)
 Anh ──chat──► Supervisor B → Lead B …, Supervisor C → Lead C … (song song)
@@ -625,7 +625,7 @@ Anh mở Supervisor mới ─ý tưởng─► Supervisor brainstorm với anh (
       ──[CỔNG 1: anh duyệt spec — điểm kết của brainstorm]
   → Lead viết plan → Supervisor duyệt (touch set, thứ tự verify-trước, ngân sách; rev 5.18: cảnh báo size_over_estimate)
       → plugin ghi chủ contract
-  → vòng task, tuần tự trong feature:
+  → vòng task, tối đa `limits.peersPerFeature` task cùng lúc trong feature (§6.10):
       Lead slp_spawn Peer-impl (worktree con từ feat/<slug>, model trong models.allowed) + task brief
       → TDD → slp_report (kết thúc turn)
       → plugin: commit thay Peer (hook tắt) → chạy lệnh verify + hook của repo qua runner → evidence
@@ -1070,7 +1070,7 @@ Bốn phần đi cùng nhau: phần 1 mà thiếu phần 2 và 3 thì việc son
 - Thông báo merge: sau mỗi lần merge vào nhánh feature, mỗi Peer đang chạy của feature nhận một dòng: "T1 merged: <title>; files: …". `merge_base` giữ nguyên cho việc merge nhánh base của repo (`slp_merge_main` conflict), không liên quan hàng đợi.
 
 **Phần 4. Cách ly, gói kiểm, phục hồi, config.**
-- `SLP_SLOT`: task giữ một số slot từ lúc spawn tới khi accepted, released hay dropped. Spawn mới lấy số nguyên nhỏ nhất ≥ 1 chưa task nào chưa xong trong cùng repo giữ, xuyên feature; task nhận lại việc của Peer mất giữ slot của task (slot cũ của một task đã release có thể đã sang task khác). Plugin đặt `SLP_SLOT` trong môi trường của Peer-impl, reviewer của nó, và mọi lần chạy setup, verify, kiểm ghép của task. Lần chạy phía Lead (verify feature), final review và QA nhận `SLP_SLOT=0`. Repo dùng nó chọn cổng hay tên database (ví dụ `test_$SLP_SLOT`); repo bỏ qua thì không đổi gì.
+- `SLP_SLOT`: task giữ một số slot từ lúc spawn tới khi accepted, released hay dropped. Spawn mới lấy số nguyên nhỏ nhất ≥ 1 chưa task nào chưa xong trong cùng repo giữ, xuyên feature; task nhận lại việc của Peer mất giữ slot của task; spawn lại task stale hay đã release thì lấy slot mới (slot cũ có thể đã sang task khác). Plugin đặt `SLP_SLOT` trong môi trường của Peer-impl, reviewer của nó, và mọi lần chạy setup, verify, kiểm ghép của task. Lần chạy phía Lead (verify feature), final review và QA nhận `SLP_SLOT=0`. Repo dùng nó chọn cổng hay tên database (ví dụ `test_$SLP_SLOT`); repo bỏ qua thì không đổi gì.
 - Gói kiểm gửi Supervisor thêm mục `## Parallel work` (§7.7): task đang chạy, hàng đợi ghép, task quay lại sau một lần kiểm, đè còn mở.
 - Phục hồi: hàng đợi nằm trong log feature (`merge_queued`, `merge_check`, `merge`). Lúc plugin khởi động, đối soát làm tiếp: lần kiểm chưa có kết quả được làm lại, sau khi huỷ merge dở trong worktree (có `MERGE_HEAD`) hay dùng lại commit merge đã có; merge cố ý để dở vì conflict (`merge_check` ghi conflict) thì không huỷ. Peer chết khi task chờ không dừng lần kiểm vì worktree còn; conflict hay đỏ mà không còn Peer sống thì Lead được báo spawn Peer nhận lại (đường Peer mất có sẵn). Feature halted dừng hàng đợi; lần kiểm đang chạy xong và không merge.
 - Config: `limits.peersPerFeature` (§8). Đặt 1 thì chạy như trước.
@@ -1297,7 +1297,7 @@ Mục đích: bắt sớm agent quay vòng / overthink và đi sai hướng — 
    - với Peer-impl: số lần verify fail, file chưa commit và lần đổi cuối (mtime mới nhất), `git diff --shortstat` so với BASE;
    - `watch.packToolCalls` (mặc định 10) tool call gần nhất: tên, tham số rút gọn ≤ 80 ký tự, exit code hoặc lỗi;
    - lặp lại trong 60 item timeline gần nhất: lệnh giống nhau chạy ≥ 3 lần, file bị đọc ≥ 4 lần.
-   - Rev 5.27: mục `## Parallel work` (chỉ khi có hơn một task chạy hay hàng đợi không rỗng): task đang chạy, hàng đợi ghép và bước của nó, task quay lại sau một lần kiểm, đè touch set còn mở.
+   - Rev 5.27: mục `## Parallel work` (chỉ khi có hơn một task chạy, hàng đợi không rỗng, có task quay lại sau một lần kiểm, hay có đè touch set còn mở): task đang chạy, hàng đợi ghép và bước của nó, task quay lại sau một lần kiểm, đè touch set còn mở.
    - dòng tool call ghi "N of M", để Supervisor biết gói đã cắt (rev 5.8);
    - cuối gói: "Waiting for the Lead's decision" (task `reported` mà Lead chưa accept/release, kèm số phút) và "Your open items" (verdict `watch`/`intervene` mới nhất của mỗi agent chưa được đóng) (rev 5.8).
    - Rev 5.24: dòng cuối gói kiểm không còn bảo Supervisor báo anh một dòng khi mọi agent ổn; nó bảo: không nói gì với anh ở tick này trừ khi tick đổi điều gì đó cho anh.

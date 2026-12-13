@@ -720,6 +720,9 @@ export function workTools(ctx: Ctx): ToolDef[] {
         const st = stateOf(ctx, who.project, who.feature!);
         const t = st.tasks.get(a.task);
         if (!t || !t.lastCommit || !t.branch) throw new ToolError(`${a.task} has no commit`);
+        // First: while its checks run, the queue step moves lastCommit (evidence and review reset) and leaves build files; none of that is the Lead's concern.
+        const inQueue = `${t.id} is already in the merge queue; you will be told when it is merged or goes back to its Peer.`;
+        if (t.queued) return inQueue;
         if (st.halted) throw new ToolError(`${who.feature} is halted: the human changed the goal`);
         if (!st.plan?.approved) throw new ToolError(`plan v${st.plan?.version ?? "?"} is waiting for approval; accept after it is approved`);
         const held = specBlocker(st);
@@ -744,8 +747,6 @@ export function workTools(ctx: Ctx): ToolDef[] {
         if (t.repo && t.repo !== who.project && !rj) throw new ToolError(`${a.task} works in ${t.repo}, which has not joined ${who.feature}`);
         const target = rj ? rj.worktree : who.worktree!;
         const feature = who.feature!;
-        const inQueue = `${t.id} is already in the merge queue; you will be told when it is merged or goes back to its Peer.`;
-        if (t.queued) return inQueue;
         // A merge check holds the feature lock for minutes: do not make the Lead's tool call wait for it. The running loop picks the task up (or the tick does).
         if (queueRunning(who.project, feature)) {
           appendAs(ctx, who, feature, { kind: "merge_queued", data: { task: t.id, commit: t.lastCommit, featHead: headOf(target) } });

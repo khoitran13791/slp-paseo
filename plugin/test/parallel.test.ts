@@ -278,4 +278,22 @@ describe("the merge queue (rev 5.27)", () => {
     expect(st.tasks.get("T2")!.status).toBe("accepted");
     expect(st.tasks.get("T3")!.status).toBe("accepted");
   });
+  it("answers \"already in the merge queue\" to an accept while the queue step's merge commit has reset evidence and review", async () => {
+    const r = await withLeadAndPlan([
+      { id: "T1", title: "a", dependsOn: [], verifies: [], touchSet: ["a.ts"], verify: "test -f a.ts" },
+      { id: "T2", title: "b", dependsOn: [], verifies: [], touchSet: ["b.ts"], verify: "sleep 1 && test -f b.ts" },
+    ]);
+    await spawnPeer(r, "T1"); await spawnPeer(r, "T2");
+    await deliver(r, "T1", { "a.ts": "a\n" }); await deliver(r, "T2", { "b.ts": "b\n" });
+    await r.call(r.lead, "slp_accept", { task: "T1" });
+    queueManually(r, "T2");
+    const run = runMergeQueue(r.ctx, "demo", "cache");
+    for (let i = 0; i < 300 && !r.events().some((e) => e.kind === "commit" && e.data.scope === "merge" && e.data.task === "T2"); i++) await new Promise((x) => setTimeout(x, 10));
+    expect(r.events().some((e) => e.kind === "commit" && e.data.scope === "merge" && e.data.task === "T2")).toBe(true);
+    const res = await r.call(r.lead, "slp_accept", { task: "T2" });
+    expect(res.isError).toBeFalsy();
+    expect(res.text).toMatch(/T2 is already in the merge queue/);
+    await run;
+    expect(deriveFeature("cache", r.events()).tasks.get("T2")!.status).toBe("accepted");
+  });
 });

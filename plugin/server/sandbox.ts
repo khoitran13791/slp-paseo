@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 
 export interface SandboxResult { exitCode: number | null; timedOut: boolean; stdoutTail: string; stderrTail: string; durationMs: number }
-export type RunFn = (runner: readonly string[], worktree: string, command: string, timeoutSec: number) => Promise<SandboxResult>;
+export type RunFn = (runner: readonly string[], worktree: string, command: string, timeoutSec: number, env?: Record<string, string>) => Promise<SandboxResult>;
 
 const TAIL = 4000;
 const tail = (s: string) => (s.length > TAIL ? s.slice(-TAIL) : s);
@@ -12,7 +12,7 @@ export function runnerArgv(runner: readonly string[], worktree: string, command:
 
 /** Rev 5.17: the command gets the plugin's env (tests may need keys) plus CI=1 and extraEnv (CODEX_HOME for an old codex runner value). */
 export function makeRunSandboxed(extraEnv: Record<string, string> = {}): RunFn {
-  return (runner, worktree, command, timeoutSec) => {
+  return (runner, worktree, command, timeoutSec, env = {}) => {
     const argv = runnerArgv(runner, worktree, command);
     const started = Date.now();
     return new Promise((resolve) => {
@@ -26,7 +26,7 @@ export function makeRunSandboxed(extraEnv: Record<string, string> = {}): RunFn {
         child.stdout.destroy(); child.stderr.destroy();
         resolve({ exitCode, timedOut, stdoutTail: out, stderrTail: err, durationMs: Date.now() - started });
       };
-      const child = spawn(argv[0]!, argv.slice(1), { cwd: worktree, stdio: ["ignore", "pipe", "pipe"], detached: true, env: { ...process.env, CI: "1", ...extraEnv } });
+      const child = spawn(argv[0]!, argv.slice(1), { cwd: worktree, stdio: ["ignore", "pipe", "pipe"], detached: true, env: { ...process.env, CI: "1", ...extraEnv, ...env } });
       const killGroup = (sig: NodeJS.Signals) => { try { process.kill(-child.pid!, sig); } catch { /* already gone */ } };
       after(timeoutSec * 1000, () => {
         timedOut = true; killGroup("SIGTERM");

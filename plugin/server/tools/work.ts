@@ -128,8 +128,10 @@ function shipSuitesNotice(feature: string, r: SuitesResult, heads: Record<string
   return `The full-suite run slp_ship_package started for ${feature} has ended: ${outcome}\nCall slp_ship_package again: green runs on these heads count, and only what failed or is missing runs again.`;
 }
 
-export function pipelineDeps(ctx: Ctx, project: string, feature: string): PipelineDeps {
-  return { store: ctx.stores.feature(project, feature), config: ctx.config, run: ctx.run, now: () => ctx.now() };
+/** Rev 5.27: every run through these deps carries SLP_SLOT: the task's slot, or 0 for Lead-side runs. */
+export function pipelineDeps(ctx: Ctx, project: string, feature: string, slot: number | null = 0): PipelineDeps {
+  const env = { SLP_SLOT: String(slot ?? 0) };
+  return { store: ctx.stores.feature(project, feature), config: ctx.config, run: (runner, worktree, command, timeout) => ctx.run(runner, worktree, command, timeout, env), now: () => ctx.now() };
 }
 /** Failed reviews of `task` on commits before `commit`, with their blocking findings, so a re-review checks them first. */
 export function earlierReviews(events: readonly SlpEvent[], task: string, commit: string): EarlierReview[] {
@@ -200,7 +202,7 @@ async function projectIdOf(ctx: Ctx, repo: string): Promise<string | null> {
   }
 }
 
-export async function createAgent(ctx: Ctx, role: Role, o: { project: string; feature: string | null; task: string | null; placement: Placement; reviewCommit?: string | null; parent: string | null; title: string; prompt: string; model?: string; thinking?: string; deferPrompt?: boolean; setup?: string | null; repo?: string | null; beforeStart?: () => void }): Promise<{ agentId: string; ident: Identity }> {
+export async function createAgent(ctx: Ctx, role: Role, o: { project: string; feature: string | null; task: string | null; placement: Placement; reviewCommit?: string | null; parent: string | null; title: string; prompt: string; model?: string; thinking?: string; deferPrompt?: boolean; setup?: string | null; repo?: string | null; beforeStart?: () => void; env?: Record<string, string> }): Promise<{ agentId: string; ident: Identity }> {
   try { await ctx.refreshSetup(); } catch (error) { throw new ToolError(error instanceof Error ? error.message : String(error)); }
   if (ctx.setup().missing.includes(role)) throw new ToolError(missingProviderError(role));
   const profile = ctx.setup().profile[role] ?? {};
@@ -211,7 +213,7 @@ export async function createAgent(ctx: Ctx, role: Role, o: { project: string; fe
   const minted = ctx.identities.mint({ role, project: o.project, feature: o.feature, task: o.task, reviewCommit: o.reviewCommit ?? null, parentAgentId: o.parent, ...(o.repo ? { repo: o.repo } : {}) });
   const opts: CreateOptions = {
     config: { provider: providerString(role, model), ...((o.thinking ?? profile.thinkingOptionId) ? { thinkingOptionId: o.thinking ?? profile.thinkingOptionId } : {}), ...(profile.featureValues ? { featureValues: profile.featureValues } : {}) },
-    ...(o.parent ? { parent: o.parent } : {}), title: o.title, env: { SLP_TOKEN: minted.token },
+    ...(o.parent ? { parent: o.parent } : {}), title: o.title, env: { SLP_TOKEN: minted.token, ...(o.env ?? {}) },
     ...(o.deferPrompt ? {} : { prompt: o.prompt, clientMessageId: ctx.router.issue() }),
   };
   const p = o.placement;
@@ -238,7 +240,7 @@ export async function createAgent(ctx: Ctx, role: Role, o: { project: string; fe
       made = { path, branch: p.branch }; // only now is there something this call owns and must roll back
       // Dependencies first, inside the runner: the agent must find them installed, and a failure rolls this worktree back (spec §7 rev 5.13).
       if (o.setup && o.feature) {
-        const problem = await runSetup(pipelineDeps(ctx, o.project, o.feature), o.feature, path, o.setup, { role, task: o.task });
+        const problem = await runSetup(pipelineDeps(ctx, o.project, o.feature, Number(o.env?.SLP_SLOT ?? 0)), o.feature, path, o.setup, { role, task: o.task });
         if (problem) throw new ToolError(problem);
       }
       o.beforeStart?.(); // worktree placements only: once the worktree is ready, before the agent exists (slp_qa records its run here, spec §6.8)

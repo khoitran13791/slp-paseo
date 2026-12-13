@@ -25,6 +25,8 @@ export const SlpConfigSchema = z.object({
     maxCommitFiles: z.number().int().positive().default(500),
     humanReminderMinutes: z.number().positive().default(30),
     maxWriters: z.number().int().positive().default(2),
+    // Rev 5.27: Peer-impls running at once in one feature; 1 restores the one-at-a-time rule.
+    peersPerFeature: z.number().int().positive().default(2),
     qaRounds: z.number().int().positive().default(2),
     // Askii check 2026-12-05: slp_ship_package waits this long for the full suites, then answers "still running" (a tool call ends after about 60 s).
     shipWaitSeconds: z.number().positive().default(40),

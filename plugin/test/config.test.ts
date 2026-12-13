@@ -13,6 +13,11 @@ describe("parseSlpConfig", () => {
     expect(c.limits.qaRounds).toBe(2);
     expect(expandHome("~/.ssh")).toBe(join(homedir(), ".ssh"));
   });
+  it("defaults limits.peersPerFeature to 2 and refuses 0 (rev 5.27)", () => {
+    expect(parseSlpConfig({}).limits.peersPerFeature).toBe(2);
+    expect(() => parseSlpConfig({ limits: { peersPerFeature: 0 } })).toThrow();
+    expect(parseSlpConfig({ limits: { peersPerFeature: 1 } }).limits.peersPerFeature).toBe(1);
+  });
   it("ignores the removed sandbox keys with one warning, and keeps an old runner value (rev 5.17)", () => {
     const dir = tmpDir(); const file = join(dir, "config.json");
     writeFileSync(file, JSON.stringify({ sandbox: { runner: ["codex", "sandbox", "-P", "slp-verify", "-C", "{worktree}", "--"], hostRunner: ["x"], denyRead: ["~/.ssh"], registryDomains: [], claudeAllowedDomains: [] } }));
@@ -30,7 +35,7 @@ describe("parseSlpConfig", () => {
     const c = parseSlpConfig({});
     expect(c.flags).toEqual({ ask: true, evidenceCheck: true, touchSetGuard: true, crossVendorReview: true, supervisorPlanApproval: true, autoResume: true, watch: true, qa: true, survey: true, finalReview: true });
     expect(c.review).toEqual({ task: { model: null, thinkingOptionId: null } });
-    expect(c.limits).toEqual({ resumeMaxAttempts: 6, challengeAnswerMinutes: 30, noReportNudges: 1, verifyTimeoutSeconds: 900, maxCommitFiles: 500, humanReminderMinutes: 30, maxWriters: 2, qaRounds: 2, shipWaitSeconds: 40 });
+    expect(c.limits).toEqual({ resumeMaxAttempts: 6, challengeAnswerMinutes: 30, noReportNudges: 1, verifyTimeoutSeconds: 900, maxCommitFiles: 500, humanReminderMinutes: 30, maxWriters: 2, peersPerFeature: 2, qaRounds: 2, shipWaitSeconds: 40 });
     expect(c.sandbox.runner).toEqual([]);
     expect(c.rotation).toEqual({ contextRatio: 0.4, maxTurns: 200 });
     expect(c.watch).toEqual({ intervalMinutes: 15, packToolCalls: 10 });

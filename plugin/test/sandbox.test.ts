@@ -11,6 +11,12 @@ describe("sandbox runner", () => {
     const r = await run(FAKE_RUNNER, tmpDir(), 'printf %s "$CODEX_HOME"', 10);
     expect(r.stdoutTail).toBe("/x/codex-runner");
   });
+  it("passes a per-call env, such as SLP_SLOT, over the runner's own env (rev 5.27)", async () => {
+    const run = makeRunSandboxed({ SLP_SLOT: "9" });
+    const r = await run(FAKE_RUNNER, tmpDir(), 'printf %s "$SLP_SLOT"', 10, { SLP_SLOT: "2" });
+    expect(r.stdoutTail).toBe("2");
+    expect((await run(FAKE_RUNNER, tmpDir(), 'printf %s "$SLP_SLOT"', 10)).stdoutTail).toBe("9");
+  });
   it("runs a plain shell in the worktree with network and localhost: a server the command starts answers (rev 5.17)", async () => {
     const dir = tmpDir();
     const js = 'const h=require("http");const s=h.createServer((q,r)=>r.end("pong")).listen(0,"127.0.0.1",()=>h.get("http://127.0.0.1:"+s.address().port,(r)=>{let b="";r.on("data",(d)=>b+=d);r.on("end",()=>{console.log(b);s.close()})}))';

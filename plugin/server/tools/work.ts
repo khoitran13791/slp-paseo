@@ -400,7 +400,7 @@ export async function processReportFor(ctx: Ctx, peer: Identity): Promise<Report
 
 const spawnQueue = new Map<string, Promise<unknown>>();
 /**
- * One slp_spawn per project at a time. The checks (one Peer-impl per feature, writer cap, Lead exists) and the assign event
+ * One slp_spawn per project at a time. The checks (cap of limits.peersPerFeature Peer-impls per feature, overlap, writer cap, Lead exists) and the assign event
  * then happen with no gap for a parallel call to slip into (review Codex 2026-10-22: two parallel calls both passed the cap).
  */
 function serial<T>(key: string, fn: () => Promise<T>): Promise<T> {
@@ -608,7 +608,7 @@ export function workTools(ctx: Ctx): ToolDef[] {
           // A Peer that died leaves its task assigned; a new Peer takes it over in the same workspace (review Codex 2026-10-22).
           const lost = (task.status === "assigned" || task.status === "reported") && !(task.agentId && ctx.identities.byAgent(task.agentId));
           if (!["pending", "stale"].includes(task.status) && !lost) throw new ToolError(`${task.id} is ${task.status}; only pending or stale tasks can be started`);
-          {
+          if (!lost) {
             // Rev 5.27 (spec Part 1): a cap per feature instead of one at a time; a queued task's Peer is idle and does not count.
             const cap = ctx.config.limits.peersPerFeature;
             const running = [...st.tasks.values()].filter((t) => t.id !== task.id && (t.status === "assigned" || (t.status === "reported" && !t.queued)));

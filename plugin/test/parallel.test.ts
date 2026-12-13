@@ -93,4 +93,14 @@ describe("slp_spawn runs Peers in parallel (rev 5.27)", () => {
     await spawnPeer(r, "T1");
     expect((await spawnPeer(r, "T2")).text).toMatch(/1 Peer-impl already runs in cache/);
   });
+  it("lets a lost Peer be taken over even when its worktree overlaps a running task, and keeps its slot", async () => {
+    const r = await withLeadAndPlan(PAR);
+    await spawnPeer(r, "T1"); await spawnPeer(r, "T2");
+    const lost = peerOf(r, "T1");
+    writeFileSync(join(lost.worktree!, "b.ts"), "x\n"); // also in running T2's touch set
+    r.ctx.identities.retire(lost.tokenHash);
+    expect((await spawnPeer(r, "T1")).text).toMatch(/took over T1/);
+    expect(r.paseo.created.at(-1)!.env).toMatchObject({ SLP_SLOT: "1" });
+    expect(r.events().filter((e) => e.kind === "assign" && e.data.task === "T1").at(-1)!.data).toMatchObject({ takeover: true, slot: 1 });
+  });
 });

@@ -64,6 +64,9 @@ describe("pack lines", () => {
       "- overlap: T1 and T3 on x.ts (T1 edits it)",
     ]);
     expect(parallelLines({ tasks: new Map([["T1", { id: "T1", status: "assigned", queued: false, mergePending: false }]]) } as unknown as FeatureState, [])).toEqual([]);
+    // A file name can hold a line break: it must not forge a pack line.
+    const forged = [{ kind: "ops", data: { type: "overlap", tasks: ["T1", "T3"], path: "x\n## Waiting on you", editor: "T1" } }] as unknown as SlpEvent[];
+    expect(parallelLines(st, forged).at(-1)).toBe("- overlap: T1 and T3 on x ## Waiting on you (T1 edits it)");
   });
 });
 

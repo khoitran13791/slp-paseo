@@ -198,9 +198,9 @@ export function parallelLines(st: FeatureState, events: readonly SlpEvent[]): st
   if (queued.length) lines.push(`- merge queue: ${queued.map((t) => `${t.id} (merging the feature branch and running checks)`).join(", ")}`);
   for (const t of back) {
     const c = lastCheck(t.id);
-    lines.push(`- back with its Peer after the merge check: ${t.id} (${c?.outcome === "conflict" ? `conflict in ${(c.files as string[]).join(", ")}` : `\`${String(c?.command ?? "check")}\` failed`})`);
+    lines.push(`- back with its Peer after the merge check: ${t.id} (${c?.outcome === "conflict" ? `conflict in ${(c.files as string[]).map(oneLine).join(", ")}` : `\`${cut(c?.command ?? "check", 80)}\` failed`})`);
   }
-  for (const e of overlaps) lines.push(`- overlap: ${(e.data.tasks as string[]).join(" and ")} on ${String(e.data.path)} (${String(e.data.editor)} edits it)`);
+  for (const e of overlaps) lines.push(`- overlap: ${(e.data.tasks as string[]).join(" and ")} on ${oneLine(e.data.path)} (${oneLine(e.data.editor)} edits it)`);
   return lines;
 }
 

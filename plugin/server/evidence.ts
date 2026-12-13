@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import type { SlpConfig } from "./config";
 import { changedFiles, commitAll, filesOutside, git, headOf, hookFile, hooksDir, isProtectedPath, isSensitivePath, nestedRepos, NoChangesError, trackedChanges, unsafeGitDrivers } from "./git";
@@ -113,7 +113,9 @@ export async function processReport(deps: PipelineDeps, task: TaskState, report:
   if (merging) {
     // Final review I3: a conflicted file that still has a marker line is not resolved; committing would land the markers.
     const unmerged = git(worktree, ["diff", "--name-only", "--diff-filter=U", "--ignore-submodules=all"], true).stdout.split("\n").filter(Boolean);
-    const marked = unmerged.filter((f) => existsSync(join(worktree, f)) && /^(<<<<<<<|=======|>>>>>>>)( |$)/m.test(readFileSync(join(worktree, f), "utf8")));
+    // Only <<<<<<< and >>>>>>> lines: a bare ======= is also a setext heading (re-review R-b). A conflicted submodule is a directory, not a file.
+    const isFile = (f: string) => { try { return statSync(join(worktree, f)).isFile(); } catch { return false; } };
+    const marked = unmerged.filter((f) => isFile(f) && /^(<<<<<<<|>>>>>>>)( |$)/m.test(readFileSync(join(worktree, f), "utf8")));
     if (marked.length) return reject(`conflict markers remain in: ${marked.join(", ")}; resolve them, then slp_report`);
   }
   const hookDir = hooksDir(worktree);

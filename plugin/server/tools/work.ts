@@ -394,6 +394,14 @@ export async function processReportFor(ctx: Ctx, peer: Identity): Promise<Report
   if (!report) return null;
   const task = stateOf(ctx, peer.project, peer.feature!).tasks.get(peer.task!);
   if (!task || task.agentId !== peer.agentId) return null;
+  if (task.queued) {
+    // A report recorded before the accept but taken after it would change the commit under the merge check (re-review R-a): held, the Lead told once.
+    if (!events.some((e) => e.kind === "ops" && e.data.type === "report_held" && e.data.reportSeq === report.seq)) {
+      appendPlugin(ctx, peer.project, peer.feature!, { kind: "ops", data: { type: "report_held", task: task.id, reportSeq: report.seq, summary: `${task.id}: report ${report.seq} not processed while queued` } });
+      notify(ctx, leadAddress(peer.project, peer.feature!), `${task.id}'s Peer reported while ${task.id} was in the merge queue; the report was not processed. The merge check goes on; if the Peer's new work matters, wait for the check, then have the Peer slp_report again.`);
+    }
+    return null;
+  }
   const out = await processReport(pipelineDeps(ctx, peer.project, peer.feature!, task.slot), task, report);
   refreshDigest(ctx, peer.project, peer.feature!);
   return out;

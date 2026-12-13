@@ -134,9 +134,21 @@ async function step(ctx: Ctx, project: string, feature: string, st: FeatureState
     commit = head;
     appendPlugin(ctx, project, feature, { kind: "commit", data: { task: t.id, hash: commit, base: t.base, scope: "merge", featHead: commitTrailer(t.worktree, head, "SLP-Merge"), files: [] } });
   }
-  if (!isAncestor(t.worktree, featHead, commit)) {
-    // A merge the plugin started before a restart and never committed (no conflict was recorded, or the task would not be queued).
-    if (git(t.worktree, ["rev-parse", "-q", "--verify", "MERGE_HEAD"], true).code === 0) git(t.worktree, ["merge", "--abort"], true);
+  const behind = !isAncestor(t.worktree, featHead, commit);
+  // A merge the plugin started before a restart and never committed (no conflict was recorded, or the task would not be queued).
+  if (behind && git(t.worktree, ["rev-parse", "-q", "--verify", "MERGE_HEAD"], true).code === 0) git(t.worktree, ["merge", "--abort"], true);
+  // Work left in the worktree after the accept was never reviewed: the merge commit below would sweep it in (re-review R-a). Checked on the
+  // task's first step of this run only: a redo after the feature branch moved follows a check, whose untracked build files are not new work.
+  if (!redos.has(t.id)) {
+    const files = changedFiles(t.worktree);
+    const ex = commitExclusions(t.worktree, files);
+    if (files.some((f) => !ex.excludedSensitive.includes(f) && !ex.excludedProtected.includes(f))) {
+      check({ outcome: "stopped", featHead, commit });
+      notify(ctx, lead, `${t.id}'s worktree changed after it was accepted; have the Peer slp_report, then review and accept it again.`);
+      return;
+    }
+  }
+  if (behind) {
     const conflicts = startMerge(t.worktree, featHead);
     if (conflicts.length) {
       check({ outcome: "conflict", featHead, files: conflicts });

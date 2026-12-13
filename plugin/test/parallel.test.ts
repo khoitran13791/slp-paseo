@@ -621,6 +621,47 @@ describe("final review fixes (rev 5.27)", () => {
     expect(deriveFeature("cache", r.events()).tasks.get("T2")!.status).toBe("accepted");
   });
 
+  // Residuals of the re-review.
+  it("R-a: a report recorded before the task was queued is not processed while it is queued; the Lead is told once", async () => {
+    const r = await withLeadAndPlan(PAR);
+    await spawnPeer(r, "T1"); await spawnPeer(r, "T2");
+    await deliver(r, "T1", { "a.ts": "a\n" }); await deliver(r, "T2", { "b.ts": "b\n" });
+    await r.call(r.lead, "slp_accept", { task: "T1" });
+    const peer = peerOf(r, "T2");
+    writeFileSync(join(peer.worktree!, "late.ts"), "x\n");
+    expect((await r.call(peer, "slp_report", { status: "done", message: "late", report: "late" })).isError).toBeFalsy(); // not queued yet
+    queueManually(r, "T2"); // the Lead accepted before the plugin took the report
+    const commits = () => r.events().filter((e) => e.kind === "commit" && e.data.task === "T2").length;
+    const before = commits();
+    expect(await processReportFor(r.ctx, peer)).toBeNull();
+    expect(await processReportFor(r.ctx, peer)).toBeNull(); // a replay
+    expect(commits()).toBe(before);
+    expect((await said(r, r.lead.agentId!)).filter((x) => x === "T2's Peer reported while T2 was in the merge queue; the report was not processed. The merge check goes on; if the Peer's new work matters, wait for the check, then have the Peer slp_report again.")).toHaveLength(1);
+  });
+  it("R-a: a queued task whose worktree has new files stops before the merge: nothing merged, nothing swept into a commit", async () => {
+    const r = await withLeadAndPlan(PAR);
+    await behindQueued(r, { "a.ts": "a\n" }, { "b.ts": "b\n" });
+    const wt = peerOf(r, "T2").worktree!;
+    writeFileSync(join(wt, "extra.ts"), "unreviewed\n");
+    const commit = deriveFeature("cache", r.events()).tasks.get("T2")!.lastCommit;
+    await runMergeQueue(r.ctx, "demo", "cache");
+    expect(lastCheck(r, "T2")).toMatchObject({ outcome: "stopped", commit });
+    expect(r.events().some((e) => e.kind === "merge" && e.data.task === "T2")).toBe(false);
+    expect(sh(wt, "git", ["log", "--all", "--name-only", "--format="])).not.toMatch(/extra\.ts/);
+    expect((await said(r, r.lead.agentId!)).filter((x) => x === "T2's worktree changed after it was accepted; have the Peer slp_report, then review and accept it again.")).toHaveLength(1);
+  });
+  it("R-b: a resolution with a setext heading (a bare ======= line) is not taken for a conflict marker", async () => {
+    const r = await withLeadAndPlan(PAR);
+    await behind(r, { "a.ts": "a\n", "README.md": "one\n" }, { "b.ts": "b\n", "README.md": "two\n" });
+    await runMergeQueue(r.ctx, "demo", "cache");
+    const peer = peerOf(r, "T2");
+    writeFileSync(join(peer.worktree!, "README.md"), "Summary\n=======\none\ntwo\n");
+    await r.call(peer, "slp_report", { status: "done", message: "resolve", report: "kept both" });
+    const out = await processReportFor(r.ctx, peer);
+    expect(out).toMatchObject({ outcome: "committed" });
+    expect(r.events().filter((e) => e.kind === "commit" && e.data.task === "T2").at(-1)!.data).toMatchObject({ merge: true, files: ["README.md"] });
+  });
+
   // Minors.
   it("slp_release refuses an accepted task", async () => {
     const r = await withLeadAndPlan(PAR);

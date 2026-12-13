@@ -8,6 +8,7 @@ import { changedFiles, headOf } from "../git";
 import type { Identity } from "../identity";
 import type { ToolDef } from "../mcp/server";
 import { checkPlan, contractsOf } from "../planCheck";
+import { schedule, scheduleText } from "../parallel";
 import { findHumanQuote, messageUsed, versionsIn } from "../quote";
 import { concernsNote, gapStatusLines, gapSummaries, GapStatus, mergeGapStatuses, optionSummaries, renderSurvey, SurveyInput, surveyProblem, uiNote } from "../survey";
 import { exampleIds, sectionOf, subsectionOf } from "../specSections";
@@ -539,6 +540,8 @@ export function decisionTools(ctx: Ctx): ToolDef[] {
         const doc = ctx.stores.writeDoc(who.project, feature, "plan", `${a.markdown.trimEnd()}${gapSection}\n\n## Tasks the plugin runs\n\n\`\`\`json\n${JSON.stringify(tasks, null, 2)}\n\`\`\`\n`);
         appendAs(ctx, who, feature, { kind: "plan", data: { ...doc, tasks, issues, ...(open.length ? { gaps: { survey: survey!.version, statuses } } : {}) } });
         const warnings = issues.map((i) => `- ${i.code}: ${i.message}`).join("\n");
+        // Rev 5.27: the schedule the plugin derives from dependsOn and touch sets; the spawn gate enforces it at run time.
+        const sched = `\n${scheduleText(schedule(tasks, done), ctx.config.limits.peersPerFeature)}`;
         if (!ctx.config.flags.supervisorPlanApproval) {
           ctx.stores.feature(who.project, feature).append({ feature, kind: "plan_approved", by_role: "plugin", by_agent: null, data: { sha256: doc.sha256, auto: true } }, ctx.now());
           claimContracts(ctx, who.project, feature, contractsOf(tasks));
@@ -554,10 +557,10 @@ export function decisionTools(ctx: Ctx): ToolDef[] {
           const unverified = issues.filter((i) => i.code === "gap_carried_unverified").map((i) => `- ${i.code}: ${i.message}`);
           const carriedNote = unverified.length ? `\nWarning${unverified.length > 1 ? "s" : ""}:\n${unverified.join("\n")}` : "";
           if (size || gapsNow) notify(ctx, supervisorAddress(who.project, feature), `Plan v${doc.version} for ${feature} was auto-approved (flags.supervisorPlanApproval is off) and is running.${size ? `\nWarning:\n- size_over_estimate: ${size.message}\nAsk the Lead which task moves the outcome, and compare the plan's stores, jobs and contracts with the chosen option.` : ""}${gapsNow}${gapsNow || carriedNote ? `${carriedNote}\nA status that does not hold goes back to the Lead with slp_send.` : ""}`);
-          return `Plan v${doc.version} saved and auto-approved.${droppedNote}${warnings ? `\nWarnings:\n${warnings}` : ""}`;
+          return `Plan v${doc.version} saved and auto-approved.${droppedNote}${warnings ? `\nWarnings:\n${warnings}` : ""}${sched}`;
         }
-        routeFrom(ctx, who, supervisorAddress(who.project, feature), `Plan v${doc.version} for ${feature} (${doc.sha256}) is at ${doc.path}.${gapNote}${warnings ? `\nWarnings:\n${warnings}` : ""}\nApprove with slp_approve_plan or send it back.`);
-        return `Plan v${doc.version} saved; waiting for the Supervisor.${droppedNote}${warnings ? `\nWarnings:\n${warnings}` : ""}`;
+        routeFrom(ctx, who, supervisorAddress(who.project, feature), `Plan v${doc.version} for ${feature} (${doc.sha256}) is at ${doc.path}.${gapNote}${warnings ? `\nWarnings:\n${warnings}` : ""}${sched}\nApprove with slp_approve_plan or send it back.`);
+        return `Plan v${doc.version} saved; waiting for the Supervisor.${droppedNote}${warnings ? `\nWarnings:\n${warnings}` : ""}${sched}`;
       },
     }),
     defineTool({

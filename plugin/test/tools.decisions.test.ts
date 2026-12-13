@@ -1387,7 +1387,7 @@ describe("survey gaps, concerns and the plan (rev 5.26)", () => {
     const plan = planEvents(w).at(-1)!;
     expect(plan.data.gaps).toEqual({ survey: 1, statuses: STATUSES });
     expect(readFileSync(String(plan.data.path), "utf8")).toContain(`# P\n\n## Survey gaps (survey v1)\n\n${lines}\n\n## Tasks the plugin runs`);
-    expect(toSupervisor(w, "Plan v1")[0]!.text).toContain(`Survey gaps and what this plan says about each:\n${lines}\nApprove with slp_approve_plan`);
+    expect(toSupervisor(w, "Plan v1")[0]!.text).toContain(`Survey gaps and what this plan says about each:\n${lines}\nParallel schedule`);
     const st = deriveFeature("cache", w.events());
     expect(st.planGaps).toEqual({ survey: 1, statuses: STATUSES });
     expect((await w.call(w.sup, "slp_approve_plan", { feature: "cache", sha256: st.plan!.sha256 })).isError).toBeFalsy();
@@ -1471,7 +1471,7 @@ describe("survey gaps, concerns and the plan (rev 5.26)", () => {
     await specAfter(none, () => undefined);
     const r = await none.call(none.lead, "slp_plan", { markdown: "# P", tasks: TASKS });
     expect(r.isError).toBeFalsy();
-    expect(r.text).toBe("Plan v1 saved and auto-approved.");
+    expect(r.text.split("\nParallel schedule")[0]).toBe("Plan v1 saved and auto-approved.");
     expect(toSupervisor(none, "auto-approved")).toHaveLength(0);
   });
   it("tells the Lead in one line, without refusing, that statuses for a survey whose gaps have no ids were not recorded (final review M3)", async () => {
@@ -1479,11 +1479,11 @@ describe("survey gaps, concerns and the plan (rev 5.26)", () => {
     await specAfter(w, () => w.call(w.lead, "slp_survey", surveyArgs({ gaps: GAPS })));
     const r = await w.call(w.lead, "slp_plan", { markdown: "# P", tasks: TASKS, gaps: STATUSES });
     expect(r.isError).toBeFalsy();
-    expect(r.text).toBe("Plan v1 saved; waiting for the Supervisor.\nStatuses not recorded: survey v1's gaps have no ids (no concerns field).");
-    expect((await w.call(w.lead, "slp_plan", { markdown: "# P v2", tasks: TASKS })).text).toBe("Plan v2 saved; waiting for the Supervisor.");
+    expect(r.text.split("\nParallel schedule")[0]).toBe("Plan v1 saved; waiting for the Supervisor.\nStatuses not recorded: survey v1's gaps have no ids (no concerns field).");
+    expect((await w.call(w.lead, "slp_plan", { markdown: "# P v2", tasks: TASKS })).text.split("\nParallel schedule")[0]).toBe("Plan v2 saved; waiting for the Supervisor.");
     const none = world();
     await specAfter(none, () => undefined);
-    expect((await none.call(none.lead, "slp_plan", { markdown: "# P", tasks: TASKS, gaps: STATUSES })).text).toBe("Plan v1 saved; waiting for the Supervisor.\nStatuses not recorded: this plan answers to no survey.");
+    expect((await none.call(none.lead, "slp_plan", { markdown: "# P", tasks: TASKS, gaps: STATUSES })).text.split("\nParallel schedule")[0]).toBe("Plan v1 saved; waiting for the Supervisor.\nStatuses not recorded: this plan answers to no survey.");
   });
   it("tells the Lead in one line, without refusing, that statuses for a G# the survey does not have were not recorded (final review M3)", async () => {
     const w = world();
@@ -1491,7 +1491,7 @@ describe("survey gaps, concerns and the plan (rev 5.26)", () => {
     await specAfter(w);
     const r = await w.call(w.lead, "slp_plan", { markdown: "# P", tasks: TASKS, gaps: [...STATUSES, { gap: "G9", status: "closed", note: "not a gap of this survey" }] });
     expect(r.isError).toBeFalsy();
-    expect(r.text).toBe("Plan v1 saved and auto-approved.\nStatuses for G9 not recorded: survey v1 has no such gap.");
+    expect(r.text.split("\nParallel schedule")[0]).toBe("Plan v1 saved and auto-approved.\nStatuses for G9 not recorded: survey v1 has no such gap.");
     expect(planEvents(w).at(-1)!.data.gaps).toEqual({ survey: 1, statuses: STATUSES });
   });
   it("asks an old survey's feature for nothing: a survey recorded before rev 5.26 has no gap ids (Review Focus 1)", async () => {

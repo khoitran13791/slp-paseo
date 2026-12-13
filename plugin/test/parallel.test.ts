@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { schedule, scheduleText, sharedPaths, taskAncestors } from "../server/parallel";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { freeSlot, schedule, scheduleText, sharedPaths, taskAncestors } from "../server/parallel";
+import { deriveFeature } from "../server/store/derive";
 import type { PlanTask } from "../server/store/derive";
 import { withLeadAndPlan } from "./helpers";
 
@@ -45,5 +48,49 @@ describe("slp_plan shows the schedule (rev 5.27)", () => {
     expect(res.text).toContain("- T1, T2: a.ts");
     await r.ctx.router.flush();
     expect(r.paseo.sent.some((s) => s.agentId === "sup-1" && s.text.includes("Parallel schedule (up to 2 Peer-impls at once)"))).toBe(true);
+  });
+});
+
+const PAR = [
+  { id: "T1", title: "a", dependsOn: [], verifies: [], touchSet: ["a.ts"], verify: "test -f a.ts" },
+  { id: "T2", title: "b", dependsOn: [], verifies: [], touchSet: ["b.ts"], verify: "test -f b.ts" },
+  { id: "T3", title: "c", dependsOn: [], verifies: [], touchSet: ["c.ts"], verify: "true" },
+  { id: "T4", title: "d", dependsOn: [], verifies: [], touchSet: ["a.ts"], verify: "true" },
+];
+type R = Awaited<ReturnType<typeof withLeadAndPlan>>;
+const spawnPeer = (r: R, task: string) => r.call(r.lead, "slp_spawn", { role: "peer-impl", task, prompt: "x" });
+const peerOf = (r: R, task: string) => r.ctx.identities.active("demo").find((i) => i.role === "peer-impl" && i.task === task)!;
+
+describe("slp_spawn runs Peers in parallel (rev 5.27)", () => {
+  it("allows up to peersPerFeature, then refuses with the running tasks named", async () => {
+    const r = await withLeadAndPlan(PAR);
+    expect((await spawnPeer(r, "T1")).isError).toBeFalsy();
+    expect((await spawnPeer(r, "T2")).isError).toBeFalsy();
+    expect((await spawnPeer(r, "T3")).text).toMatch(/2 Peer-impls already run in cache \(limits\.peersPerFeature\): T1, T2/);
+  });
+  it("refuses a task whose touch set overlaps a running task's", async () => {
+    const r = await withLeadAndPlan(PAR);
+    await spawnPeer(r, "T1");
+    expect((await spawnPeer(r, "T4")).text).toMatch(/T4 overlaps running T1 \(a\.ts\)/);
+  });
+  it("refuses a task that would touch a file a running Peer already changed outside its touch set", async () => {
+    const r = await withLeadAndPlan(PAR);
+    await spawnPeer(r, "T1");
+    writeFileSync(join(peerOf(r, "T1").worktree!, "c.ts"), "x\n"); // untracked, outside T1's touch set
+    expect((await spawnPeer(r, "T3")).text).toMatch(/T3 overlaps running T1 \(c\.ts\)/);
+  });
+  it("gives each task the smallest free slot in the repo and puts it in the Peer's env and the assign event", async () => {
+    const r = await withLeadAndPlan(PAR);
+    await spawnPeer(r, "T1"); await spawnPeer(r, "T2");
+    const st = deriveFeature("cache", r.events());
+    expect([st.tasks.get("T1")!.slot, st.tasks.get("T2")!.slot]).toEqual([1, 2]);
+    expect(r.paseo.created.at(-1)!.env).toMatchObject({ SLP_SLOT: "2" });
+    expect(freeSlot([1, 3])).toBe(2);
+    expect(freeSlot([])).toBe(1);
+  });
+  it("with peersPerFeature 1 behaves as before rev 5.27", async () => {
+    const r = await withLeadAndPlan(PAR, undefined, { limits: { peersPerFeature: 1 } });
+    await spawnPeer(r, "T1");
+    expect((await spawnPeer(r, "T2")).text).toMatch(/1 Peer-impl already runs in cache/);
   });
 });

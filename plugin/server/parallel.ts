@@ -1,5 +1,7 @@
+import { existsSync } from "node:fs";
+import { changedFiles, git, unsafeGitDrivers } from "./git";
 import { isContract, touchOverlaps } from "./planCheck";
-import type { PlanTask } from "./store/derive";
+import type { PlanTask, TaskState } from "./store/derive";
 
 /** Rev 5.27: touch-set entries that name paths; contracts keep their own rule (spec §6.4). */
 export const fileEntries = (touchSet: readonly string[]): string[] => touchSet.filter((e) => !isContract(e));
@@ -63,4 +65,25 @@ export function scheduleText(s: Schedule, cap: number): string {
     lines.push(`Hub paths: ${s.hubs.join(", ")}. Give each to one task, or let a skeleton task create what the others fill, to run more in parallel.`);
   }
   return lines.join("\n");
+}
+
+export const isRunning = (t: TaskState): boolean => t.status === "assigned" || t.status === "reported";
+
+/** Files changed in `worktree` since `base`: committed and uncommitted tracked changes, and untracked files. */
+export function changedSinceBase(worktree: string, base: string): string[] {
+  const tracked = git(worktree, ["diff", "--name-only", "--no-renames", "--ignore-submodules=all", base], true).stdout.split("\n").filter(Boolean);
+  return [...new Set([...tracked, ...changedFiles(worktree)])].sort();
+}
+
+/** Rev 5.27 (spec Part 2): what a task touches: its touch set plus what its worktree changed. Only the touch set when git there is unsafe or missing. */
+export function touchedFiles(task: Pick<TaskState, "touchSet" | "worktree" | "base">): string[] {
+  const planned = fileEntries(task.touchSet);
+  if (!task.worktree || !task.base || !existsSync(task.worktree) || unsafeGitDrivers(task.worktree).length) return planned;
+  return [...new Set([...planned, ...changedSinceBase(task.worktree, task.base)])].sort();
+}
+
+export function freeSlot(used: readonly number[]): number {
+  let n = 1;
+  while (used.includes(n)) n++;
+  return n;
 }

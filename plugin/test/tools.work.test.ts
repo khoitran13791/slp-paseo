@@ -181,7 +181,7 @@ describe("slp_spawn", () => {
     expect(r.ctx.identities.byAgent(again.id)).toMatchObject({ worktree: r.lead.worktree, branch: "feat/cache", workspaceId: ws.id });
     expect(String(again.prompt)).toContain("the previous Lead stopped");
   });
-  it("spawns one Peer-impl at a time in its own worktree off the feature branch, with the profile model and a brief", async () => {
+  it("spawns a Peer-impl in its own worktree off the feature branch, with the profile model and a brief", async () => {
     const r = await withLeadAndPlan();
     const res = await r.call(r.lead, "slp_spawn", { role: "peer-impl", task: "T1", prompt: "Keep it tiny." });
     expect(res.isError).toBeFalsy();
@@ -195,10 +195,10 @@ describe("slp_spawn", () => {
     expect(peerCreate.cwd).not.toBe(r.lead.worktree);
     expect(sh(peerCreate.cwd, "git", ["branch", "--show-current"])).toBe("slp/cache/T1-1");
     expect(r.events().filter((e) => e.kind === "assign").at(-1)!.data).toMatchObject({ task: "T1", worktree: peerCreate.cwd, branch: "slp/cache/T1-1", base: headOf(r.lead.worktree!) });
-    expect((await r.call(r.lead, "slp_spawn", { role: "peer-impl", task: "T2", prompt: "x" })).text).toMatch(/one Peer-impl at a time/);
+    expect((await r.call(r.lead, "slp_spawn", { role: "peer-impl", task: "T2", prompt: "x" })).text).toMatch(/depends on T1/);
   });
   it("checks dependencies at spawn, and lets only one of two parallel spawns through", async () => {
-    const r = await withLeadAndPlan([{ id: "T1", title: "a", dependsOn: [], verifies: [], touchSet: ["a.ts"], verify: "true" }, { id: "T2", title: "b", dependsOn: ["T1"], verifies: [], touchSet: ["b.ts"], verify: "true" }, { id: "T3", title: "c", dependsOn: [], verifies: [], touchSet: ["c.ts"], verify: "true" }]);
+    const r = await withLeadAndPlan([{ id: "T1", title: "a", dependsOn: [], verifies: [], touchSet: ["a.ts"], verify: "true" }, { id: "T2", title: "b", dependsOn: ["T1"], verifies: [], touchSet: ["b.ts"], verify: "true" }, { id: "T3", title: "c", dependsOn: [], verifies: [], touchSet: ["a.ts"], verify: "true" }]);
     expect((await r.call(r.lead, "slp_spawn", { role: "peer-impl", task: "T2", prompt: "x" })).text).toMatch(/depends on T1, which is not accepted/);
     const [a, b] = await Promise.all([r.call(r.lead, "slp_spawn", { role: "peer-impl", task: "T1", prompt: "x" }), r.call(r.lead, "slp_spawn", { role: "peer-impl", task: "T3", prompt: "x" })]);
     expect([a.isError === true, b.isError === true].sort()).toEqual([false, true]);

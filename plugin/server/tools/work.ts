@@ -23,6 +23,7 @@ import { sectionOf } from "../specSections";
 import { missingProfileError, missingProviderError, normalizeModel, providerString, type Role } from "../roles";
 import { acceptanceBlockers, deriveFeature, evidencePassed, fullSuiteCommand, specBlocker, surveyPending, taskDef, type FeatureState } from "../store/derive";
 import { defineTool, ToolError } from "./define";
+import { freeSlot, isRunning, sharedPaths, touchedFiles } from "../parallel";
 import { headsOf } from "./repoWork";
 
 const SLUG = z.string().regex(/^[a-z0-9][a-z0-9-]*$/);
@@ -309,9 +310,19 @@ export function recordRepoWorktrees(ctx: Ctx, project: string, feature: string, 
   for (const x of list) appendPlugin(ctx, project, feature, { kind: "ops", data: { type: "agent_worktree", agentId, ...x, summary: `${x.repo} worktree for ${agentId} at ${x.commit.slice(0, 7)}` } });
 }
 
-/** Peer-impls running in `repo`, whatever feature or home they belong to (rev 5.21, spec §6.9). */
+/** Peer-impls running in `repo`, whatever feature or home they belong to (rev 5.21, spec §6.9). Rev 5.27: a task in the merge queue does not count. */
 function activeWriters(ctx: Ctx, repo: string): Identity[] {
-  return ctx.projects.names().flatMap((p) => ctx.identities.active(p)).filter((i) => i.role === "peer-impl" && i.agentId && (i.repo ?? i.project) === repo);
+  return ctx.projects.names().flatMap((p) => ctx.identities.active(p)).filter((i) => i.role === "peer-impl" && i.agentId && (i.repo ?? i.project) === repo
+    && !(i.feature && i.task && stateOf(ctx, i.project, i.feature).tasks.get(i.task)?.queued));
+}
+
+/** Rev 5.27: slots held by unfinished tasks of `repo` in every project and feature. */
+function slotsInUse(ctx: Ctx, repo: string): number[] {
+  const out: number[] = [];
+  for (const p of ctx.projects.names()) for (const f of ctx.stores.features(p)) {
+    for (const t of stateOf(ctx, p, f).tasks.values()) if (isRunning(t) && t.slot !== null && taskRepo(t, p) === repo) out.push(t.slot);
+  }
+  return out;
 }
 
 /** The worktrees retireAgent removes for `i`: its own, and a QA's bases and a reviewer's or QA's extra-repo worktrees. */
@@ -382,7 +393,7 @@ export async function processReportFor(ctx: Ctx, peer: Identity): Promise<Report
   if (!report) return null;
   const task = stateOf(ctx, peer.project, peer.feature!).tasks.get(peer.task!);
   if (!task || task.agentId !== peer.agentId) return null;
-  const out = await processReport(pipelineDeps(ctx, peer.project, peer.feature!), task, report);
+  const out = await processReport(pipelineDeps(ctx, peer.project, peer.feature!, task.slot), task, report);
   refreshDigest(ctx, peer.project, peer.feature!);
   return out;
 }
@@ -428,7 +439,7 @@ async function spawnFinalReview(ctx: Ctx, who: Identity, feature: string, st: Fe
   }); } catch (error) { removeRepoWorktrees(ctx, extras); throw error; }
   const branch = `slp/${feature}/review-final-${head.slice(0, 7)}-${randomUUID().slice(0, 8)}`;
   let agentId: string;
-  try { ({ agentId } = await createAgent(ctx, "peer-review", { project: who.project, feature, task: FINAL, placement: { kind: "worktree", branch, base: head }, reviewCommit: head, parent: who.agentId, title: `[Review final] ${feature}`, prompt, setup: st.approvedSetup })); }
+  try { ({ agentId } = await createAgent(ctx, "peer-review", { project: who.project, feature, task: FINAL, placement: { kind: "worktree", branch, base: head }, reviewCommit: head, parent: who.agentId, title: `[Review final] ${feature}`, prompt, setup: st.approvedSetup, env: { SLP_SLOT: "0" } })); }
   catch (error) { removeRepoWorktrees(ctx, extras); throw error; }
   if (heads) {
     recordRepoWorktrees(ctx, who.project, feature, agentId, extras);
@@ -597,7 +608,16 @@ export function workTools(ctx: Ctx): ToolDef[] {
           // A Peer that died leaves its task assigned; a new Peer takes it over in the same workspace (review Codex 2026-10-22).
           const lost = (task.status === "assigned" || task.status === "reported") && !(task.agentId && ctx.identities.byAgent(task.agentId));
           if (!["pending", "stale"].includes(task.status) && !lost) throw new ToolError(`${task.id} is ${task.status}; only pending or stale tasks can be started`);
-          if ([...st.tasks.values()].some((t) => t.id !== task.id && (t.status === "assigned" || t.status === "reported"))) throw new ToolError("one Peer-impl at a time per feature: accept or release the running task first");
+          {
+            // Rev 5.27 (spec Part 1): a cap per feature instead of one at a time; a queued task's Peer is idle and does not count.
+            const cap = ctx.config.limits.peersPerFeature;
+            const running = [...st.tasks.values()].filter((t) => t.id !== task.id && (t.status === "assigned" || (t.status === "reported" && !t.queued)));
+            if (running.length >= cap) throw new ToolError(`${cap} Peer-impl${cap === 1 ? " already runs" : "s already run"} in ${feature} (limits.peersPerFeature): ${running.map((t) => t.id).join(", ")}; start ${task.id} after one is accepted or released`);
+            const mine = touchedFiles(task);
+            const hits = [...st.tasks.values()].filter((t) => t.id !== task.id && isRunning(t) && taskRepo(t, who.project) === repoName)
+              .map((t) => ({ id: t.id, paths: sharedPaths(mine, touchedFiles(t)) })).filter((h) => h.paths.length);
+            if (hits.length) throw new ToolError(`${task.id} overlaps running ${hits.map((h) => `${h.id} (${h.paths.join(", ")})`).join("; ")}; start it after that task is accepted, or give the shared paths to one task in a new plan version`);
+          }
           const unmet = task.dependsOn.filter((d) => (st.tasks.has(d) ? st.tasks.get(d)!.status !== "accepted" : st.premises.get(d)?.kind === "hypothesis" && st.premises.get(d)!.status !== "confirmed"));
           if (unmet.length) throw new ToolError(`${task.id} depends on ${unmet.join(", ")}, which ${unmet.length > 1 ? "are" : "is"} not accepted or confirmed yet`);
           claimContracts(ctx, who.project, feature, contractsOf([...st.tasks.values()])); // idempotent; repairs a claim lost to a crash right after approval
@@ -607,19 +627,21 @@ export function workTools(ctx: Ctx): ToolDef[] {
           if (activeWriters(ctx, repoName).length >= ctx.config.limits.maxWriters) throw new ToolError(repoName === who.project ? `project writer cap reached (${ctx.config.limits.maxWriters}); retry after a task is accepted` : `writer cap of repo ${repoName} reached (${ctx.config.limits.maxWriters}); retry after a task is accepted`);
           const model = task.model ?? a.model ?? ctx.setup().profile["peer-impl"]?.model;
           if (model && ctx.config.models.allowed.length && !ctx.config.models.allowed.map(normalizeModel).includes(normalizeModel(model))) throw new ToolError(`model ${model} is not in models.allowed`);
+          // A takeover keeps the task's slot; a fresh start (even of a stale task) takes the smallest free one.
+          const slot = lost && task.slot !== null ? task.slot : freeSlot(slotsInUse(ctx, repoName));
           if (lost) {
             const previous = ctx.identities.last("peer-impl", who.project, feature, task.id);
             if (!previous?.workspaceId) throw new ToolError(`the Peer of ${task.id} is gone and its workspace is unknown; slp_release ${task.id} to start it over`);
             const takeoverPrompt = `${taskBrief(feature, task, st.premises, a.prompt, briefRepos, firstScreenTask(st) === task.id)}\n\n## You take over\nThe previous Peer on ${task.id} stopped. Its work in this worktree is kept, committed and uncommitted: read git status and git log first, then continue.`;
-            const { agentId, ident } = await createAgent(ctx, "peer-impl", { project: who.project, feature, task: task.id, placement: { kind: "workspace", workspaceId: previous.workspaceId, worktree: previous.worktree }, parent: who.agentId, title: `[Peer ${task.id}] ${feature}`, prompt: takeoverPrompt, model, repo: rj ? repoName : null });
-            appendAs(ctx, who, feature, { kind: "assign", data: { task: task.id, agentId, worktree: ident.worktree, branch: ident.branch, base: task.base, attempt: task.attempt, model: model ?? null, takeover: true } });
+            const { agentId, ident } = await createAgent(ctx, "peer-impl", { project: who.project, feature, task: task.id, placement: { kind: "workspace", workspaceId: previous.workspaceId, worktree: previous.worktree }, parent: who.agentId, title: `[Peer ${task.id}] ${feature}`, prompt: takeoverPrompt, model, repo: rj ? repoName : null, env: { SLP_SLOT: String(slot) } });
+            appendAs(ctx, who, feature, { kind: "assign", data: { task: task.id, agentId, worktree: ident.worktree, branch: ident.branch, base: task.base, attempt: task.attempt, model: model ?? null, takeover: true, slot } });
             return `Peer-impl ${agentId} took over ${task.id} in ${ident.worktree}.`;
           }
           const attempt = task.attempt + 1;
           const prompt = taskBrief(feature, task, st.premises, a.prompt, briefRepos, firstScreenTask(st) === task.id);
-          const { agentId, ident } = await createAgent(ctx, "peer-impl", { project: who.project, feature, task: task.id, placement: { kind: "worktree", branch: `slp/${feature}/${task.id}-${attempt}`, base: rj ? rj.branch : (who.branch ?? `feat/${feature}`) }, parent: who.agentId, title: `[Peer ${task.id}] ${feature}`, prompt, model, deferPrompt: a.merge_base === true, setup: setupFor(st, who.project, repoName), repo: rj ? repoName : null });
+          const { agentId, ident } = await createAgent(ctx, "peer-impl", { project: who.project, feature, task: task.id, placement: { kind: "worktree", branch: `slp/${feature}/${task.id}-${attempt}`, base: rj ? rj.branch : (who.branch ?? `feat/${feature}`) }, parent: who.agentId, title: `[Peer ${task.id}] ${feature}`, prompt, model, deferPrompt: a.merge_base === true, setup: setupFor(st, who.project, repoName), repo: rj ? repoName : null, env: { SLP_SLOT: String(slot) } });
           const base = headOf(ident.worktree!);
-          appendAs(ctx, who, feature, { kind: "assign", data: { task: task.id, agentId, worktree: ident.worktree, branch: ident.branch, base, attempt, model: model ?? null, mergeBase: a.merge_base === true } });
+          appendAs(ctx, who, feature, { kind: "assign", data: { task: task.id, agentId, worktree: ident.worktree, branch: ident.branch, base, attempt, model: model ?? null, mergeBase: a.merge_base === true, slot } });
           if (a.merge_base) {
             let mergeFrom = "the base branch";
             try {
@@ -643,7 +665,7 @@ export function workTools(ctx: Ctx): ToolDef[] {
         const branch = `slp/${feature}/review-${task.id}-${task.lastCommit.slice(0, 7)}-${randomUUID().slice(0, 8)}`;
         // Rev 5.19: review.task sets a lighter model or thinking for a task's reviewer; the final review keeps the profile's.
         const light = ctx.config.review.task;
-        const { agentId } = await createAgent(ctx, "peer-review", { project: who.project, feature, task: task.id, placement: { kind: "worktree", branch, base: task.lastCommit }, reviewCommit: task.lastCommit, parent: who.agentId, title: `[Review ${task.id}] ${feature}`, prompt: reviewBrief(feature, task, task.lastCommit, a.prompt, earlierReviews(ctx.stores.feature(who.project, feature).all(), task.id, task.lastCommit), settledForBrief(ctx.stores.feature(who.project, feature).all(), task.id), agreedFixesForBrief(ctx.stores.feature(who.project, feature).all(), task.id)), setup: setupFor(st, who.project, repoName), repo: rj ? repoName : null, ...(light.model ? { model: light.model } : {}), ...(light.thinkingOptionId ? { thinking: light.thinkingOptionId } : {}) });
+        const { agentId } = await createAgent(ctx, "peer-review", { project: who.project, feature, task: task.id, placement: { kind: "worktree", branch, base: task.lastCommit }, reviewCommit: task.lastCommit, parent: who.agentId, title: `[Review ${task.id}] ${feature}`, prompt: reviewBrief(feature, task, task.lastCommit, a.prompt, earlierReviews(ctx.stores.feature(who.project, feature).all(), task.id, task.lastCommit), settledForBrief(ctx.stores.feature(who.project, feature).all(), task.id), agreedFixesForBrief(ctx.stores.feature(who.project, feature).all(), task.id)), setup: setupFor(st, who.project, repoName), repo: rj ? repoName : null, env: { SLP_SLOT: String(task.slot ?? 0) }, ...(light.model ? { model: light.model } : {}), ...(light.thinkingOptionId ? { thinking: light.thinkingOptionId } : {}) });
         return `Reviewer ${agentId} started on ${task.lastCommit.slice(0, 7)}.`;
       }),
     }),

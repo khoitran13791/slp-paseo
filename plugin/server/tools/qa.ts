@@ -80,7 +80,7 @@ export function qaTools(ctx: Ctx): ToolDef[] {
           recorded = true;
         };
         try {
-          const { agentId } = await createAgent(ctx, "qa", { project: who.project, feature, task: null, placement: { kind: "worktree", branch, base: head }, reviewCommit: head, parent: who.agentId, title: `[QA ${round}] ${feature}`, prompt, setup: st.approvedSetup, beforeStart });
+          const { agentId } = await createAgent(ctx, "qa", { project: who.project, feature, task: null, placement: { kind: "worktree", branch, base: head }, reviewCommit: head, parent: who.agentId, title: `[QA ${round}] ${feature}`, prompt, setup: st.approvedSetup, beforeStart, env: { SLP_SLOT: "0" } });
           if (extras.length) recordRepoWorktrees(ctx, who.project, feature, agentId, extras);
         } catch (error) {
           removeRepoWorktrees(ctx, extras);

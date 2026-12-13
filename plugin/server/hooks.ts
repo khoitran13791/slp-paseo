@@ -74,7 +74,7 @@ async function afterPeerImplTurn(ctx: Ctx, ident: Identity, calledTool: boolean)
   if (challenge) {
     const task = deriveFeature(feature, events).tasks.get(ident.task!);
     if (task) {
-      const ev = await processChallengeEvidence(pipelineDeps(ctx, ident.project, feature), task, challenge);
+      const ev = await processChallengeEvidence(pipelineDeps(ctx, ident.project, feature, task.slot), task, challenge);
       if (ev) notify(ctx, leadAddress(ident.project, feature), `Evidence for ${challenge.id}: ${ev.commit ? `commit ${ev.commit.slice(0, 7)}, ` : ""}repro exit ${ev.exitCode ?? "n/a"}.`);
     }
   }

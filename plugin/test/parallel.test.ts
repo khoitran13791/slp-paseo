@@ -3,7 +3,7 @@ import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { freeSlot, schedule, scheduleText, sharedPaths, taskAncestors } from "../server/parallel";
 import { checkOverlaps } from "../server/overlap";
-import { headOf } from "../server/git";
+import { headOf, startMerge } from "../server/git";
 import { queueRunning, runMergeQueue } from "../server/mergeQueue";
 import { finalizeReview, processReportFor } from "../server/tools/work";
 import { deriveFeature } from "../server/store/derive";
@@ -295,5 +295,87 @@ describe("the merge queue (rev 5.27)", () => {
     expect(res.text).toMatch(/T2 is already in the merge queue/);
     await run;
     expect(deriveFeature("cache", r.events()).tasks.get("T2")!.status).toBe("accepted");
+  });
+});
+describe("the merge queue's failure paths (rev 5.27)", () => {
+  async function behind(r: R, t1: Record<string, string>, t2: Record<string, string>) {
+    await spawnPeer(r, "T1"); await spawnPeer(r, "T2");
+    await deliver(r, "T1", t1); await deliver(r, "T2", t2);
+    await r.call(r.lead, "slp_accept", { task: "T1" });
+    await r.call(r.lead, "slp_accept", { task: "T2" });
+  }
+  /** Like behind, but T2 is queued without the background run, for tests that change state before the queue runs. */
+  async function behindQueued(r: R, t1: Record<string, string>, t2: Record<string, string>) {
+    await spawnPeer(r, "T1"); await spawnPeer(r, "T2");
+    await deliver(r, "T1", t1); await deliver(r, "T2", t2);
+    await r.call(r.lead, "slp_accept", { task: "T1" }); // fast path: starts no queue run
+    queueManually(r, "T2");
+  }
+  it("conflict: the task goes back to its Peer with the files and the sibling summary; the resolution is a merge commit with only the resolved file", async () => {
+    const r = await withLeadAndPlan(PAR);
+    await behind(r, { "a.ts": "a\n", "README.md": "one\n" }, { "b.ts": "b\n", "README.md": "two\n" });
+    await runMergeQueue(r.ctx, "demo", "cache");
+    expect(lastCheck(r, "T2")).toMatchObject({ outcome: "conflict", files: ["README.md"] });
+    expect(deriveFeature("cache", r.events()).tasks.get("T2")!).toMatchObject({ status: "assigned", mergePending: true, queued: false });
+    await r.ctx.router.flush();
+    expect(r.paseo.sent.some((s) => s.agentId === peerOf(r, "T2").agentId && s.text.includes("It conflicts in: README.md") && s.text.includes("- T1 a: "))).toBe(true);
+    writeFileSync(join(peerOf(r, "T2").worktree!, "README.md"), "one\ntwo\n");
+    await r.call(peerOf(r, "T2"), "slp_report", { status: "done", message: "resolve", report: "kept both" });
+    await processReportFor(r.ctx, peerOf(r, "T2"));
+    expect(r.events().filter((e) => e.kind === "commit" && e.data.task === "T2").at(-1)!.data).toMatchObject({ merge: true, files: ["README.md"] });
+    await reviewPass(r, "T2");
+    expect((await r.call(r.lead, "slp_accept", { task: "T2" })).text).toMatch(/its last merge check failed/); // mergePending: checked again
+    await runMergeQueue(r.ctx, "demo", "cache");
+    expect(lastCheck(r, "T2")).toMatchObject({ outcome: "green" });
+    expect(deriveFeature("cache", r.events()).tasks.get("T2")!.status).toBe("accepted");
+  });
+  it("red: a sibling's verify fails on the merged code; the merge stays committed and the Peer gets the tail", async () => {
+    const r = await withLeadAndPlan([
+      { id: "T1", title: "a", dependsOn: [], verifies: [], touchSet: ["a.ts"], verify: "test -f a.ts && ! test -f b.ts" },
+      { id: "T2", title: "b", dependsOn: [], verifies: [], touchSet: ["b.ts"], verify: "test -f b.ts" },
+    ]);
+    await behind(r, { "a.ts": "a\n" }, { "b.ts": "b\n" });
+    await runMergeQueue(r.ctx, "demo", "cache");
+    expect(lastCheck(r, "T2")).toMatchObject({ outcome: "red", command: "test -f a.ts && ! test -f b.ts" });
+    const t2 = deriveFeature("cache", r.events()).tasks.get("T2")!;
+    expect(t2).toMatchObject({ status: "assigned", mergePending: true });
+    expect(t2.mergeCommit).toBe(t2.lastCommit);
+    expect(existsSync(join(r.lead.worktree!, "b.ts"))).toBe(false); // nothing reached the feature branch
+  });
+  it("a restart after the merge commit reuses it; a half merge with no conflict record is aborted and redone", async () => {
+    const r = await withLeadAndPlan(PAR);
+    await behindQueued(r, { "a.ts": "a\n" }, { "b.ts": "b\n" });
+    const wt = peerOf(r, "T2").worktree!;
+    startMerge(wt, headOf(r.lead.worktree!)); // the plugin died after startMerge, before commitAll
+    await runMergeQueue(r.ctx, "demo", "cache");
+    expect(lastCheck(r, "T2")).toMatchObject({ outcome: "green" });
+    expect(r.events().filter((e) => e.kind === "commit" && e.data.task === "T2" && e.data.scope === "merge")).toHaveLength(1);
+  });
+  it("never aborts a merge left for the Peer: a task back with its Peer is not queued", async () => {
+    const r = await withLeadAndPlan(PAR);
+    await behind(r, { "a.ts": "a\n", "README.md": "one\n" }, { "b.ts": "b\n", "README.md": "two\n" });
+    await runMergeQueue(r.ctx, "demo", "cache");
+    await runMergeQueue(r.ctx, "demo", "cache"); // a tick after the conflict
+    expect(sh(peerOf(r, "T2").worktree!, "git", ["rev-parse", "-q", "--verify", "MERGE_HEAD"])).toMatch(/^[0-9a-f]{40}$/);
+  });
+  it("a Peer gone while queued: the check still runs, and on red the Lead is told to spawn a takeover", async () => {
+    const r = await withLeadAndPlan([
+      { id: "T1", title: "a", dependsOn: [], verifies: [], touchSet: ["a.ts"], verify: "test -f a.ts && ! test -f b.ts" },
+      { id: "T2", title: "b", dependsOn: [], verifies: [], touchSet: ["b.ts"], verify: "test -f b.ts" },
+    ]);
+    await behindQueued(r, { "a.ts": "a\n" }, { "b.ts": "b\n" });
+    r.ctx.identities.retire(peerOf(r, "T2").tokenHash);
+    await runMergeQueue(r.ctx, "demo", "cache");
+    expect(lastCheck(r, "T2")).toMatchObject({ outcome: "red" });
+    await r.ctx.router.flush();
+    expect(r.paseo.sent.some((s) => s.agentId === r.lead.agentId && s.text.includes("Its Peer is gone: spawn a takeover Peer for T2"))).toBe(true);
+  });
+  it("a halted feature stops the queue: nothing merges", async () => {
+    const r = await withLeadAndPlan(PAR);
+    await behindQueued(r, { "a.ts": "a\n" }, { "b.ts": "b\n" });
+    r.ctx.stores.feature("demo", "cache").append({ feature: "cache", kind: "human_decision", by_role: "supervisor", by_agent: "sup-1", data: { decides: "change_goal", quote: "stop" } });
+    await runMergeQueue(r.ctx, "demo", "cache");
+    expect(r.events().some((e) => e.kind === "merge_check" && e.data.task === "T2")).toBe(false);
+    expect(existsSync(join(r.lead.worktree!, "b.ts"))).toBe(false);
   });
 });

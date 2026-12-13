@@ -280,7 +280,7 @@
 **Decisions:**
 - Supervisor là agent Paseo độc lập, đầu mối chính của anh; lo cả vận hành lẫn tiền đề/mục tiêu.
 - Plugin chủ yếu chạy trên server (cảm biến + tay chân + người gác cổng); phần client chỉ dùng để đánh thức timer và cho view trace; phán đoán để cho agent (rev 5.9).
-- 1 Supervisor + 1 Lead / feature, nhiều feature song song, writer tuần tự trong mỗi feature. Supervisor đọc được digest của feature khác (chỉ đọc). Contract chung: feature được duyệt plan trước giữ contract; không xếp được thì hỏi anh.
+- 1 Supervisor + 1 Lead / feature, nhiều feature song song, tối đa `limits.peersPerFeature` Peer-impl chạy cùng lúc trong mỗi feature (rev 5.27, §6.10). Supervisor đọc được digest của feature khác (chỉ đọc). Contract chung: feature được duyệt plan trước giữ contract; không xếp được thì hỏi anh.
 - Giám sát: mỗi 15 phút plugin gửi Supervisor một gói kiểm do plugin dựng (không phải transcript); Supervisor phán ổn / theo dõi / can thiệp; can thiệp Peer luôn đi qua Lead.
 - Anh giữ: brainstorm (bước kỹ nhất), spec, ship (theo commit hash), merge, mọi đổi goal/cost/tiền đề. Không có cổng brief (rev 5.9).
 - State nằm ở `~/.slp/<project>/`, plugin là writer duy nhất.
@@ -344,7 +344,7 @@ Không gắn với project nào. Lần chạy đầu: một project mới, anh �
 | Kiến trúc | Plugin chủ yếu server + file state + prompt theo vai. Rev 5.9: thêm phần client nhỏ (RPC "wake" cho timer; view trace theo spec riêng) | Phương án 2/3. T21: timer chết sau reload khi không có hook nào, và anh không lần ra một feature qua cả chục tab |
 | Số Supervisor | 1 / feature: anh mở một Supervisor cho mỗi ý tưởng; nó gắn với feature từ brief v1 và chỉ tạo một Lead. Đọc digest feature khác (chỉ đọc). Contract chung: plan duyệt trước giữ contract (§7.1 Giữ contract); không xếp được thì hỏi anh. Xoay vòng khi context đầy | Một Supervisor chung cho cả project trộn chat của anh với sự kiện của mọi feature; một câu "duyệt" khớp mọi cổng đang chờ (kiểm quote chỉ lọc theo agent và thời gian); phỏng vấn của nhiều feature dồn vào một context. Phần thật sự xuyên feature (so touch set, chủ contract) plugin làm được |
 | Giám sát | Mỗi `watch.intervalMinutes` (15) plugin gửi Supervisor một gói kiểm về Lead và Peer của feature; Supervisor phán ổn / theo dõi / can thiệp (§7.7) | Anh đã gặp agent quay vòng/overthink và đi sai hướng, phát hiện muộn; phán đoán để Supervisor, plugin chỉ gom số liệu |
-| Song song | Nhiều feature song song (mỗi feature 1 Lead, 1 worktree); writer tuần tự trong feature | Scope tách rời thật mới song song |
+| Song song | Nhiều feature song song (mỗi feature 1 Lead, 1 worktree); tối đa `limits.peersPerFeature` Peer-impl cùng lúc trong feature (rev 5.27, §6.10) | Scope tách rời thật mới song song |
 | State | `~/.slp/<project>/`, append-only JSONL, plugin là writer duy nhất | Bền qua run; không để dấu vết trong repo |
 | Feedback ngược | Challenge có bằng chứng ở mọi tầng + `slp_ask` không chặn | Lõi khác biệt của SLP |
 | Pilot | Project mới, anh định nghĩa sau; **không làm replay** | Anh chốt |
@@ -372,7 +372,7 @@ Không gắn với project nào. Lần chạy đầu: một project mới, anh �
 
 **Không làm:**
 - Không sửa plugin Superpowers. Superpowers vẫn là lõi bằng chứng tầng code bên trong Lead/Peer (TDD, verification, review theo `BASE..HEAD`).
-- Không cho nhiều Peer-impl cùng sửa trong một feature.
+- Không cho Peer-impl vượt `limits.peersPerFeature` cùng sửa trong một feature, và không cho task đè touch set hay file đã đổi của task đang chạy (rev 5.27, §6.10).
 - Không cho agent nhắn nhau ngoài router.
 - Không replay lịch sử huskit.
 - Không dùng SLP cho việc nhỏ, CRUD rời rạc, UI cần cảm nhận — những việc đó chạy như bình thường ngoài SLP.
@@ -510,10 +510,12 @@ Mỗi dòng JSONL:
 | `design` (rev 5.25) | Lead, Supervisor | Một vòng design: `round`, `dir` (thư mục của vòng), `handed`, `directions[]` (`n`, `name`, `summary`, `pictures` là đường dẫn bản chép trong `~/.slp`, hoặc link của design anh đưa). Supervisor chỉ ghi design anh đưa sẵn (`handed: true`). |
 | `spec_approved` (rev 5.24) | Supervisor (qua `slp_approve_spec`) | duyệt bản spec mới nhất khi mọi thay đổi là sửa đổi phía Supervisor: `{sha256, version, changes, amendments, activated}`; `activated` là id các premise có hiệu lực nhờ lần duyệt này (rev 5.24). `changedGates` (chỉ có khi khác rỗng): mỗi dòng là một thay đổi so với bản đã duyệt trong lệnh `verify`, lệnh `setup` (của từng repo) hoặc bảng Examples (thêm, bớt, đổi dòng); event cũ không có trường này đọc như trước (rev 5.24, review cuối F3) |
 | `plan_approved` | Supervisor | sha256 của plan |
-| `assign` / `release` | Lead (qua `slp_spawn` / `slp_accept`); `assign` của Lead do Supervisor ghi | task, agent, worktree, BASE commit, model. Rev 5.11: `assign` của Lead mang `baseBranch` của feature (§7.4). Rev 5.14: thêm `baseWarning` khi fetch lỗi. Rev 5.18: `assign` của Lead mang `kickoff`: `"survey"` (lời mở đầu khảo sát) hay `"consult"` (lời mở đầu thường); Lead thay thế mang `kickoff` của Lead đầu (§6.1); `assign` cũ không có `kickoff` được đọc là `"consult"` |
+| `assign` / `release` | Lead (qua `slp_spawn` / `slp_accept`); plugin (rev 5.27: hàng đợi ghép accept task sau khi kiểm xanh); `assign` của Lead do Supervisor ghi | task, agent, worktree, BASE commit, model. Rev 5.11: `assign` của Lead mang `baseBranch` của feature (§7.4). Rev 5.14: thêm `baseWarning` khi fetch lỗi. Rev 5.18: `assign` của Lead mang `kickoff`: `"survey"` (lời mở đầu khảo sát) hay `"consult"` (lời mở đầu thường); Lead thay thế mang `kickoff` của Lead đầu (§6.1); `assign` cũ không có `kickoff` được đọc là `"consult"` |
 | `report` | Peer-impl | status (`done` / `done_with_concerns` / `blocked`), commit message đề xuất, nội dung báo cáo (mẫu ở §6.5). Plugin chuyển status và nội dung báo cáo cho Lead cùng thông báo commit; `blocked` mà không đổi file thì chỉ báo Lead, không trả lại Peer. Rev 5.25: có thể mang `pictures`, đường dẫn bản chép ảnh chụp màn hình của task. |
 | `commit` | Plugin | hash, BASE, danh sách file, cờ: file ngoài touch set / file nhạy cảm bị loại |
 | `merge` | Plugin (khi Lead `slp_accept`, hoặc Lead yêu cầu merge main) | nguồn, đích, hash kết quả, conflict? |
+| `merge_queued` (rev 5.27) | Lead (qua `slp_accept`) | task, `commit`, `featHead`: task đi sau nhánh `feat/<slug>`, vào hàng đợi ghép |
+| `merge_check` (rev 5.27) | Plugin | `conflict` \| `red` \| `green` \| `stopped` \| `lost`, kèm `featHead`, `commit`, và `files` (conflict) hay `command` và `tail` (red); `stopped`: task rời hàng đợi khi đang kiểm (bị release, hay không còn `reported`) nên không merge gì; `lost`: một bước của hàng đợi ném lỗi, kèm lỗi, Lead được báo một lần (trừ khi task đã accepted) |
 | `evidence` | Plugin | commit, lệnh (lấy từ plan hoặc spec đã duyệt, không lấy từ Peer), chạy qua `sandbox.runner`, exit code, thời gian |
 | `review` | Peer-review | commit được review, phát hiện (`file:line`, lệnh, mức). Rev 5.23: mức là `blocking` (bắt buộc kèm `spec`: dòng spec bị code vi phạm), `outside_spec` hoặc `non_blocking`; event mang số `blocking` và số `outside` |
 | `qa` / `qa_result` (rev 5.17) | Supervisor (qua `slp_qa`) / plugin (thay QA, sau turn sạch của QA; QA nộp bằng `slp_qa_result`) | `qa`: lần thứ, commit (HEAD của `feat/<slug>`), worktree, branch, thư mục bằng chứng; không có agent id (ghi trước khi tạo QA, nối với QA qua branch). `qa_result`: lần thứ, commit, thư mục bằng chứng; `examples`: mỗi `E#` một `verdict` (`pass` / `fail` / `unclear` / `blocked`); `findings`: điểm `F#` ngoài bảng, loại `fail` / `unclear` / `blocked` / `note`; mỗi kết luận kèm câu spec, việc đã làm, điều đã thấy, file bằng chứng (ảnh, log); `checked`: điều QA rút từ spec và đã chạy. Chỉ ghi khi turn của QA kết thúc sạch, đủ mọi `E#` và worktree không đổi file tracked (§6.8) |
@@ -778,6 +780,7 @@ Bước chốt design (rev 5.25): khi survey ghi `ui: new`, sau khi anh chọn o
 - Rev 5.26, gap của khảo sát: `slp_plan` nhận `gaps`, mỗi gap `G#` của khảo sát mà plan trả lời (§5.3) một mục `{gap, status, note, hypothesis?}`. `closed`: `note` ghi đã đọc hay chạy gì và kết quả. `carried`: `hypothesis` là một H# của spec đã duyệt; một task `Verifies` nó, và các task dựa vào vùng đó ghi `Depends on` H# ấy, nên luật "task `Depends on` một H# open phải đứng sau task `Verifies`" ở trên giữ đúng thứ tự. Chưa có H# cho một gap cần `carried`: Lead nộp một spec version có H# đó trước; bản chỉ thêm H# như vậy thì Supervisor tự duyệt bằng `slp_approve_spec` (rev 5.24), trừ khi nó chạm phía anh. `accepted`: `note` ghi vì sao gap không đổi được cỡ hay thiết kế. Gap không có trạng thái → `checkPlan` báo lỗi `gap_without_status`, `slp_plan` từ chối, nêu từng gap còn thiếu và ba trạng thái, không ghi gì. Đây là lần từ chối duy nhất; trạng thái có đủ tốt không là phần Supervisor đọc lúc duyệt plan. `carried` mà không có H#, H# không phải giả thuyết của feature, hay không task nào của plan `Verifies` nó (và H# chưa confirmed) → cảnh báo `gap_carried_unverified`, không từ chối. Trạng thái gửi cho một mã gap khảo sát không có thì bị bỏ; kết quả `slp_plan` báo Lead một dòng, không từ chối (review cuối M3). Plugin in trạng thái vào file plan (mục `## Survey gaps (survey v<N>)`, trước `## Tasks the plugin runs`, nên sha256 được duyệt phủ cả trạng thái) và vào tin gửi Supervisor; plan tự duyệt thì chúng đi cùng tin của cảnh báo cỡ, kèm các cảnh báo `gap_carried_unverified` của plan đó, và chỉ khi chúng khác plan version trước (khác version khảo sát, hay khác `gap`, `status`, `note`, `hypothesis`): plan vòng sửa giữ nguyên trạng thái và không có cảnh báo cỡ thì không gửi gì tới Supervisor, như trước rev 5.26 (review cuối M1, M2). Plan version sau giữ trạng thái của version trước (§5.3), nên plan của vòng sửa sau QA không phải gửi lại. `slp_approve_plan` không kiểm lại gap. Không có khảo sát, khảo sát không có gap, khảo sát không có mã gap (ghi trước rev 5.26, hay gửi không kèm `concerns`), hay `flags.survey` tắt → không hỏi gì.
 - Rev 5.26, điều lên tới anh từ một gap (Supervisor đọc lúc duyệt plan, plugin không kiểm): gap `closed` mà thêm việc ngoài spec hay vượt ước lượng → lên anh, theo danh sách "việc lên tới anh" của rev 5.24 (§6.5); gap `accepted` mà có thể làm mất dữ liệu hay hở bảo mật → lên anh, cùng luật với finding để lại không sửa (rev 5.23, ca 3). Gap `accepted` nằm trong code mà task của plan chạm thì gửi lại Lead.
 - Rev 5.26, `mechanism`: task làm một cơ chế dễ sai tinh vi (xử lý xung đột, chạy đồng thời, thứ tự migration) ghi `mechanism`: pattern có sẵn trong repo mà nó dùng lại, kèm file, hoặc thiết kế trong vài dòng khi repo chưa có. Mô tả, không thuộc `taskDef`, không bắt buộc. Plugin đưa nó vào brief của Peer và của reviewer (mục `## Mechanism`). Với reviewer, `mechanism` không phải một dòng spec: lệch khỏi nó được xếp mức theo tác hại, và một cách làm khác vẫn đúng spec là `non_blocking`. Lúc duyệt plan, Supervisor hỏi Lead khi một task loại này chưa accepted mà thiếu `mechanism`. Lead chạy từ trước rev 5.26 có thể không có trường `mechanism` và ghi cơ chế vào `outcome` của task; Supervisor nhận cách đó (review cuối I1). Ca thật: ở huskit `scheduling-1b4-staff-hours`, lời giải của T3 là pattern week-draft của chính repo, tới review thứ tư mới tìm ra.
+- Rev 5.27: `slp_plan` trả lịch song song plugin suy ra từ `dependsOn` và touch set (mục trùng nhau thì phải chạy nối tiếp; mục kết thúc bằng `/` là thư mục, đè mọi đường dẫn bên dưới). Supervisor đọc lịch khi duyệt plan.
 
 ### 6.4 Song song giữa các feature
 
@@ -787,7 +790,7 @@ Bước chốt design (rev 5.25): khi survey ghi `ui: new`, sau khi anh chọn o
 - Trước khi duyệt plan, Supervisor đọc digest của các feature đang chạy (chỉ đọc) để thấy chỗ chạm nhau mà luật trên không bắt (ví dụ cùng sửa một module nhưng không khai contract) và hỏi anh nếu cần.
 - Trong lúc chạy: plugin canh touch set (§7).
 - Sau khi một feature ship: plugin báo Lead và Supervisor của các feature còn lại; mỗi Lead yêu cầu plugin merge main vào branch (hook tắt). Conflict → Lead giao một task resolve cho Peer-impl như task thường; sau đó plugin chạy lại verify, ghi `evidence` mới.
-- Trần writer: tối đa `limits.maxWriters` Peer-impl đang chạy trên toàn project (mặc định 2; rev 5.11, trước là `projects.<name>.maxWriters`); `slp_spawn` vượt trần thì xếp hàng. Rev 5.21: đếm theo repo của task, xuyên project nhà (§6.9).
+- Trần writer: tối đa `limits.maxWriters` Peer-impl đang chạy trên toàn project (mặc định 2; rev 5.11, trước là `projects.<name>.maxWriters`); `slp_spawn` vượt trần thì xếp hàng. Rev 5.27: thêm trần `limits.peersPerFeature` trong một feature (§6.10). Rev 5.21: đếm theo repo của task, xuyên project nhà (§6.9).
 
 ### 6.5 Feedback ngược lên
 
@@ -1040,6 +1043,41 @@ Vì sao: Askii Desktop có hai repo, `askii-desktop` (vỏ Electron) và `Askii`
 - Mỗi vòng QA tốn thêm vài phút build wheel.
 - QA mở cửa sổ Electron trên máy anh.
 
+### 6.10 Song song trong một feature (rev 5.27)
+
+Bốn phần đi cùng nhau: phần 1 mà thiếu phần 2 và 3 thì việc song song merge mà chưa được kiểm. Nguồn thiết kế: `research_notes/rev527-decisions.md`.
+
+**Phần 1. Lịch từ plan, chặn ở `slp_spawn`.**
+- Hai task chạy cùng lúc khi cả hai điều kiện đúng: không task nào phụ thuộc task kia (trực tiếp hay qua task khác), và touch set không đè nhau. Mục kết thúc bằng `/` là thư mục, đè mọi đường dẫn bên dưới; hai mục file chỉ đè khi bằng nhau. Mục `contract:` bị bỏ qua ở đây; contract giữ luật riêng (§6.4).
+- `slp_plan` trả lịch, không thêm trường plan: các mức suy ra (ví dụ `T1 ‖ T2 ‖ T6 → T3 ‖ T4 → T5`) và các cặp bị ép nối tiếp kèm đường dẫn chung. Đường dẫn chung của hai task trở lên mà lẽ ra chạy cùng nhau là hub file. Plugin chỉ báo, không từ chối vì đè.
+- `slp_spawn` chặn lúc chạy. Luật "một Peer-impl mỗi feature" bỏ. Trần mới `limits.peersPerFeature` (mặc định 2) đếm task của feature đang `assigned`, hay `reported` mà chưa vào hàng đợi ghép. Từ chối khi task đè một task đang chạy (`assigned` hay `reported`, kể cả trong hàng đợi): touch set của nó, hoặc file nó đã đổi (phần 2); lỗi nêu task và đường dẫn. Kiểm `dependsOn` và `limits.maxWriters` giữ nguyên. Task nhận lại việc của một Peer mất bỏ qua trần và kiểm đè (Lead cũ luôn nhận lại được).
+- Prompt Lead thêm: spawn mọi task sẵn sàng tới trần mà không chờ accept trước; touch set cấp file (thư mục chỉ cho file mới chưa biết tên); nhiều task chung interface thì task khung đứng đầu, commit interface hay stub, các task khác `depends on` nó; mỗi hub file (i18n, registry, route, test ranh giới) thuộc một task, hay task khung tạo chỗ cho task khác điền; không dùng `merge=union`. Prompt Supervisor thêm: duyệt plan thì đọc lịch; phần lớn task bị ép nối tiếp vì touch set thô thì bảo Lead làm mịn.
+
+**Phần 2. Thấy đè lúc chạy và báo.**
+- File một task đụng tới = touch set cộng file đã đổi trong worktree của nó từ BASE (đã commit và chưa commit).
+- Khi nào: trong nhịp 30 giây của plugin, tối đa mỗi 2 phút mỗi feature, với feature có từ hai task `assigned` hay `reported` (kể cả trong hàng đợi); và khi plugin commit report của Peer (chỗ cảnh báo xuyên feature ở `hooks.ts` đã chạy). Worktree có git config chạy lệnh thì bỏ qua, như gói kiểm.
+- Đè = file task A đã đổi nằm trong touch set của B hay trong file B đã đổi, A và B cùng feature và đều đang chạy.
+- Plugin không dừng ai. Nó báo Lead một dòng ("T3 is editing `draft-store.ts`, which T8 (running) also touches."), báo cả hai Peer (Peer sửa ngoài touch set đọc: "This file belongs to T8, running beside you. Leave it unless your task needs it; if you change it, say why in your report."), và ghi mỗi cặp (task, file) một lần ở `ops` với `type: "overlap"`. Lead quyết: cho cả hai chạy tiếp (phần 3 xử lý lúc merge), `slp_release` một task, hay bảo một Peer lùi. Không dừng vì sửa ngoài touch set thường là hợp lý, và khoá file làm gần như mọi thứ nối tiếp.
+
+**Phần 3. Hàng đợi kiểm trước khi ghép.**
+- `slp_accept` dưới một khoá mỗi feature (đường nhanh và hàng đợi chung khoá, vì mỗi lần merge đổi head). Task đã trong hàng đợi → trả lời nó đang xếp hàng, trước mọi cổng khác; task đã accepted → "nothing to accept". Đang có một lần kiểm ghép thì `slp_accept` task khác vào hàng đợi và trả lời ngay, không chờ khoá.
+- Đường nhanh: head của feature là tổ tiên của commit đã verify của task → merge ngay như trước; feature tuần tự luôn đi đường này. Ngược lại (task đi sau) → `merge_queued` và trả lời ngay "T3 is behind (T1 merged); merging and verifying, you will be told."; Lead làm việc khác.
+- Từng task ở đầu hàng, plugin: (1) merge head của feature vào worktree của Peer, hook tắt. (2) Conflict: để merge dở (dấu conflict và `MERGE_HEAD` còn trong worktree), ghi `merge_check conflict`, gửi Peer của task các file conflict kèm việc các task đã merge đã đổi (id, tiêu đề, file); task về `assigned`. Peer sửa conflict trong worktree, chạy verify và `slp_report`, không chạy git: plugin commit merge. (3) Merge sạch: plugin commit merge và chạy lệnh kiểm. (4) Xanh: merge vào nhánh feature bằng merge `--no-ff` thường như mọi lần accept (không fast-forward); cây merge bằng cây của commit đã kiểm và không thể conflict, vì commit đã kiểm chứa head của feature. Ghi `merge`, `release accepted`, đóng agent của task như trước. Commit merge của hàng đợi loại file nhạy cảm và file được bảo vệ như commit report. (5) Đỏ: gửi Peer đuôi lỗi kèm việc các task đã merge đã đổi; task về `assigned`, Peer sửa rồi report, verify, review có phạm vi.
+- Task rời hàng đợi khi đang kiểm (bị release, hay không còn `reported`) → `merge_check stopped`, không merge gì. Một bước của hàng đợi ném lỗi → ghi `merge_check lost` kèm lỗi và báo Lead một lần (trừ khi task đã accepted).
+- Lệnh kiểm = verify của task, cộng verify của mọi task đã merge vào nhánh feature mà merge đó chưa nằm trong base của task, bỏ trùng theo chuỗi y hệt. Không bao giờ chạy full suite (suite đầy đủ ở ship). Plugin không bỏ kiểm vì danh sách file rời nhau; chỗ bỏ duy nhất là đường nhanh (head là tổ tiên) khi không có lần kiểm hỏng nào đang chờ.
+- Review có phạm vi: sau khi sửa conflict hay sửa đỏ, review kế của task chỉ xét thứ Peer đổi sau merge của plugin: `git show --remerge-diff <merge>` (chỗ giải conflict) và `git diff <merge>..<head>`. Merge sạch và xanh không cần review mới: commit merge không chứa thay đổi do người viết.
+- Chỗ: task trong hàng đợi không tính vào `peersPerFeature` hay `limits.maxWriters`; Peer của nó rảnh và plugin chạy kiểm. Peer bị gọi lại thì trần có thể vượt tạm. Task giữ `SLP_SLOT` suốt hàng đợi.
+- Thông báo merge: sau mỗi lần merge vào nhánh feature, mỗi Peer đang chạy của feature nhận một dòng: "T1 merged: <title>; files: …". `merge_base` giữ nguyên cho việc merge nhánh base của repo (`slp_merge_main` conflict), không liên quan hàng đợi.
+
+**Phần 4. Cách ly, gói kiểm, phục hồi, config.**
+- `SLP_SLOT`: task giữ một số slot từ lúc spawn tới khi accepted, released hay dropped. Spawn mới lấy số nguyên nhỏ nhất ≥ 1 chưa task nào chưa xong trong cùng repo giữ, xuyên feature; task nhận lại việc của Peer mất giữ slot của task (slot cũ của một task đã release có thể đã sang task khác). Plugin đặt `SLP_SLOT` trong môi trường của Peer-impl, reviewer của nó, và mọi lần chạy setup, verify, kiểm ghép của task. Lần chạy phía Lead (verify feature), final review và QA nhận `SLP_SLOT=0`. Repo dùng nó chọn cổng hay tên database (ví dụ `test_$SLP_SLOT`); repo bỏ qua thì không đổi gì.
+- Gói kiểm gửi Supervisor thêm mục `## Parallel work` (§7.7): task đang chạy, hàng đợi ghép, task quay lại sau một lần kiểm, đè còn mở.
+- Phục hồi: hàng đợi nằm trong log feature (`merge_queued`, `merge_check`, `merge`). Lúc plugin khởi động, đối soát làm tiếp: lần kiểm chưa có kết quả được làm lại, sau khi huỷ merge dở trong worktree (có `MERGE_HEAD`) hay dùng lại commit merge đã có; merge cố ý để dở vì conflict (`merge_check` ghi conflict) thì không huỷ. Peer chết khi task chờ không dừng lần kiểm vì worktree còn; conflict hay đỏ mà không còn Peer sống thì Lead được báo spawn Peer nhận lại (đường Peer mất có sẵn). Feature halted dừng hàng đợi; lần kiểm đang chạy xong và không merge.
+- Config: `limits.peersPerFeature` (§8). Đặt 1 thì chạy như trước.
+- Feature đang chạy: Lead khởi động trước lúc nạp lại giữ prompt cũ và spawn từng task một, plugin vẫn cho. Hàng đợi chỉ vào việc với task đi sau, nên feature tuần tự không bao giờ tới nó. Plugin không từ chối gì Lead cũ làm được hôm nay, trừ Peer-impl thứ hai vượt trần.
+
+**Ngoài phạm vi:** trần mặc định khác 2 hay trần theo repo; hàng đợi gộp hay đoán trước (kiểu Zuul); nhánh chồng (task phụ thuộc bắt đầu trên nhánh chưa merge của cha); khoá file hay từ chối sửa; cắt vòng review fail, giai đoạn trước build và các lần dừng chờ (cần vòng thiết kế riêng).
+
 ## 7. Plugin `slp`
 
 Phần server (`index.server.ts`) chạy trên daemon kể cả khi app đóng, và giữ mọi luật, state và thao tác git. Rev 5.9: phần client chỉ gọi RPC "wake" khi app mở, để timer chạy được sau khi reload plugin mà chưa có hook nào (§7.1 Nhịp kiểm); nó không quyết gì. Rev 5.16: phần client thêm việc gập tin router (§7.1 Gập tin router), chỉ đổi cách hiển thị. View trace có spec riêng (§3).
@@ -1073,7 +1111,7 @@ Phần server (`index.server.ts`) chạy trên daemon kể cả khi app đóng, 
 | Commit thay Peer | Sau `slp_report` (chờ turn của Peer kết thúc hẳn; xử lý turn_ended tuần tự theo agent): `git status`; từ chối nếu không có thay đổi; loại file nhạy cảm (`.env*`, khoá; rev 5.16: trừ file mẫu `.env.example`, `.env.sample`, `.env.template`) và file được bảo vệ (hook, `paseo.json`, `.claude/`, `.codex/`, `.mcp.json`) và báo; file ngoài touch set → vẫn commit, cờ cho Lead; `git add` + commit hook tắt, message = `T#: <message của Peer>` + trailer `SLP-Task`, `SLP-Agent` → `commit`. Báo đúng một lần cho mỗi cặp (report, kết quả xử lý: commit + kết quả kiểm, `blocked`, bị từ chối): plugin ghi `ops report_notified {reportSeq, result}` sau khi xếp tin, chỉ khi hàng đợi router đã nằm trên đĩa; report cũ gặp lại không báo lại, report mới trên commit cũ vẫn báo (nó mang câu trả lời của Peer), runner hỏng chỉ báo một lần cho tới khi kết quả đổi (B-5: T21 một report được báo 2 lần, thêm 3 bản trong hàng đợi). Worktree sạch mà HEAD là commit của plugin chưa có event (crash giữa commit và ghi) → ghi `commit` cho HEAD rồi verify tiếp. Rev 5.17, Peer tự commit (prompt cấm, nhưng không còn gì chặn): plugin lấy diff `tip..HEAD` làm việc của task (tip = commit đã ghi cuối của task, chưa có thì BASE) và ghi `commit` cho HEAD như commit phục hồi (thay đổi chưa commit thì commit tiếp như thường); bộ lọc commit và `limits.maxCommitFiles` kiểm mọi file trong lịch sử first-parent `tip..HEAD` (`git log --first-parent --cc`: commit của Peer, và của merge chỉ phần nó tự đổi so với cả hai cha, tức chỗ giải conflict, không phải file merge mang về từ nhánh base; secret commit rồi xoá cũng bị bắt), trúng file bị lọc (secret, file được bảo vệ) hay quá trần số file thì ghi `ops report_failed` kèm tên file và báo Lead, không nhận lặng lẽ. Final review 2026-12-01: HEAD là tổ tiên thật của tip (Peer `git reset` lùi lại) → `report_failed` "HEAD moved back from <tip> to <head> (a reset)", không ghi commit; amend hay rebase (HEAD không trước, không sau tip) vẫn lấy như commit của Peer. Các lỗi này Peer không sửa được bằng sửa file: Lead nhận tin `slp_release` rồi `slp_spawn` Peer mới (`slp_spawn` từ chối khi Peer cũ còn sống), Peer nhận tin không chạy git và kết thúc turn | MCP + git (hook tắt, git dir tin cậy) | Peer khai sai commit; hook của repo chạy lúc commit; file secret hay file được bảo vệ vào commit do nhầm; task kẹt sau crash |
 | Kiểm bằng chứng | Trên commit vừa tạo: chạy lệnh verify của task (từ plan đã duyệt) và hook pre-commit của repo nếu có, qua `sandbox.runner` (rev 5.17: mặc định shell thường trong worktree, có mạng và localhost), có timeout → `evidence`; verify đổi file tracked thì không xanh. Trước mỗi lần verify, thử runner bằng `true`; runner hỏng → `ops runner_failed`, báo Supervisor, không nhắn Peer, không có `evidence` (fail closed); lần sau verify lại trên đúng commit. Khi nghiệm thu feature và trước ship: `verify` của spec (full suite) trên HEAD. Lệnh do Peer khai chỉ có `repro_command` của challenge. Rev 5.9–5.16: runner là `codex sandbox -P slp-verify`, không mạng, chặn đọc `~/.slp`, `~/.paseo` | `sandbox.runner` | ~25 claim "xong" sai; Peer đốt fix round vào lỗi hạ tầng |
 | Lỗi sau turn (rev 5.14, M-8, M-18) | Bước sau turn của Peer-impl (commit, verify, bằng chứng cho challenge) hoặc của reviewer (kiểm worktree, chốt review) ném lỗi (`index.lock` còn sót, `commit.gpgsign` cần pinentry, thiếu `user.email`, đĩa đầy…) → ghi `ops report_failed` (reviewer: `review_failed`) kèm `error`, báo Lead và chính Peer đó, mỗi lỗi của mỗi report chỉ báo một lần. Không còn chỉ in ra console của daemon. Tin "Verify failed" gửi Peer và dòng báo Lead nêu lý do thật lấy từ `evidence`: `exit N`, `timed out after N s`, hoặc `verify changed tracked files: …`. Evidence được tìm theo `scope: task` và id task, nên không lấy nhầm evidence của challenge trên cùng commit. Lỗi full suite của `slp_ship_package` cũng nêu lý do đó |
-| Merge | `slp_accept` → plugin merge branch task vào `feat/<slug>` (hook tắt); Lead yêu cầu → plugin merge main vào `feat/<slug>`; conflict → báo Lead, không tự resolve; Lead giao task resolve bằng `slp_spawn … merge_base: true` | git (hook tắt) | Hook chạy với quyền của Lead |
+| Merge | `slp_accept` → plugin merge branch task vào `feat/<slug>` (hook tắt; rev 5.27: task đi sau nhánh feat qua hàng đợi kiểm trước, §6.10); Lead yêu cầu → plugin merge main vào `feat/<slug>`; conflict → báo Lead, không tự resolve; Lead giao task resolve bằng `slp_spawn … merge_base: true` | git (hook tắt) | Hook chạy với quyền của Lead |
 | Reviewer không sửa | Sau turn của Peer-review: `git status --porcelain` trên file tracked phải rỗng; nếu không → review vô hiệu, dừng reviewer, archive workspace, xoá branch review, báo Lead spawn reviewer mới | `agent.turn_ended` | Reviewer sửa code |
 | Chặn quyền | Rev 5.17: hook quyền chỉ còn bắt nhầm lẫn, và chỉ thấy request Claude hay Codex gửi tới (Lead, Peer-impl, reviewer, QA chạy Bypass hay full access nên gần như không gửi; Supervisor gửi theo mode). Khi request tới: từ chối shell gọi `paseo` và mọi `mcp__paseo__*`; tự cho tool của `mcp.allow` (Supervisor, Lead). `git push` và `gh pr` không còn bị từ chối: push chỉ qua `slp_ship` là luật prompt. Request của Peer-impl, reviewer và QA không bao giờ chờ anh: bị từ chối ngay, kèm lý do và câu "ask the Lead with `slp_ask`" (QA: "ask the Supervisor"), vì popup ở tab chạy nền không ai thấy. Mọi request khác (Supervisor, Lead) để anh quyết trong app. Rev 5.9–5.16 có thêm: từ chối `git commit`/`merge` từ agent, `Write`/`Edit` ngoài worktree hay vào `<worktree>/.git`, đường dẫn trong `~/.slp`/`~/.paseo`, `WebFetch` tới localhost, yêu cầu duyệt shell của Codex; tự cho shell trong sandbox và `Read`/`Grep`/`Glob` trong repo; quyết định theo mode của Supervisor (danh sách chỉ đọc, nhóm luôn hỏi). Rev 5.17 bỏ hết, cùng luật từ chối `git push`/`gh pr` | `agent.permission_requested` (S5 đã kiểm) | Lách router bằng tool `paseo`; Peer treo ở popup không ai thấy |
 | Commit của Supervisor (rev 5.16) | Cuối mỗi turn Supervisor: so HEAD của nhánh base với mốc đã ghi; đổi → `host_commit`, một dòng cho anh, tin cho Lead (merge base), dòng trong gói ship. Rev 5.17: commit Supervisor tự push lên remote trong cùng turn vẫn được ghi; commit tới bằng pull thì không (§4) | `agent.turn_ended` + git (hook tắt) | Supervisor sửa base mà anh và Lead không biết |
@@ -1116,6 +1154,11 @@ Rev 5.26, các chỗ đổi của tool:
 - `slp_survey` có thêm `concerns` (tuỳ chọn); khi lần gọi có `concerns`, plugin đánh số `gaps` thành `G1`…`Gn`.
 - `slp_plan` có thêm `gaps`: `{gap: "G#", status: "closed" | "carried" | "accepted", note, hypothesis?: "H#"}[]`, mặc định rỗng (§6.3).
 - Task của `slp_plan` có thêm `mechanism` (tuỳ chọn).
+
+Rev 5.27, các chỗ đổi của tool:
+- `slp_spawn`: tối đa `limits.peersPerFeature` Peer-impl mỗi feature (không còn một Peer-impl mỗi feature); từ chối task đè touch set hoặc file đã đổi của task đang chạy. Task nhận lại việc của Peer mất giữ nguyên slot và bỏ qua trần lẫn kiểm đè (Lead cũ luôn nhận lại được).
+- `slp_accept`: task đã trong hàng đợi ghép → trả lời nó đang xếp hàng (trước mọi cổng khác); task đã accepted → "nothing to accept". Khi một lần kiểm ghép đang chạy, `slp_accept` task khác vào hàng đợi và trả lời ngay, không chờ khoá hàng chục phút. Còn lại: task đi sau → `merge_queued`, plugin kiểm rồi mới merge; task không đi sau → merge ngay (đường nhanh). Tất cả dưới một khoá mỗi feature.
+- `slp_plan` trả lịch song song (§6.3, §6.10).
 
 **`slp_survey` (rev 5.18, Lead, §6.1).** Mỗi lần gọi là một version mới của doc `survey`. `where` là đường dẫn tính từ gốc repo. Trường:
 - `capability` (bắt buộc): yêu cầu ở mức năng lực, không tên vendor ("read a file from a connector", không phải "read a OneDrive file").
@@ -1254,6 +1297,7 @@ Mục đích: bắt sớm agent quay vòng / overthink và đi sai hướng — 
    - với Peer-impl: số lần verify fail, file chưa commit và lần đổi cuối (mtime mới nhất), `git diff --shortstat` so với BASE;
    - `watch.packToolCalls` (mặc định 10) tool call gần nhất: tên, tham số rút gọn ≤ 80 ký tự, exit code hoặc lỗi;
    - lặp lại trong 60 item timeline gần nhất: lệnh giống nhau chạy ≥ 3 lần, file bị đọc ≥ 4 lần.
+   - Rev 5.27: mục `## Parallel work` (chỉ khi có hơn một task chạy hay hàng đợi không rỗng): task đang chạy, hàng đợi ghép và bước của nó, task quay lại sau một lần kiểm, đè touch set còn mở.
    - dòng tool call ghi "N of M", để Supervisor biết gói đã cắt (rev 5.8);
    - cuối gói: "Waiting for the Lead's decision" (task `reported` mà Lead chưa accept/release, kèm số phút) và "Your open items" (verdict `watch`/`intervene` mới nhất của mỗi agent chưa được đóng) (rev 5.8).
    - Rev 5.24: dòng cuối gói kiểm không còn bảo Supervisor báo anh một dòng khi mọi agent ổn; nó bảo: không nói gì với anh ở tick này trừ khi tick đổi điều gì đó cho anh.
@@ -1334,7 +1378,7 @@ Rev 5.17: provider `slp-qa` không bắt buộc. Thiếu nó thì Supervisor, Le
   "limits": {
     "resumeMaxAttempts": 6, "challengeAnswerMinutes": 30,
     "noReportNudges": 1, "verifyTimeoutSeconds": 900,
-    "humanReminderMinutes": 30, "maxWriters": 2, "qaRounds": 2
+    "humanReminderMinutes": 30, "maxWriters": 2, "peersPerFeature": 2, "qaRounds": 2
   },
   "models": {
     "allowed": ["claude-sonnet-5-5", "claude-opus-5-5"]
@@ -1349,6 +1393,7 @@ Rev 5.17: provider `slp-qa` không bắt buộc. Thiếu nó thì Supervisor, Le
 
 - `watch.intervalMinutes`: khoảng giữa hai lần kiểm (§7.7); anh đặt 10 nếu muốn dày hơn.
 - `limits.maxWriters` (rev 5.11, trước là `projects.<name>.maxWriters`): số writer chạy cùng lúc tối đa trong một project; giá trị chung cho mọi project. Rev 5.21: tính trong một repo, gồm cả Peer của feature có repo nhà khác (§6.9).
+- `limits.peersPerFeature` (rev 5.27): số nguyên ≥ 1, mặc định 2; số Peer-impl chạy cùng lúc trong một feature (task `assigned`, hay `reported` mà chưa vào hàng đợi ghép). Đặt 1 thì chạy như trước rev 5.27. `limits.maxWriters` vẫn 2; nâng nó là quyết định của anh khi biết tải máy.
 - `~/.slp/projects.json` (rev 5.11): plugin ghi, anh không cần sửa. Mỗi mục là tên project → `repo` (realpath của checkout chính). Xoá một mục là bỏ nhận repo đó; state cũ trong `~/.slp/<project>/` vẫn còn.
 - Base branch và lệnh kiểm không còn nằm trong config: base branch plugin tự tìm cho từng feature (§7.4), lệnh kiểm nằm trong spec (§6.2).
 
@@ -1897,6 +1942,21 @@ Kiểm live (controller qua paseo CLI; repo dùng một lần dưới `$HOME`, k
 - anh không bị hỏi về gap, concerns hay mechanism.
 - Đo lại ở feature thật kế tiếp: số gap mỗi khảo sát so với trước rev 5.26; số gap theo từng trạng thái; số task fail review ở vùng một gap `accepted`; số vòng review mỗi task so với trước rev 5.23.
 
+### 11.14 Kiểm thử rev 5.27
+
+Unit test:
+- `plugin/test/parallel.test.ts`: suy ra lịch (`dependsOn` bắc cầu; mục thư mục đè file bên dưới; hai file bằng nhau đè; `contract:` bỏ qua; báo hub file); `slp_spawn` cho tới `peersPerFeature`, từ chối khi đè touch set hay file đã đổi của task đang chạy, task trong hàng đợi không tính trần, `peersPerFeature: 1` như trước, task nhận lại việc Peer mất bỏ qua trần và kiểm đè; phát hiện đè (đã commit và chưa commit, một báo mỗi cặp (task, file), Lead và hai Peer đều được báo, git config không an toàn bị bỏ qua); hàng đợi (đường nhanh, task đi sau vào hàng đợi và trả lời ngay, một bước mỗi lần, `slp_accept` task đang xếp hàng, task đã accepted, accept khi đang kiểm ghép vào hàng đợi không chờ khoá, conflict và đỏ về Peer kèm tóm tắt task đã merge, xanh merge `--no-ff`, lệnh kiểm bỏ trùng và không chạy full suite, `stopped`, `lost`, commit merge loại file nhạy cảm, khoảng review có phạm vi, thông báo merge); slot (nhỏ nhất còn trống mỗi repo xuyên feature, giữ qua hàng đợi, task nhận lại việc giữ slot, 0 cho lần chạy phía Lead, có trong môi trường Peer, reviewer, setup, verify và kiểm ghép); phục hồi (khởi động lại giữa lần kiểm có và không có `MERGE_HEAD`, Peer mất khi đang xếp hàng, feature halted).
+- Test thêm ở các Task 1, 2, 6, 9, 10 và 11 của plan rev 5.27 (`docs/superpowers/plans/2026-12-13-slp-rev527-parallel-peers.md`): `limits.peersPerFeature`, `RunFn` env và `SLP_SLOT`; kind event và trạng thái task cho slot và hàng đợi; report giải merge chỉ ghi phần Peer đổi; review sau khi sửa merge chỉ xét phần Peer đổi; gói kiểm `## Parallel work`; prompt Lead, Peer và Supervisor.
+
+Kiểm live (Task 13; controller qua paseo CLI; clone grasp dưới `$HOME`, không dùng `/tmp`): một feature có plan với ít nhất hai task độc lập, touch set cấp file. Đạt khi:
+- hai Peer-impl chạy cùng lúc;
+- ít nhất một task đi qua hàng đợi;
+- head của feature chưa lần nào đỏ;
+- full suite ở ship qua;
+- thời gian build thực (`cycles.py`) thấp hơn tổng nối tiếp của cùng plan.
+
+Huskit (Postgres thật, `SLP_SLOT`) là lần kiểm sau.
+
 ## 12. Paseo: đã kiểm và giả định
 
 Đã kiểm qua docs, CLI help, source (v0.10.3, v0.12.0) và probe live trên 0.12.0:
@@ -2010,5 +2070,10 @@ Còn giả định: xem cuối §11.1 và §11.5.
 - **Can thiệp nhầm:** Supervisor steer một agent đang làm đúng (ví dụ đang chạy test dài). Giảm bằng: gói ghi rõ trạng thái và lệnh đang chạy; Peer luôn được chỉnh qua Lead, Lead được quyền bỏ qua nhận xét của Supervisor.
 - **Không ai nhìn toàn project:** mỗi Supervisor chỉ lo feature của mình; chỗ chạm nhau mà luật contract không bắt chỉ lộ ra khi một Supervisor đọc digest feature khác lúc duyệt plan, hoặc lúc merge main.
 - **Sự kiện tiền đề sai hiếm:** pilot có thể không gặp challenge mức spec nào; khi đó chỉ đo được phần vận hành.
+- **Song song trong feature (rev 5.27):**
+  - Touch set thô khiến phần lớn task nối tiếp, lợi ích nhỏ cho tới khi Lead viết touch set cấp file; lịch trong `slp_plan` làm điều này lộ ra.
+  - Review có phạm vi có thể bỏ sót vấn đề merge làm lộ ngoài các dòng đã đổi; lưới đỡ là verify của lần kiểm ghép và full suite lúc ship. Conflict ngữ nghĩa ngoài verify của cả hai task chỉ lộ ở ship, như hôm nay.
+  - Hai Peer song song trong repo mà test dùng chung database hay cổng sẽ va nhau cho tới khi repo dùng `SLP_SLOT` (giả thuyết cho huskit, chưa chạy).
+  - Hàng đợi ghép là một máy trạng thái mới trong plugin, chỗ dễ có lỗi nhất; unit test và lần kiểm live nhắm vào nó trước.
 - **Paseo thay đổi nhanh** (0.x): hook, tool, format có thể đổi; plugin khai `requirements.paseo` chặt.
 - **Bật plugin là chạy code không sandbox trên daemon** — cần anh đồng ý riêng ở bước triển khai.

@@ -13,6 +13,7 @@ Contents:
 - [Design step](#design-step-rev-525)
 - [Final review](#final-review-rev-519)
 - [QA](#qa-rev-517)
+- [Parallel Peers](#parallel-peers-rev-527)
 - [Supervisor host work](#supervisor-host-work)
 - [Trust model and security](#trust-model-and-security-rev-517)
 - [Paseo 0.14 and later](#paseo-014-and-later)
@@ -71,6 +72,7 @@ All keys are optional; defaults are in [`plugin/server/config.ts`](../plugin/ser
 | `limits.humanReminderMinutes` | `30` | When the Supervisor reminds you of a decision still waiting on you (and, on Paseo 0.18 or later, when you get the second notification) |
 | `limits.verifyTimeoutSeconds` | `900` | Longest a single verify run may take |
 | `limits.maxWriters` | `2` | Peer-impls running at once in one project |
+| `limits.peersPerFeature` | `2` | Peer-impls running at once in one feature (rev 5.27). `1` runs one task at a time, as before |
 | `limits.qaRounds` | `2` | QA rounds in a row that still find a `fail` before the Supervisor asks you: fix more, or ship with those points |
 | `limits.shipWaitSeconds` | `40` | Longest `slp_ship_package` waits for the full suites before it answers "still running"; the run goes on and the Supervisor is told when it ends |
 | `models.allowed` | `[]` (any) | Models a plan may assign to a task |
@@ -159,6 +161,14 @@ Before you see the ship package, a QA agent runs the feature the way its user wo
 - The evidence lands in `~/.slp/<project>/features/<slug>/qa/<n>/`.
 - `flags.qa: false` turns the step off; the `## Examples` table is still required.
 - QA needs the `slp-qa` provider in `~/.paseo/config.json` (the README's install script adds it). Without it the other roles start as before, but `slp_qa` refuses and names this entry, and with `flags.qa` on a feature cannot ship. A QA agent profile is optional while `slp-qa` extends `claude`: without one, QA runs `claude-opus-5-5` with thinking `high`. If you point `slp-qa` at `codex`, add a QA profile with a model.
+
+## Parallel Peers (rev 5.27)
+
+- Tasks run at the same time when neither depends on the other and their touch sets do not overlap, up to `limits.peersPerFeature` per feature (and `limits.maxWriters` per repo). `slp_plan` shows the schedule it derives; touch sets that name whole directories or share hub files (copy files, registries) make tasks run one after the other.
+- While Peers run, the plugin checks every two minutes and at each report whether one edits a file another running task touches. It tells the Lead and both Peers once; it stops nobody.
+- A task accepted after another task merged into the feature branch goes through a merge queue: `slp_accept` answers at once that the task is queued (or merges at once when the feature head is already inside the task's commit). The plugin merges the branch into the task's worktree, runs the task's verify and the merged tasks' verifies there (never the full suite), and merges only when they pass. A conflict or a failure goes back to the task's Peer, who fixes it in the worktree, runs verify and reports; the plugin makes the commits. The next review covers only what the Peer changed.
+- Each running task holds a slot number, passed as `SLP_SLOT` to its Peer, its reviewer and its verify runs (0 for the Lead's runs, the final review and QA). A repo whose tests share a database or ports can use it to pick its own, for example `test_$SLP_SLOT`. A takeover Peer keeps the slot of the task it takes over.
+- The Supervisor's status pack gains a "Parallel work" section: running tasks, the merge queue, tasks sent back after a check, and open overlaps.
 
 ## Supervisor host work
 

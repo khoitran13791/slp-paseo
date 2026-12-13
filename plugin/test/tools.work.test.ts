@@ -169,6 +169,18 @@ describe("slp_spawn", () => {
     expect(String(again.prompt)).toContain("the previous Lead stopped");
     expect(String(again.prompt)).toContain("# cache — phase: executing");
   });
+  it("restarts a Lead whose workspace the human archived in a new workspace on its old worktree (read-vi-images 2026-12-12)", async () => {
+    const r = await withLeadAndPlan();
+    await r.paseo.workspaces.ref(r.lead.workspaceId!).archive();
+    r.ctx.identities.retire(r.lead.tokenHash);
+    expect((await r.call(r.sup, "slp_spawn", { role: "lead", prompt: "continue with T1" })).isError).toBeFalsy();
+    const again = r.paseo.created.at(-1)!;
+    const ws = r.paseo.createdWorkspaces.at(-1)!;
+    expect(ws).toMatchObject({ source: { kind: "directory", path: r.lead.worktree }, title: "[Lead] cache" });
+    expect(again).toMatchObject({ cwd: r.lead.worktree, workspaceId: ws.id });
+    expect(r.ctx.identities.byAgent(again.id)).toMatchObject({ worktree: r.lead.worktree, branch: "feat/cache", workspaceId: ws.id });
+    expect(String(again.prompt)).toContain("the previous Lead stopped");
+  });
   it("spawns one Peer-impl at a time in its own worktree off the feature branch, with the profile model and a brief", async () => {
     const r = await withLeadAndPlan();
     const res = await r.call(r.lead, "slp_spawn", { role: "peer-impl", task: "T1", prompt: "Keep it tiny." });
@@ -205,6 +217,30 @@ describe("slp_spawn", () => {
     expect(existsSync(join(peer.worktree!, "half.ts"))).toBe(true);
     const assigns = r.events().filter((e) => e.kind === "assign" && e.data.task === "T1");
     expect(assigns.at(-1)!.data).toMatchObject({ takeover: true, worktree: peer.worktree, base: assigns[0]!.data.base, attempt: 1 });
+  });
+  it("lets a new Peer take over in a new background workspace on the old worktree when the human archived the old one", async () => {
+    const r = await withLeadAndPlan();
+    await r.call(r.lead, "slp_spawn", { role: "peer-impl", task: "T1", prompt: "x" });
+    const peer = r.ctx.identities.byAgent(r.paseo.created[1]!.id)!;
+    writeFileSync(join(peer.worktree!, "half.ts"), "wip");
+    await r.paseo.workspaces.ref(peer.workspaceId!).archive();
+    r.ctx.identities.retire(peer.tokenHash);
+    expect((await r.call(r.lead, "slp_spawn", { role: "peer-impl", task: "T1", prompt: "continue" })).text).toMatch(/took over T1/);
+    const ws = r.paseo.createdWorkspaces.at(-1)!;
+    expect(ws).toMatchObject({ source: { kind: "directory", path: peer.worktree }, background: true });
+    expect(r.paseo.created.at(-1)).toMatchObject({ cwd: peer.worktree, workspaceId: ws.id });
+    expect(existsSync(join(peer.worktree!, "half.ts"))).toBe(true);
+  });
+  it("opens no workspace when the archived workspace's worktree is gone too", async () => {
+    const r = await withLeadAndPlan();
+    await r.call(r.lead, "slp_spawn", { role: "peer-impl", task: "T1", prompt: "x" });
+    const peer = r.ctx.identities.byAgent(r.paseo.created[1]!.id)!;
+    await r.paseo.workspaces.ref(peer.workspaceId!).archive();
+    r.ctx.identities.retire(peer.tokenHash);
+    rmSync(peer.worktree!, { recursive: true, force: true });
+    const before = r.paseo.createdWorkspaces.length;
+    expect(await r.call(r.lead, "slp_spawn", { role: "peer-impl", task: "T1", prompt: "continue" })).toMatchObject({ isError: true, text: expect.stringMatching(/not a registered repo or one of its worktrees/) });
+    expect(r.paseo.createdWorkspaces).toHaveLength(before);
   });
   it("refuses spawn and merge_main once the feature is halted", async () => {
     const r = await withLeadAndPlan();

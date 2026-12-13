@@ -222,6 +222,14 @@ export async function createAgent(ctx: Ctx, role: Role, o: { project: string; fe
   }
   let made: { path: string; branch: string } | null = null;
   let agent: { id: string; workspaceId?: string | null };
+  const inNewWorkspace = async (path: string) => {
+    const projectId = await projectIdOf(ctx, repo);
+    if (!projectId) ctx.log(`no Paseo project for ${repo}; ${o.title} gets a project of its own`);
+    const background = role === "peer-impl" || role === "peer-review" || role === "qa";
+    const ws = await ctx.paseo().workspaces.create({ source: { kind: "directory", path, ...(projectId ? { projectId } : {}) }, title: o.title, ...(background ? { background: true } : {}) });
+    const a = await ws.agents.create(opts);
+    return { id: a.id, workspaceId: a.workspaceId ?? ws.id };
+  };
   try {
     if (p.kind === "worktree") {
       // An explicit workspace wins over `parent` for placement (create-agent/intent.ts resolvePlacement), and `parent` still nests the agent.
@@ -234,14 +242,19 @@ export async function createAgent(ctx: Ctx, role: Role, o: { project: string; fe
         if (problem) throw new ToolError(problem);
       }
       o.beforeStart?.(); // worktree placements only: once the worktree is ready, before the agent exists (slp_qa records its run here, spec §6.8)
-      const projectId = await projectIdOf(ctx, repo);
-      if (!projectId) ctx.log(`no Paseo project for ${repo}; ${o.title} gets a project of its own`);
-      const background = role === "peer-impl" || role === "peer-review" || role === "qa";
-      const ws = await ctx.paseo().workspaces.create({ source: { kind: "directory", path, ...(projectId ? { projectId } : {}) }, title: o.title, ...(background ? { background: true } : {}) });
-      const a = await ws.agents.create(opts);
-      agent = { id: a.id, workspaceId: a.workspaceId ?? ws.id };
+      agent = await inNewWorkspace(path);
+    } else if (p.kind === "workspace") {
+      try {
+        agent = await ctx.paseo().workspaces.ref(p.workspaceId).agents.create(opts);
+      } catch (error) {
+        // The human archived the workspace and Paseo cannot unarchive one (read-vi-images 2026-12-12); the client throws this before
+        // the daemon creates anything, so the agent goes into a new workspace on the same worktree, which the git check above proved is there.
+        if (!p.worktree || !String(error instanceof Error ? error.message : error).includes("has no available directory")) throw error;
+        ctx.log(`workspace ${p.workspaceId} is archived; ${o.title} opens a new one on ${p.worktree}`);
+        agent = await inNewWorkspace(p.worktree);
+      }
     } else {
-      agent = p.kind === "workspace" ? await ctx.paseo().workspaces.ref(p.workspaceId).agents.create(opts) : await ctx.paseo().agents.create({ ...opts, cwd: p.cwd });
+      agent = await ctx.paseo().agents.create({ ...opts, cwd: p.cwd });
     }
   } catch (error) {
     ctx.identities.retire(minted.tokenHash);

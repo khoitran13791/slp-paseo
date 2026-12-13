@@ -105,7 +105,12 @@ export class FakePaseo implements PaseoLike {
   };
   workspaces = {
     ref: (wsId: string) => ({
-      agents: { create: async (o: CreateOptions) => { if (this.failWorkspaceAgentCreate > 0) { this.failWorkspaceAgentCreate--; throw new Error("agent create failed"); } return this.register(o, this.cwdOfWorkspace.get(wsId)!, wsId); } },
+      agents: { create: async (o: CreateOptions) => {
+        if (this.failWorkspaceAgentCreate > 0) { this.failWorkspaceAgentCreate--; throw new Error("agent create failed"); }
+        // @getpaseo/client WorkspaceRef.agents.create throws this, before asking the daemon, for a workspace with no directory (archived).
+        if (this.archivedWorkspaces.includes(wsId)) throw new Error(`Workspace ${wsId} has no available directory`);
+        return this.register(o, this.cwdOfWorkspace.get(wsId)!, wsId);
+      } },
       archive: async () => { this.archivedWorkspaces.push(wsId); return {}; },
     }),
     create: async (o: { source: { kind: "directory"; path: string; projectId?: string }; title?: string; background?: boolean }) => {

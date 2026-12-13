@@ -1204,7 +1204,7 @@ Mọi cạnh khác chiều (Lead → Supervisor, Peer → Lead, QA → Superviso
 - Rev 5.9: trên sidebar, feature hiện một dòng `[Lead] <slug>` dưới project của repo. Peer và reviewer chạy nền.
   - Chưa kiểm: chip "subagents" của Lead có còn mở được Peer chạy nền không. Kiểm ở lượt smoke lại.
   - Nếu không mở được, đường mở Peer là view trace (§3, spec riêng) hoặc `paseo agent open <id>`.
-- Mỗi worktree một workspace. T21 thấy 3 workspace `[Lead] slugify` trùng một worktree, có lẽ do `agent reload` (chưa kiểm). Plugin dùng lại workspace đã ghi trong identity, không tạo thêm.
+- Mỗi worktree một workspace. T21 thấy 3 workspace `[Lead] slugify` trùng một worktree, có lẽ do `agent reload` (chưa kiểm). Plugin dùng lại workspace đã ghi trong identity, không tạo thêm. Ngoại lệ: anh đã archive workspace đó (Paseo không có lệnh gỡ archive, client báo `has no available directory`) thì Lead tạo lại hay Peer tiếp quản được mở trong một workspace mới trên đúng worktree cũ, và identity ghi workspace mới (read-vi-images 2026-12-12).
 
 - Rev 5.24: system prompt và danh sách tool được duyệt sẵn của một agent cố định từ lúc tạo. Supervisor chạy từ trước khi reload plugin vẫn theo prompt cũ (hỏi anh mọi bản spec và mọi challenge mức spec, kết mọi tin bằng "Việc của m", báo mỗi tick), và gọi `slp_approve_spec` thì Paseo hỏi quyền anh vì tool chưa nằm trong danh sách duyệt sẵn; trong khi đó plugin đã thôi noti ngay cho bản spec sau. Vì vậy chỉ reload khi không feature nào đang chạy, hoặc ngay sau reload cho Supervisor (và Lead) của từng feature đang chạy gọi `slp_checkpoint` để giao vai cho agent mới, agent này nhận prompt và danh sách tool mới.
 

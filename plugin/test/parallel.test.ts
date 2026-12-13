@@ -323,6 +323,8 @@ describe("the merge queue's failure paths (rev 5.27)", () => {
     await r.call(peerOf(r, "T2"), "slp_report", { status: "done", message: "resolve", report: "kept both" });
     await processReportFor(r.ctx, peerOf(r, "T2"));
     expect(r.events().filter((e) => e.kind === "commit" && e.data.task === "T2").at(-1)!.data).toMatchObject({ merge: true, files: ["README.md"] });
+    expect((await r.call(r.lead, "slp_spawn", { role: "peer-review", task: "T2", prompt: "review" })).isError).toBeFalsy();
+    expect(String(r.paseo.created.at(-1)!.prompt)).toContain("git show --remerge-diff");
     await reviewPass(r, "T2");
     expect((await r.call(r.lead, "slp_accept", { task: "T2" })).text).toMatch(/its last merge check failed/); // mergePending: checked again
     await runMergeQueue(r.ctx, "demo", "cache");

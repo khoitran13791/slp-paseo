@@ -256,6 +256,17 @@ describe("rev 5.20: reviews block critical and high only, and the fourth review 
     expect(b).toContain("Outside that, report a finding only if it is critical.");
     expect(peerReviewPrompt("f", "T3", "eeeeeee1")).toContain('unless the brief has a "## Scope" section: then keep to it');
   });
+  it("scopes a review after a merge fix to the resolution and what followed it (rev 5.27)", () => {
+    const task = { id: "T2", title: "b", dependsOn: [], verifies: [], touchSet: ["b.ts"], verify: "true" } as unknown as TaskState;
+    const merged = reviewBrief("cache", task, "c2", "go", [], [], [], "m1");
+    expect(merged).toContain("## Scope (after merging the feature branch)");
+    expect(merged).toContain("git show --remerge-diff m1");
+    expect(merged).toContain("git diff m1..c2");
+    const same = reviewBrief("cache", task, "m1", "go", [], [], [], "m1");
+    expect(same).toContain("git show --remerge-diff m1");
+    expect(same).not.toContain("git diff m1..m1");
+    expect(reviewBrief("cache", task, "c2", "go")).not.toContain("after merging");
+  });
   it("the Lead decides medium and low findings, and decides each blocking one after a third failed review", () => {
     const lead = leadPrompt("f");
     expect(lead).toContain("Medium and low findings are yours to decide: fix now, note as follow-up work, or drop");

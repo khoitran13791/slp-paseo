@@ -35,7 +35,7 @@ const agreedFixesSection = (lines: readonly string[]): string => lines.length ? 
 /** Blocking findings of an earlier failed review of the same task, on an older commit. */
 export interface EarlierReview { commit: string; findings: Array<{ file?: string; line?: number; issue?: string }> }
 
-export function reviewBrief(feature: string, task: TaskState, commit: string, leadBrief: string, earlier: readonly EarlierReview[] = [], settled: readonly string[] = [], agreedFixes: readonly string[] = []): string {
+export function reviewBrief(feature: string, task: TaskState, commit: string, leadBrief: string, earlier: readonly EarlierReview[] = [], settled: readonly string[] = [], agreedFixes: readonly string[] = [], mergeCommit: string | null = null): string {
   const listed = earlier.flatMap((r) => r.findings.map((f) => `- ${r.commit.slice(0, 7)} ${f.file ?? "?"}${f.line ? `:${f.line}` : ""}: ${f.issue ?? ""}`.trimEnd()));
   const earlierSection = listed.length ? `\n## Earlier reviews of this task (blocking findings, oldest first)\n${listed.slice(0, 20).join("\n")}${listed.length > 20 ? `\n- +${listed.length - 20} more` : ""}\n` : "";
   // Rev 5.23: what the Lead and the Supervisor agreed to leave, so a later review does not open it again.
@@ -43,6 +43,8 @@ export function reviewBrief(feature: string, task: TaskState, commit: string, le
   // Rev 5.20: from the fourth review of a task, the reviewer checks what is still open and what the last fix changed, not the whole change again.
   const last = earlier.at(-1)?.commit;
   const scopeSection = earlier.length >= SCOPED_AFTER_FAILS && last ? `\n## Scope (review ${earlier.length + 1} of this task)\nThis task failed ${earlier.length} reviews. Check only the earlier blocking findings above that are still open, and the code changed since the last failed review: git diff ${last}..${commit}. Outside that, report a finding only if it is critical.\n` : "";
+  // Rev 5.27 (spec Part 3): after a merge of the feature branch, the reviewer checks what the Peer did: the resolution and any fix after it.
+  const mergeSection = mergeCommit ? `\n## Scope (after merging the feature branch)\nThe plugin merged the feature branch into this task after it was reviewed. Review only what the Peer changed since: the conflict resolution (git show --remerge-diff ${mergeCommit})${mergeCommit !== commit ? ` and the commits after the merge (git diff ${mergeCommit}..${commit})` : ""}. The code the merge brought in was reviewed with its own task. Outside that, report a finding only if it is critical.\n` : "";
   return `[SLP] Review commit ${commit} for task ${task.id}: ${task.title}
 Feature: ${feature}
 
@@ -53,7 +55,7 @@ ${task.outcome ? `\n## Outcome\n${task.outcome}\n` : ""}${task.mechanism ? `\n##
 ${task.touchSet.map((t) => `- ${t}`).join("\n") || "- not specified"}
 
 ## Verify command
-${task.verify}${earlierSection}${settledSection}${agreedFixesSection(agreedFixes)}${scopeSection}`;
+${task.verify}${earlierSection}${settledSection}${agreedFixesSection(agreedFixes)}${scopeSection}${mergeSection}`;
 }
 
 /** Rev 5.19 (spec §6.7): the reviewer of the whole feature, once every task is accepted, on the slp-peer-review profile. */

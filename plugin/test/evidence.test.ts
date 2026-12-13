@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { parseSlpConfig } from "../server/config";
 import { OwnCommitsError, processChallengeEvidence, processReport, runSetup, verifyFeature } from "../server/evidence";
-import { commitAll, headOf, trustRepo } from "../server/git";
+import { commitAll, headOf, startMerge, trustRepo } from "../server/git";
 import { runSandboxed } from "../server/sandbox";
 import type { TaskState } from "../server/store/derive";
 import { EventStore } from "../server/store/events";
@@ -270,6 +270,26 @@ describe("processReport", () => {
       expect(await processReport(deps, { ...task, lastCommit: c1 }, again)).toMatchObject({ outcome: "committed", commit: headOf(repo), flags: { outsideTouchSet: dirty ? ["b.ts", "c.ts"] : ["b.ts"] } });
       expect(store.all().filter((e) => e.kind === "commit")[1]!.data.files).toEqual(dirty ? ["b.ts", "c.ts"] : ["b.ts"]);
     }
+  });
+  it("a report during a merge records the merge commit with only the resolved files (rev 5.27)", async () => {
+    const repo = initRepo(); trustRepo(repo);
+    sh(repo, "git", ["checkout", "-qb", "feat"]); writeFileSync(join(repo, "shared.txt"), "feat\n"); writeFileSync(join(repo, "sib.ts"), "s\n");
+    sh(repo, "git", ["add", "."]); sh(repo, "git", ["commit", "-qm", "sibling"]);
+    sh(repo, "git", ["checkout", "-q", "main"]); sh(repo, "git", ["checkout", "-qb", "task"]); writeFileSync(join(repo, "shared.txt"), "task\n");
+    sh(repo, "git", ["add", "."]); sh(repo, "git", ["commit", "-qm", "task"]);
+    const base = sh(repo, "git", ["rev-parse", "main"]); const tip = sh(repo, "git", ["rev-parse", "HEAD"]);
+    expect(startMerge(repo, "feat")).toEqual(["shared.txt"]); // conflict in shared.txt; sib.ts comes in clean
+    writeFileSync(join(repo, "shared.txt"), "both\n");
+    const store = new EventStore(join(tmpDir(), "events.jsonl"));
+    const deps = { store, config: parseSlpConfig({ sandbox: { runner: FAKE_RUNNER } }), run: runSandboxed, now: () => new Date() };
+    const task = { id: "T2", title: "t", dependsOn: [], verifies: [], touchSet: ["b.ts"], verify: "true", status: "assigned", closure: [], agentId: "p", worktree: repo, branch: "task", base, attempt: 1, lastCommit: tip, evidenceOk: false, reviewOk: false, reviewFails: [], reopened: false, acceptedAtSeq: null, slot: 1, queued: false, mergeCommit: null, mergePending: true } as TaskState;
+    const report = store.append({ feature: "f", kind: "report", by_role: "peer-impl", by_agent: "p", data: { task: "T2", status: "done", message: "resolve" } });
+    const out = await processReport(deps, task, report);
+    expect(out).toMatchObject({ outcome: "committed", evidenceOk: true });
+    const commit = store.all().find((e) => e.kind === "commit")!;
+    expect(commit.data).toMatchObject({ merge: true, files: ["shared.txt"] });
+    expect((commit.data.flags as { outsideTouchSet: string[] }).outsideTouchSet).toEqual(["shared.txt"]);
+    expect(sh(repo, "git", ["rev-list", "--parents", "-n1", "HEAD"]).split(" ")).toHaveLength(3);
   });
 });
 

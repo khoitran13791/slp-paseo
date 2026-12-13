@@ -96,6 +96,8 @@ export async function processReport(deps: PipelineDeps, task: TaskState, report:
   const drivers = unsafeGitDrivers(worktree); // `git status` would already run them
   if (drivers.length) return reject(`the repo's git config runs commands on add/status (${drivers.join("; ")}); the plugin will not commit until a human removes them`);
   const files = changedFiles(worktree);
+  // Rev 5.27: the plugin left a merge of the feature branch for the Peer to resolve; what it brings in is not the Peer's work.
+  const merging = git(worktree, ["rev-parse", "-q", "--verify", "MERGE_HEAD"], true).code === 0;
   const hookDir = hooksDir(worktree);
   const nested = new Set(nestedRepos(worktree)); const isNested = (f: string) => nested.has(f.replace(/\/$/, ""));
   const excludedSensitive = files.filter(isSensitivePath);
@@ -150,17 +152,20 @@ export async function processReport(deps: PipelineDeps, task: TaskState, report:
     const excluded = [...excludedSensitive, ...excludedProtected];
     return reject(excluded.length ? `only sensitive or protected files changed: ${excluded.join(", ")}` : "no changes in worktree");
   } else {
-    if (kept.length > deps.config.limits.maxCommitFiles) return reject(`${kept.length} files changed (limit ${deps.config.limits.maxCommitFiles}); check .gitignore`);
+    if (!merging && kept.length > deps.config.limits.maxCommitFiles) return reject(`${kept.length} files changed (limit ${deps.config.limits.maxCommitFiles}); check .gitignore`);
     try {
       hash = commitAll(worktree, { message: `${task.id}: ${String(report.data.message ?? "update")}`, trailers: { "SLP-Task": task.id, "SLP-Agent": String(report.by_agent) }, exclude: [...excludedSensitive, ...excludedProtected] });
     } catch (error) {
       if (error instanceof NoChangesError) return reject("no changes in worktree");
       throw error;
     }
-    committed = [...new Set([...own, ...kept])];
+    // A merge records only the files its commit changes against both parents: the Peer's resolutions, not the files merged in clean.
+    committed = merging
+      ? [...new Set(git(worktree, ["log", "-1", "--cc", "--name-only", "--format=", hash]).stdout.split("\n").filter(Boolean))]
+      : [...new Set([...own, ...kept])];
   }
   const flags: CommitFlags = { outsideTouchSet: deps.config.flags.touchSetGuard ? filesOutside(committed, task.touchSet) : [], excludedSensitive, excludedProtected };
-  deps.store.append({ feature: report.feature, kind: "commit", by_role: "plugin", by_agent: null, data: { task: task.id, hash, base: task.base, files: [...committed].sort(), flags, reportSeq: report.seq, ...(recovered ? { recovered: true } : {}) } }, deps.now());
+  deps.store.append({ feature: report.feature, kind: "commit", by_role: "plugin", by_agent: null, data: { task: task.id, hash, base: task.base, files: [...committed].sort(), flags, reportSeq: report.seq, ...(recovered ? { recovered: true } : {}), ...(merging ? { merge: true } : {}) } }, deps.now());
   return verifyTask(deps, report.feature, worktree, task, hash, flags, recovered);
 }
 

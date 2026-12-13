@@ -17,6 +17,14 @@ export interface TaskState extends PlanTask {
   reviewFails: Array<{ agentId: string; blocking: number }>;
   /** Status of the latest report; a new assign makes the task "assigned", and the next report overwrites this. */
   reportStatus?: "done" | "done_with_concerns" | "blocked";
+  /** Rev 5.27: the SLP_SLOT this task holds from spawn until accepted, released or dropped (null before rev 5.27). */
+  slot: number | null;
+  /** Rev 5.27: in the merge queue (merge_queued, no merge_check, release or assign since). */
+  queued: boolean;
+  /** Rev 5.27: the latest commit of this task that merged the feature branch in (plugin merge, or the Peer's conflict resolution). */
+  mergeCommit: string | null;
+  /** Rev 5.27: the last merge check failed (conflict or red); the next accept checks again even if the task is not behind. */
+  mergePending: boolean;
 }
 export interface ChallengeState { id: string; target: string; level: "plan" | "spec"; byRole: string; byAgent: string | null; open: boolean; seq: number; ts: string; outcome: "accepted" | "rejected" | null }
 export interface DocState { version: number; sha256: string; path: string; seq: number; ts: string; approved: boolean; verify?: string[]; setup?: string; examples?: string[]; request?: string; goal?: string; repos?: SpecRepo[] }
@@ -76,7 +84,7 @@ export interface FeatureState {
   designSkipped: string | null;
 }
 
-const TASK_KINDS = new Set(["assign", "report", "commit", "evidence", "review", "release", "ops"]);
+const TASK_KINDS = new Set(["assign", "report", "commit", "evidence", "review", "release", "ops", "merge_queued", "merge_check"]);
 
 /** What a task promises; accepted work goes stale when a later plan changes it, and evidence counts only for the definition it ran under. */
 export const taskDef = (t: PlanTask) => ({ verify: t.verify, touchSet: [...t.touchSet].sort(), dependsOn: [...t.dependsOn].sort(), verifies: [...t.verifies].sort(), ...(t.repo ? { repo: t.repo } : {}) });
@@ -270,7 +278,7 @@ export function deriveFeature(slug: string, events: readonly SlpEvent[]): Featur
   const openSpecTargets = new Set([...st.challenges.values()].filter((c) => c.open && c.level === "spec").map((c) => c.target));
 
   for (const pt of planTasks) {
-    const ts: TaskState = { ...pt, status: "pending", closure: closureOf(pt.id), agentId: null, worktree: null, branch: null, base: null, attempt: 0, lastCommit: null, evidenceOk: false, reviewOk: false, reviewFails: [], reopened: false, acceptedAtSeq: null };
+    const ts: TaskState = { ...pt, status: "pending", closure: closureOf(pt.id), agentId: null, worktree: null, branch: null, base: null, attempt: 0, lastCommit: null, evidenceOk: false, reviewOk: false, reviewFails: [], reopened: false, acceptedAtSeq: null, slot: null, queued: false, mergeCommit: null, mergePending: false };
     let wasAccepted = false;
     let acceptedDef: string | null = null;
     const reviews = new Map<string, { commit: string; ok: boolean; blocking: number }>(); // by reviewer; counted only after the turn-end check
@@ -285,14 +293,16 @@ export function deriveFeature(slug: string, events: readonly SlpEvent[]): Featur
       if (e.kind === "ruling" && ts.lastCommit && ((e.data.dismiss_review as string[] | undefined) ?? []).includes(pt.id)) { dismissedAt = e.seq; if (checked.size) settle(); continue; }
       if (!TASK_KINDS.has(e.kind) || e.data.task !== pt.id) continue;
       if (e.kind === "assign") {
-        if (e.data.takeover === true) { ts.agentId = str(e.data.agentId); continue; } // a new Peer owns it; the delivery (commit, evidence, review) stays
+        if (e.data.takeover === true) { ts.agentId = str(e.data.agentId); if (typeof e.data.slot === "number") ts.slot = e.data.slot; continue; } // a new Peer owns it; the delivery (commit, evidence, review) stays
         if (wasAccepted) ts.reopened = true;
-        Object.assign(ts, { status: "assigned", agentId: str(e.data.agentId), worktree: str(e.data.worktree), branch: str(e.data.branch), base: str(e.data.base), attempt: Number(e.data.attempt ?? ts.attempt + 1), lastCommit: null, evidenceOk: false, reviewOk: false, reviewFails: [], acceptedAtSeq: null });
+        Object.assign(ts, { status: "assigned", agentId: str(e.data.agentId), worktree: str(e.data.worktree), branch: str(e.data.branch), base: str(e.data.base), attempt: Number(e.data.attempt ?? ts.attempt + 1), lastCommit: null, evidenceOk: false, reviewOk: false, reviewFails: [], acceptedAtSeq: null, slot: typeof e.data.slot === "number" ? e.data.slot : null, queued: false, mergeCommit: null, mergePending: false });
         checked.clear(); dismissedAt = 0;
       } else if (e.kind === "report") {
         if (ts.status === "assigned" || ts.status === "reported") { ts.status = "reported"; ts.reportStatus = e.data.status as TaskState["reportStatus"]; }
       } else if (e.kind === "commit") {
-        if (e.data.scope !== "challenge") { ts.lastCommit = str(e.data.hash); ts.evidenceOk = false; ts.reviewOk = false; ts.reviewFails = []; reviews.clear(); checked.clear(); dismissedAt = 0; }
+        if (e.data.scope !== "challenge") { ts.lastCommit = str(e.data.hash); ts.evidenceOk = false; ts.reviewOk = false; ts.reviewFails = []; reviews.clear(); checked.clear(); dismissedAt = 0;
+          if (e.data.scope === "merge" || e.data.merge === true) ts.mergeCommit = str(e.data.hash);
+        }
       } else if (e.kind === "evidence") {
         // Latest evidence for this commit under this definition, the same rule as evidenceOkFor: evidence from another definition is skipped, not counted as red.
         if (e.data.scope === "task" && e.data.commit === ts.lastCommit && (e.data.def === undefined || JSON.stringify(e.data.def) === JSON.stringify(taskDef(pt)))) ts.evidenceOk = evidencePassed(e.data);
@@ -305,7 +315,14 @@ export function deriveFeature(slug: string, events: readonly SlpEvent[]): Featur
           settle();
         }
         if (e.data.type === "review_invalidated" && e.data.commit === ts.lastCommit) ts.reviewOk = false;
+      } else if (e.kind === "merge_queued") {
+        ts.queued = true;
+      } else if (e.kind === "merge_check") {
+        ts.queued = false;
+        if (e.data.outcome === "conflict" || e.data.outcome === "red") { ts.mergePending = true; if (ts.status === "reported") ts.status = "assigned"; }
+        else if (e.data.outcome === "green") ts.mergePending = false;
       } else if (e.kind === "release") {
+        ts.queued = false;
         if (e.data.outcome === "accepted") { ts.status = "accepted"; ts.acceptedAtSeq = e.seq; wasAccepted = true; acceptedDef = e.data.def ? JSON.stringify(e.data.def) : null; }
         else { ts.status = "pending"; ts.agentId = null; }
       }

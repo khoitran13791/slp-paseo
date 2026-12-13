@@ -23,3 +23,12 @@ describe("authority matrix (spec §5.2)", () => {
     expect(() => assertCanWrite(actor, kind)).toThrow(`role ${actor} may not write ${kind}`);
   });
 });
+
+describe("authority for the merge queue", () => {
+  it("lets the Lead queue a merge and the plugin record the check and the release (rev 5.27)", () => {
+    expect(() => assertCanWrite("lead", "merge_queued")).not.toThrow();
+    expect(() => assertCanWrite("plugin", "merge_check")).not.toThrow();
+    expect(() => assertCanWrite("plugin", "release")).not.toThrow();
+    expect(() => assertCanWrite("peer-impl", "merge_check")).toThrow();
+  });
+});

@@ -355,3 +355,42 @@ describe("watch results", () => {
     expect(deriveFeature("f", []).lastWatch).toBeNull();
   });
 });
+
+describe("slots and the merge queue (rev 5.27)", () => {
+  const plan = { kind: "plan", data: { version: 1, sha256: "s", path: "p", tasks: [{ id: "T1", title: "a", dependsOn: [], verifies: [], touchSet: ["a.ts"], verify: "true" }] } };
+  const ev = (seq: number, kind: string, data: Record<string, unknown>, by_role = "plugin") => ({ seq, ts: new Date(seq * 1000).toISOString(), feature: "f", kind, id: null, by_role, by_agent: null, refs: [], supersedes: null, data }) as SlpEvent;
+  it("tracks slot, queued, mergeCommit and mergePending through a conflict, a fix and a green check", () => {
+    const events = [
+      ev(1, plan.kind, plan.data, "lead"),
+      ev(2, "assign", { task: "T1", agentId: "p1", worktree: "/w", branch: "b", base: "c0", attempt: 1, slot: 2 }, "lead"),
+      ev(3, "report", { task: "T1", status: "done" }, "peer-impl"),
+      ev(4, "commit", { task: "T1", hash: "c1" }),
+      ev(5, "merge_queued", { task: "T1", commit: "c1", featHead: "h1" }, "lead"),
+    ];
+    let t = deriveFeature("f", events).tasks.get("T1")!;
+    expect(t).toMatchObject({ slot: 2, queued: true, status: "reported", mergeCommit: null, mergePending: false });
+    events.push(ev(6, "merge_check", { task: "T1", outcome: "conflict", featHead: "h1", files: ["x.ts"] }));
+    t = deriveFeature("f", events).tasks.get("T1")!;
+    expect(t).toMatchObject({ queued: false, status: "assigned", mergePending: true, slot: 2 });
+    events.push(ev(7, "report", { task: "T1", status: "done" }, "peer-impl"), ev(8, "commit", { task: "T1", hash: "m1", merge: true }));
+    t = deriveFeature("f", events).tasks.get("T1")!;
+    expect(t).toMatchObject({ status: "reported", lastCommit: "m1", mergeCommit: "m1", mergePending: true });
+    events.push(ev(9, "merge_queued", { task: "T1", commit: "m1", featHead: "h1" }, "lead"), ev(10, "merge_check", { task: "T1", outcome: "green", featHead: "h1", commit: "m1" }));
+    t = deriveFeature("f", events).tasks.get("T1")!;
+    expect(t).toMatchObject({ queued: false, mergePending: false });
+    events.push(ev(11, "release", { task: "T1", outcome: "accepted", commit: "m1" }));
+    expect(deriveFeature("f", events).tasks.get("T1")!.status).toBe("accepted");
+  });
+  it("a plugin merge commit (scope merge) becomes lastCommit and mergeCommit; a new assign clears the merge state", () => {
+    const events = [
+      ev(1, plan.kind, plan.data, "lead"),
+      ev(2, "assign", { task: "T1", agentId: "p1", worktree: "/w", branch: "b", base: "c0", attempt: 1, slot: 1 }, "lead"),
+      ev(3, "commit", { task: "T1", hash: "c1" }),
+      ev(4, "commit", { task: "T1", hash: "m1", scope: "merge", featHead: "h1", files: [] }),
+      ev(5, "merge_check", { task: "T1", outcome: "red", featHead: "h1", commit: "m1", command: "true", tail: "x" }),
+    ];
+    expect(deriveFeature("f", events).tasks.get("T1")!).toMatchObject({ lastCommit: "m1", mergeCommit: "m1", mergePending: true, status: "assigned" });
+    events.push(ev(6, "release", { task: "T1", outcome: "returned", reason: "r" }, "lead"), ev(7, "assign", { task: "T1", agentId: "p2", worktree: "/w2", branch: "b2", base: "c5", attempt: 2, slot: 3 }, "lead"));
+    expect(deriveFeature("f", events).tasks.get("T1")!).toMatchObject({ slot: 3, mergeCommit: null, mergePending: false, queued: false });
+  });
+});

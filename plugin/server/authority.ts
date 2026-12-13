@@ -10,7 +10,7 @@ const WRITERS: Record<EventKind, readonly Actor[]> = {
   plan: ["lead"],
   plan_approved: ["supervisor", "plugin"],
   assign: ["supervisor", "lead"],
-  release: ["lead"],
+  release: ["lead", "plugin"], // rev 5.27: the merge queue accepts a task after its merge check
   report: ["peer-impl"],
   commit: ["plugin"],
   merge: ["plugin"],
@@ -40,6 +40,8 @@ const WRITERS: Record<EventKind, readonly Actor[]> = {
   survey: ["lead"],
   design: ["lead", "supervisor"], // rev 5.25: the Lead's design round; the Supervisor only for a design the human handed in
   repo_join: ["plugin"],
+  merge_queued: ["lead"],
+  merge_check: ["plugin"],
 };
 
 export class AuthorityError extends Error {}

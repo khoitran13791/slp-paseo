@@ -237,3 +237,13 @@ export async function verifyFeature(deps: PipelineDeps, feature: string, leadWor
   const ok = r.exitCode === 0 && !r.timedOut && r.dirty.length === 0;
   return { commit, ok, stderrTail: r.dirty.length ? `verify changed tracked files: ${r.dirty.join(", ")}\n${r.stderrTail}` : r.stderrTail, ...(ok ? {} : { reason: verifyFailReason({ exitCode: r.exitCode, timedOut: r.timedOut, dirty: r.dirty }, deps.config.limits.verifyTimeoutSeconds) }) };
 }
+
+/** Rev 5.27 (spec Part 3): the merge check: each command on the merged commit in the task's worktree, stopping at the first red. */
+export async function verifyMerge(deps: PipelineDeps, feature: string, worktree: string, task: string, commit: string, commands: readonly string[]): Promise<{ ok: true } | { ok: false; command: string; tail: string; reason: string }> {
+  for (const command of commands) {
+    const r = await runEvidence(deps, feature, worktree, command, { scope: "merge_check", task, commit });
+    if ("runnerError" in r) return { ok: false, command, tail: "", reason: r.runnerError };
+    if (r.exitCode !== 0 || r.timedOut || r.dirty.length) return { ok: false, command, tail: `${r.stdoutTail}\n${r.stderrTail}`.trim().slice(-1500), reason: verifyFailReason({ exitCode: r.exitCode, timedOut: r.timedOut, dirty: r.dirty }, deps.config.limits.verifyTimeoutSeconds) };
+  }
+  return { ok: true };
+}

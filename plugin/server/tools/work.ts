@@ -24,6 +24,7 @@ import { missingProfileError, missingProviderError, normalizeModel, providerStri
 import { acceptanceBlockers, deriveFeature, evidencePassed, fullSuiteCommand, specBlocker, surveyPending, taskDef, type FeatureState } from "../store/derive";
 import { defineTool, ToolError } from "./define";
 import { freeSlot, isRunning, sharedPaths, touchedFiles } from "../parallel";
+import { mergeAccepted, needsMergeCheck, runMergeQueue, siblingsMergedSince, withFeatureLock } from "../mergeQueue";
 import { headsOf } from "./repoWork";
 
 const SLUG = z.string().regex(/^[a-z0-9][a-z0-9-]*$/);
@@ -141,7 +142,7 @@ export function earlierReviews(events: readonly SlpEvent[], task: string, commit
     .map((d) => ({ commit: d.commit!, findings: (d.findings ?? []).filter((f) => f.severity === "blocking") }))
     .filter((r) => r.findings.length > 0);
 }
-const stateOf = (ctx: Ctx, project: string, feature: string): FeatureState => deriveFeature(feature, ctx.stores.feature(project, feature).all());
+export const stateOf = (ctx: Ctx, project: string, feature: string): FeatureState => deriveFeature(feature, ctx.stores.feature(project, feature).all());
 
 /** "origin/main" → "main" for gh's --base, whatever the remote is called (rev 5.11). */
 const stripRemote = (ref: string, remote: string): string => (ref.startsWith(`${remote}/`) ? ref.slice(remote.length + 1) : ref);
@@ -359,7 +360,7 @@ export async function retireAgent(ctx: Ctx, i: Identity, repo: string): Promise<
   if ((i.role === "peer-review" || i.role === "qa") && i.feature && i.agentId && stopped) removeRepoWorktrees(ctx, agentWorktrees(ctx.stores.feature(i.project, i.feature).all(), i.agentId));
 }
 
-async function retireTaskAgents(ctx: Ctx, project: string, feature: string, task: string): Promise<void> {
+export async function retireTaskAgents(ctx: Ctx, project: string, feature: string, task: string): Promise<void> {
   for (const i of ctx.identities.active(project).filter((x) => x.feature === feature && x.task === task && (x.role === "peer-impl" || x.role === "peer-review"))) {
     await retireAgent(ctx, i, identRepo(ctx, i));
   }
@@ -740,13 +741,24 @@ export function workTools(ctx: Ctx): ToolDef[] {
         // Rev 5.21 (spec §6.9): a task of an extra repo merges into the Lead's feat/<slug> worktree there.
         const rj = t.repo && t.repo !== who.project ? st.repos.get(t.repo) : undefined;
         if (t.repo && t.repo !== who.project && !rj) throw new ToolError(`${a.task} works in ${t.repo}, which has not joined ${who.feature}`);
-        // Merge the commit that was verified and reviewed, not the branch tip: a challenge commit may sit on top (review Codex 2026-10-22).
-        const merged = mergeNoHooks(rj ? rj.worktree : who.worktree!, t.lastCommit, `Merge ${t.id}: ${t.title}`);
-        if (!merged.ok) throw new ToolError(`merge conflict in: ${merged.conflicts.join(", ")}. Plan a resolve task (slp_spawn with merge_base for conflicts with the base branch).`);
-        appendPlugin(ctx, who.project, who.feature!, { kind: "merge", data: { task: t.id, source: t.branch, commit: t.lastCommit, target: rj ? rj.branch : who.branch, hash: merged.hash, ...(rj ? { repo: rj.repo } : {}) } });
-        appendAs(ctx, who, who.feature!, { kind: "release", data: { task: t.id, outcome: "accepted", commit: t.lastCommit, def: taskDef(t) } });
-        await retireTaskAgents(ctx, who.project, who.feature!, t.id);
-        return `${t.id} accepted and merged (${merged.hash.slice(0, 7)}).`;
+        const target = rj ? rj.worktree : who.worktree!;
+        const feature = who.feature!;
+        // Rev 5.27 (spec Part 3): under the feature lock, so two accepts in one turn cannot both take the fast path.
+        return withFeatureLock(who.project, feature, async () => {
+          const now = stateOf(ctx, who.project, feature).tasks.get(t.id)!;
+          if (now.queued) return `${t.id} is already in the merge queue; you will be told when it is merged or goes back to its Peer.`;
+          if (needsMergeCheck(target, now)) {
+            const branch = git(target, ["branch", "--show-current"]).stdout.trim();
+            const sibs = siblingsMergedSince(target, ctx.stores.feature(who.project, feature).all(), stateOf(ctx, who.project, feature), now);
+            appendAs(ctx, who, feature, { kind: "merge_queued", data: { task: t.id, commit: now.lastCommit, featHead: headOf(target) } });
+            void Promise.resolve().then(() => runMergeQueue(ctx, who.project, feature)).catch((e) => ctx.log("merge queue failed", e));
+            const why = now.mergePending ? "its last merge check failed" : `merged since it started: ${sibs.map((s) => s.id).join(", ")}`;
+            return `${t.id} is behind ${branch} (${why}). The plugin merges ${branch} into its worktree and runs its verify and the merged tasks' verifies there; you will be told when it is merged or goes back to its Peer. Go on with other work.`;
+          }
+          const merged = await mergeAccepted(ctx, who.project, feature, now, target, who);
+          if (!merged.ok) throw new ToolError(`merge conflict in: ${merged.conflicts.join(", ")}. Plan a resolve task (slp_spawn with merge_base for conflicts with the base branch).`);
+          return `${t.id} accepted and merged (${merged.hash.slice(0, 7)}).`;
+        });
       },
     }),
     defineTool({

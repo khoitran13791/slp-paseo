@@ -1,11 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { writeFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { freeSlot, schedule, scheduleText, sharedPaths, taskAncestors } from "../server/parallel";
 import { checkOverlaps } from "../server/overlap";
+import { headOf } from "../server/git";
+import { runMergeQueue } from "../server/mergeQueue";
+import { finalizeReview, processReportFor } from "../server/tools/work";
 import { deriveFeature } from "../server/store/derive";
 import type { PlanTask } from "../server/store/derive";
-import { withLeadAndPlan } from "./helpers";
+import { approveSetup, withLeadAndPlan } from "./helpers";
 
 const t = (id: string, dependsOn: string[], touchSet: string[]): PlanTask => ({ id, title: id, dependsOn, verifies: [], touchSet, verify: "true" });
 
@@ -125,5 +128,98 @@ describe("overlap detection (rev 5.27)", () => {
     await spawnPeer(r, "T1");
     writeFileSync(join(peerOf(r, "T1").worktree!, "b.ts"), "x\n");
     expect(checkOverlaps(r.ctx, "demo", "cache")).toBe(0);
+  });
+});
+
+async function deliver(r: R, task: string, files: Record<string, string>) {
+  const peer = peerOf(r, task);
+  for (const [f, body] of Object.entries(files)) writeFileSync(join(peer.worktree!, f), body);
+  expect((await r.call(peer, "slp_report", { status: "done", message: `${task} work`, report: "done" })).isError).toBeFalsy();
+  await processReportFor(r.ctx, peer);
+  return reviewPass(r, task);
+}
+async function reviewPass(r: R, task: string) {
+  const res = await r.call(r.lead, "slp_spawn", { role: "peer-review", task, prompt: "review" });
+  expect(res.isError, res.text).toBeFalsy();
+  const rev = r.ctx.identities.byAgent(r.paseo.created.at(-1)!.id)!;
+  const commit = deriveFeature("cache", r.events()).tasks.get(task)!.lastCommit!;
+  await r.call(rev, "slp_review", { commit, verdict: "pass", findings: [] });
+  finalizeReview(r.ctx, rev);
+  return { rev, commit };
+}
+const lastCheck = (r: R, task: string) => r.events().filter((e) => e.kind === "merge_check" && e.data.task === task).at(-1)?.data;
+/** Queues a task as slp_accept does, without the background run slp_accept starts: a test then runs the queue with await runMergeQueue, at a moment it chooses. */
+const queueManually = (r: R, task: string) => r.ctx.stores.feature("demo", "cache").append({ feature: "cache", kind: "merge_queued", by_role: "lead", by_agent: r.lead.agentId, data: { task, commit: deriveFeature("cache", r.events()).tasks.get(task)!.lastCommit, featHead: headOf(r.lead.worktree!) } });
+
+describe("the merge queue (rev 5.27)", () => {
+  it("merges a task that is not behind at once, as before", async () => {
+    const r = await withLeadAndPlan(PAR);
+    await spawnPeer(r, "T1"); await deliver(r, "T1", { "a.ts": "a\n" });
+    expect((await r.call(r.lead, "slp_accept", { task: "T1" })).text).toMatch(/T1 accepted and merged/);
+    expect(r.events().some((e) => e.kind === "merge_queued")).toBe(false);
+  });
+  it("queues a behind task, runs its verify and the sibling's on the merged code, then merges and accepts it", async () => {
+    const r = await withLeadAndPlan(PAR);
+    await spawnPeer(r, "T1"); await spawnPeer(r, "T2");
+    await deliver(r, "T1", { "a.ts": "a\n" }); await deliver(r, "T2", { "b.ts": "b\n" });
+    await r.call(r.lead, "slp_accept", { task: "T1" });
+    const res = await r.call(r.lead, "slp_accept", { task: "T2" });
+    expect(res.text).toMatch(/T2 is behind feat\/cache \(merged since it started: T1\)/);
+    expect(deriveFeature("cache", r.events()).tasks.get("T2")!.queued).toBe(true);
+    await runMergeQueue(r.ctx, "demo", "cache");
+    expect(lastCheck(r, "T2")).toMatchObject({ outcome: "green" });
+    expect(r.events().filter((e) => e.kind === "evidence" && e.data.scope === "merge_check").map((e) => e.data.command)).toEqual(["test -f b.ts", "test -f a.ts"]);
+    expect(deriveFeature("cache", r.events()).tasks.get("T2")!.status).toBe("accepted");
+    expect(existsSync(join(r.lead.worktree!, "a.ts")) && existsSync(join(r.lead.worktree!, "b.ts"))).toBe(true);
+    await r.ctx.router.flush();
+    expect(r.paseo.sent.some((s) => s.agentId === r.lead.agentId && /T2 merged into feat\/cache \([0-9a-f]{7}\) after its verify and 1 sibling verify passed on the merged code/.test(s.text))).toBe(true);
+  });
+  it("serializes two accepts in one turn: the second becomes behind and is never merged unchecked", async () => {
+    const r = await withLeadAndPlan(PAR);
+    await spawnPeer(r, "T1"); await spawnPeer(r, "T2");
+    await deliver(r, "T1", { "a.ts": "a\n" }); await deliver(r, "T2", { "b.ts": "b\n" });
+    const [a, b] = await Promise.all([r.call(r.lead, "slp_accept", { task: "T1" }), r.call(r.lead, "slp_accept", { task: "T2" })]);
+    expect(a.text).toMatch(/T1 accepted and merged/);
+    expect(b.text).toMatch(/T2 is behind/);
+    await runMergeQueue(r.ctx, "demo", "cache");
+  });
+  it("frees the queued task's cap slot but keeps its SLP_SLOT, and tells running Peers what merged", async () => {
+    const r = await withLeadAndPlan(PAR);
+    await spawnPeer(r, "T1"); await spawnPeer(r, "T2");
+    await deliver(r, "T1", { "a.ts": "a\n" }); await deliver(r, "T2", { "b.ts": "b\n" });
+    await r.call(r.lead, "slp_accept", { task: "T1" });
+    queueManually(r, "T2"); // queued, not yet run
+    expect((await spawnPeer(r, "T3")).isError).toBeFalsy(); // T1 accepted, T2 queued: no counted Peer
+    expect(deriveFeature("cache", r.events()).tasks.get("T3")!.slot).toBe(1); // T2 keeps 2; T1's 1 is free
+    await runMergeQueue(r.ctx, "demo", "cache");
+    await r.ctx.router.flush();
+    expect(r.paseo.sent.some((s) => s.agentId === peerOf(r, "T3").agentId && s.text.includes("T2 merged into feat/cache: b; files: b.ts"))).toBe(true);
+  });
+  it("runs the spec's setup in the task's worktree before the checks", async () => {
+    const r = await withLeadAndPlan(PAR);
+    await approveSetup(r, "true");
+    await spawnPeer(r, "T1"); await spawnPeer(r, "T2");
+    await deliver(r, "T1", { "a.ts": "a\n" }); await deliver(r, "T2", { "b.ts": "b\n" });
+    await r.call(r.lead, "slp_accept", { task: "T1" }); await r.call(r.lead, "slp_accept", { task: "T2" });
+    await runMergeQueue(r.ctx, "demo", "cache");
+    const setupSeq = r.events().filter((e) => e.kind === "ops" && e.data.type === "setup" && e.data.scope === "merge_check").at(-1)!.seq;
+    const firstCheck = r.events().find((e) => e.kind === "evidence" && e.data.scope === "merge_check")!.seq;
+    expect(setupSeq).toBeLessThan(firstCheck);
+  });
+  it("records a lost task and tells the Lead once when a queue step throws, instead of retrying forever", async () => {
+    const r = await withLeadAndPlan(PAR);
+    await spawnPeer(r, "T1"); await spawnPeer(r, "T2");
+    await deliver(r, "T1", { "a.ts": "a\n" }); await deliver(r, "T2", { "b.ts": "b\n" });
+    await r.call(r.lead, "slp_accept", { task: "T1" });
+    queueManually(r, "T2");
+    // A broken task worktree: git no longer recognizes it, so the first git call in the step throws.
+    const admin = readFileSync(join(peerOf(r, "T2").worktree!, ".git"), "utf8").replace("gitdir:", "").trim();
+    rmSync(join(admin, "gitdir"));
+    await runMergeQueue(r.ctx, "demo", "cache");
+    expect(lastCheck(r, "T2")).toMatchObject({ outcome: "lost", featHead: null });
+    expect(String(lastCheck(r, "T2")!.error).length).toBeGreaterThan(0);
+    expect(deriveFeature("cache", r.events()).tasks.get("T2")!.queued).toBe(false);
+    await r.ctx.router.flush();
+    expect(r.paseo.sent.filter((s) => s.agentId === r.lead.agentId && /T2 left the merge queue: .*; accept it again after fixing the cause/.test(s.text))).toHaveLength(1);
   });
 });

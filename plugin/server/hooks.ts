@@ -6,6 +6,7 @@ import type { TimelineItemLike } from "./human";
 import { checkHostCommits } from "./hostCommits";
 import type { Identity } from "./identity";
 import { agentWorktrees } from "./repos";
+import { queueRunning, runMergeQueue } from "./mergeQueue";
 import { checkOverlaps, overlapThrottle, OVERLAP_EVERY_MS } from "./overlap";
 import { decidePermission, type PermissionLike } from "./permissions";
 import type { Address } from "./router";
@@ -375,6 +376,8 @@ async function tickOnce(ctx: Ctx): Promise<void> {
         // Rev 5.27 (spec Part 2): overlaps between running Peers, at most every 2 minutes per feature.
         const okey = `${project}/${feature}`;
         if (ctx.now().getTime() - (overlapThrottle.get(okey) ?? 0) >= OVERLAP_EVERY_MS) { overlapThrottle.set(okey, ctx.now().getTime()); checkOverlaps(ctx, project, feature); }
+        // Rev 5.27: a queue left by a restart, or a task queued while the lock was busy, runs again; never awaited (a check can take minutes).
+        if ([...st.tasks.values()].some((t) => t.queued) && !queueRunning(project, feature)) void runMergeQueue(ctx, project, feature).catch((e) => ctx.log("merge queue failed", e));
         for (const c of st.challenges.values()) {
           if (!c.open || c.byRole === "supervisor") continue;
           const age = (ctx.now().getTime() - Date.parse(c.ts)) / 60_000;

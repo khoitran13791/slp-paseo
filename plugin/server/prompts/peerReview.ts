@@ -43,8 +43,8 @@ export function reviewBrief(feature: string, task: TaskState, commit: string, le
   // Rev 5.20: from the fourth review of a task, the reviewer checks what is still open and what the last fix changed, not the whole change again.
   const last = earlier.at(-1)?.commit;
   const scopeSection = earlier.length >= SCOPED_AFTER_FAILS && last ? `\n## Scope (review ${earlier.length + 1} of this task)\nThis task failed ${earlier.length} reviews. Check only the earlier blocking findings above that are still open, and the code changed since the last failed review: git diff ${last}..${commit}. Outside that, report a finding only if it is critical.\n` : "";
-  // Rev 5.27 (spec Part 3): after a merge of the feature branch, the reviewer checks what the Peer did: the resolution and any fix after it.
-  const mergeSection = mergeCommit ? `\n## Scope (after merging the feature branch)\nThe plugin merged the feature branch into this task after it was reviewed. Review only what the Peer changed since: the conflict resolution (git show --remerge-diff ${mergeCommit})${mergeCommit !== commit ? ` and the commits after the merge (git diff ${mergeCommit}..${commit})` : ""}. The code the merge brought in was reviewed with its own task. Outside that, report a finding only if it is critical.\n` : "";
+  // Rev 5.27 (spec Part 3): after a merge (the queue's, or a merge_base task's), the reviewer checks what the Peer did: the resolution and any fix after it.
+  const mergeSection = mergeCommit ? `\n## Scope (after a merge)\nA branch was merged into this task (the feature branch by the merge queue, or the base branch for a merge_base task). Review only what the Peer changed in and after that merge: the conflict resolution (git show --remerge-diff ${mergeCommit})${mergeCommit !== commit ? ` and the commits after the merge (git diff ${mergeCommit}..${commit})` : ""}. The code the merge brought in is not this task's work. Outside that, report a finding only if it is critical.\n` : "";
   return `[SLP] Review commit ${commit} for task ${task.id}: ${task.title}
 Feature: ${feature}
 

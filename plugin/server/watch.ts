@@ -12,7 +12,7 @@ type WatchState = Record<string, FeatureWatch>;
 
 export const watchKey = (project: string, feature: string): string => `watch:${project}:${feature}`;
 /** Untrusted text on one line: any line break or control character (U+0085, U+001C..U+001F, U+2028/9 included) could forge a pack section or blow the line budget. Takes any value, because a timeline item may be off-spec. */
-const oneLine = (s: unknown) => String(s ?? "").replace(/[\s\p{Cc}\p{Zl}\p{Zp}]+/gu, " ").trim();
+export const oneLine = (s: unknown): string => String(s ?? "").replace(/[\s\p{Cc}\p{Zl}\p{Zp}]+/gu, " ").trim();
 const cut = (s: unknown, n: number) => { const t = oneLine(s); return t.length > n ? `${t.slice(0, n - 1)}…` : t; };
 const minutes = (from: number, now: Date) => Math.max(0, Math.round((now.getTime() - from) / 60_000));
 

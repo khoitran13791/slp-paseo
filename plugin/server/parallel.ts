@@ -69,17 +69,27 @@ export function scheduleText(s: Schedule, cap: number): string {
 
 export const isRunning = (t: TaskState): boolean => t.status === "assigned" || t.status === "reported";
 
-/** Files changed in `worktree` since `base`: committed and uncommitted tracked changes, and untracked files. */
-export function changedSinceBase(worktree: string, base: string): string[] {
-  const tracked = git(worktree, ["diff", "--name-only", "--no-renames", "--ignore-submodules=all", base], true).stdout.split("\n").filter(Boolean);
-  return [...new Set([...tracked, ...changedFiles(worktree)])].sort();
+/**
+ * Files changed in `worktree` since `base`: committed and uncommitted tracked changes, and untracked files.
+ * When the worktree merged another head (a merge in progress, or the task's recorded merge commit `mergeCommit`), the files that
+ * merge brought in are not the task's edits (final review I1): a tracked file counts only if it differs from both `base` and that head.
+ */
+export function changedSinceBase(worktree: string, base: string, mergeCommit: string | null = null): string[] {
+  const diff = (ref: string) => git(worktree, ["diff", "--name-only", "--no-renames", "--ignore-submodules=all", ref], true).stdout.split("\n").filter(Boolean);
+  const tracked = diff(base);
+  const mergeHead = git(worktree, ["rev-parse", "-q", "--verify", "MERGE_HEAD"], true);
+  const theirs = mergeHead.code === 0 ? mergeHead.stdout.trim() : mergeCommit ? git(worktree, ["rev-parse", "-q", "--verify", `${mergeCommit}^2`], true).stdout.trim() : "";
+  if (!theirs) return [...new Set([...tracked, ...changedFiles(worktree)])].sort();
+  const notTheirs = new Set(diff(theirs));
+  const untracked = git(worktree, ["ls-files", "--others", "--exclude-standard", "-z"], true).stdout.split("\0").filter(Boolean);
+  return [...new Set([...tracked.filter((f) => notTheirs.has(f)), ...untracked])].sort();
 }
 
 /** Rev 5.27 (spec Part 2): what a task touches: its touch set plus what its worktree changed. Only the touch set when git there is unsafe or missing. */
-export function touchedFiles(task: Pick<TaskState, "touchSet" | "worktree" | "base">): string[] {
+export function touchedFiles(task: Pick<TaskState, "touchSet" | "worktree" | "base" | "mergeCommit">): string[] {
   const planned = fileEntries(task.touchSet);
   if (!task.worktree || !task.base || !existsSync(task.worktree) || unsafeGitDrivers(task.worktree).length) return planned;
-  return [...new Set([...planned, ...changedSinceBase(task.worktree, task.base)])].sort();
+  return [...new Set([...planned, ...changedSinceBase(task.worktree, task.base, task.mergeCommit)])].sort();
 }
 
 export function freeSlot(used: readonly number[]): number {

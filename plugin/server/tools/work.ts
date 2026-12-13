@@ -608,6 +608,8 @@ export function workTools(ctx: Ctx): ToolDef[] {
         if (a.role === "peer-impl") {
           // A Peer that died leaves its task assigned; a new Peer takes it over in the same workspace (review Codex 2026-10-22).
           const lost = (task.status === "assigned" || task.status === "reported") && !(task.agentId && ctx.identities.byAgent(task.agentId));
+          // The queue sends a task that needs a Peer back first (final review C1); a Peer working on a queued task would change what is checked.
+          if (task.queued) throw new ToolError(`${task.id} is in the merge queue; the plugin tells you if it needs a Peer.`);
           if (!["pending", "stale"].includes(task.status) && !lost) throw new ToolError(`${task.id} is ${task.status}; only pending or stale tasks can be started`);
           if (!lost) {
             // Rev 5.27 (spec Part 1): a cap per feature instead of one at a time; a queued task's Peer is idle and does not count.
@@ -677,6 +679,8 @@ export function workTools(ctx: Ctx): ToolDef[] {
       run(who, a) {
         const task = stateOf(ctx, who.project, who.feature!).tasks.get(who.task!);
         if (!task || task.agentId !== who.agentId) throw new ToolError("this task is not assigned to you");
+        // A report would change the commit under the merge check (final review C1).
+        if (task.queued) throw new ToolError(`${task.id} is in the merge queue; wait until the plugin says it merged or sent it back.`);
         const reportPath = ctx.stores.writeReport(who.project, who.feature!, who.task!, a.report);
         // Rev 5.25: screenshots of the feature's first visible task (ui "existing"), copied out of the worktree; nobody needs another
         // task's pictures (pre-flight review M7). A bad path is named, never a reason to refuse the report; a blank one is skipped unnamed (final review M5).
@@ -757,9 +761,11 @@ export function workTools(ctx: Ctx): ToolDef[] {
           const now = stateOf(ctx, who.project, feature).tasks.get(t.id)!;
           if (now.queued) return inQueue;
           if (now.status !== "reported") return `${t.id} is ${now.status}; nothing to accept.`;
+          // The gates above checked t.lastCommit; a commit recorded while this call waited for the lock was not checked (final review C1).
+          if (now.lastCommit !== t.lastCommit) return `${t.id} changed while you accepted it; accept it again.`;
           if (needsMergeCheck(target, now)) {
             const branch = git(target, ["branch", "--show-current"]).stdout.trim();
-            const sibs = siblingsMergedSince(target, ctx.stores.feature(who.project, feature).all(), stateOf(ctx, who.project, feature), now);
+            const sibs = siblingsMergedSince(target, who.project, ctx.stores.feature(who.project, feature).all(), stateOf(ctx, who.project, feature), now);
             appendAs(ctx, who, feature, { kind: "merge_queued", data: { task: t.id, commit: now.lastCommit, featHead: headOf(target) } });
             void Promise.resolve().then(() => runMergeQueue(ctx, who.project, feature)).catch((e) => ctx.log("merge queue failed", e));
             const why = now.mergePending ? "its last merge check failed" : sibs.length ? `merged since it started: ${sibs.map((s) => s.id).join(", ")}` : "the feature branch moved since it started";
@@ -776,6 +782,7 @@ export function workTools(ctx: Ctx): ToolDef[] {
       roles: ["lead"],
       input: z.object({ task: z.string(), reason: z.string().min(1) }),
       async run(who, a) {
+        if (stateOf(ctx, who.project, who.feature!).tasks.get(a.task)?.status === "accepted") throw new ToolError(`${a.task} is accepted; nothing to release.`);
         appendAs(ctx, who, who.feature!, { kind: "release", data: { task: a.task, outcome: "returned", reason: a.reason } });
         await retireTaskAgents(ctx, who.project, who.feature!, a.task);
         return `${a.task} returned to pending.`;
@@ -794,10 +801,13 @@ export function workTools(ctx: Ctx): ToolDef[] {
         const base = rj ? rj.baseBranch : featureBase(ctx, who.project, who.feature!);
         git(rj ? rj.path : repo, ["fetch", "--quiet", ctx.config.ship.remote], true); // network git runs in the human's checkout (T9 pushNoHooks)
         const target = rj ? rj.branch : who.branch;
-        const merged = mergeNoHooks(rj ? rj.worktree : who.worktree!, base, `Merge ${base} into ${target}`);
-        if (!merged.ok) return `Conflicts in: ${merged.conflicts.join(", ")}. Add a resolve task to the plan, then slp_spawn it as a peer-impl with merge_base: true.`;
-        appendPlugin(ctx, who.project, who.feature!, { kind: "merge", data: { source: base, target, hash: merged.hash, ...(rj ? { repo: rj.repo } : {}) } });
-        return `Merged ${base}${rj ? ` into ${rj.repo}` : ""} (${merged.hash.slice(0, 7)}). Re-run acceptance before shipping.`;
+        // Rev 5.27 (final review I2): the feature branch moves only under the feature lock; a running merge check finishes first.
+        return withFeatureLock(who.project, who.feature!, async () => {
+          const merged = mergeNoHooks(rj ? rj.worktree : who.worktree!, base, `Merge ${base} into ${target}`);
+          if (!merged.ok) return `Conflicts in: ${merged.conflicts.join(", ")}. Add a resolve task to the plan, then slp_spawn it as a peer-impl with merge_base: true.`;
+          appendPlugin(ctx, who.project, who.feature!, { kind: "merge", data: { source: base, target, hash: merged.hash, ...(rj ? { repo: rj.repo } : {}) } });
+          return `Merged ${base}${rj ? ` into ${rj.repo}` : ""} (${merged.hash.slice(0, 7)}). Re-run acceptance before shipping.`;
+        });
       },
     }),
     defineTool({

@@ -69,6 +69,16 @@ describe("renderDigest", () => {
     expect(text).toContain("- … +7 more");
     expect(text).toMatch(/Tasks:\n- T1 pending/);
   });
+  it("marks a task whose pre-review is still running, and drops the mark once it is checked (rev 5.28 Part 4)", () => {
+    const base = [ev("plan", { version: 1, sha256: "p", path: "p", tasks: [task("T1")] }), ev("assign", { task: "T1", agentId: "a", worktree: "/w", branch: "b", base: "base", attempt: 1 })];
+    const start = ev("ops", { type: "prereview_start", task: "T1", attempt: 1, agentId: "pre-1", commit: "c1" }, { by_role: "plugin" });
+    const open = [...base, start];
+    expect(renderDigest(deriveFeature("f", open), open.filter((e) => e.kind === "ops"), new Date())).toMatch(/- T1 assigned @?\S* ?\(pre-review\) — title T1/);
+    const unstarted = [...base, ev("ops", { type: "prereview_start", task: "T1", attempt: 1, agentId: null, commit: "c1" }, { by_role: "plugin" })];
+    expect(renderDigest(deriveFeature("f", unstarted), unstarted.filter((e) => e.kind === "ops"), new Date())).not.toContain("(pre-review)");
+    const checked = [...open, ev("ops", { type: "prereview_checked", task: "T1", attempt: 1, agentId: "pre-1", findings: 0 }, { by_role: "plugin" })];
+    expect(renderDigest(deriveFeature("f", checked), checked.filter((e) => e.kind === "ops"), new Date())).not.toContain("(pre-review)");
+  });
   it("names the phase as the feature moves forward", () => {
     expect(phaseOf(deriveFeature("f", []))).toBe("intake");
     const b = [ev("brief", { version: 1, sha256: "b", path: "p" })];

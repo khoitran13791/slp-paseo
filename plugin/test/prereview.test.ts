@@ -1,6 +1,7 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { holdForPrereview } from "../server/prereview";
 import { onAgentClosed, onTurnEnded, onTurnStarted, tick } from "../server/hooks";
 import { deriveFeature } from "../server/store/derive";
 import { withLeadAndPlan } from "./helpers";
@@ -52,6 +53,34 @@ describe("pre-review flow (rev 5.28 Part 4)", () => {
     await onTurnEnded(r.ctx, { agent: { id: r.peer.agentId! }, outcome: done });
     const notice = r.toLead().find((t) => /T1 committed [0-9a-f]{7}, verify exit 0/.test(t))!;
     expect(notice).toMatch(/Pre-review of [0-9a-f]{7} found 1 problem and sent it to the Peer; its report says what it fixed and what it left, with reasons\./);
+    expect(ops(r, "prereview_start")).toHaveLength(1);
+  });
+  it("nudges a Peer that answers pre-review findings with text only, then tells the Lead it stopped without reporting (final review)", async () => {
+    const r = await firstReport();
+    const pre = r.preIdent()!;
+    await r.call(pre, "slp_prereview", { commit: pre.reviewCommit!, findings: [{ file: "src.ts", line: 1, issue: "exports x, the brief asks for y", command: "cat src.ts", trigger: "normal" }] });
+    await onTurnEnded(r.ctx, { agent: { id: pre.agentId! }, outcome: done });
+    const nudges = () => r.toPeer().filter((t) => t.includes("You ended your turn without slp_report")).length;
+    const stopped = () => r.toLead().filter((t) => t.includes("peer-impl T1 stopped without reporting")).length;
+    await onTurnStarted(r.ctx, r.peer.agentId!);
+    await onTurnEnded(r.ctx, { agent: { id: r.peer.agentId! }, outcome: done });
+    await r.ctx.router.flush();
+    expect(nudges()).toBe(1);
+    expect(stopped()).toBe(0);
+    await onTurnStarted(r.ctx, r.peer.agentId!);
+    await onTurnEnded(r.ctx, { agent: { id: r.peer.agentId! }, outcome: done });
+    await r.ctx.router.flush();
+    expect(nudges()).toBe(1);
+    expect(stopped()).toBe(1);
+  });
+  it("a replayed hold for the same report and commit stays held and starts no second pre-reviewer (final review)", async () => {
+    const r = await firstReport();
+    const start = ops(r, "prereview_start")[0]!;
+    const report = [...r.events()].reverse().find((e) => e.kind === "report")!;
+    const created = r.paseo.created.length;
+    expect(await holdForPrereview(r.ctx, r.peer, String(start.data.commit), report, "notice")).toBe(true);
+    expect(await holdForPrereview(r.ctx, r.peer, "other-commit", report, "notice")).toBe(false);
+    expect(r.paseo.created.length).toBe(created);
     expect(ops(r, "prereview_start")).toHaveLength(1);
   });
   it("does not pre-review a red, blocked or merge report, or when flags.preReview is off", async () => {

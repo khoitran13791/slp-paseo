@@ -69,7 +69,9 @@ export function renderDigest(st: FeatureState, ops: readonly SlpEvent[], now: Da
   if (st.lastWatch) lines.push(`Watch: #${st.lastWatch.tick} ${st.lastWatch.ts.slice(11, 16)} — ${st.lastWatch.verdicts.map((v) => `${one(v.agent)} ${one(v.verdict)}`).join("; ") || "no agents"}`);
   const recent = ops.filter((o) => !String(o.data.type).startsWith("watch_")).slice(-5).map((o) => `- ${o.ts.slice(11, 16)} ${String(o.data.type)} ${one(o.data.summary)}`.trimEnd());
   if (recent.length) lines.push("Recent ops:", ...recent);
-  const rows = tasks.map((t) => `- ${one(t.id)} ${t.status}${t.status === "reported" && t.reportStatus && t.reportStatus !== "done" ? ` (${one(t.reportStatus)})` : ""}${t.lastCommit ? ` @${t.lastCommit.slice(0, 7)}` : ""}${t.evidenceOk ? " ✓verify" : ""}${t.reviewOk ? " ✓review" : ""} — ${one(t.title)}`);
+  // Rev 5.28 (Part 4): a task whose pre-review is still running shows it.
+  const preOpen = (t: { id: string; attempt: number }) => ops.some((o) => o.data.type === "prereview_start" && o.data.task === t.id && o.data.attempt === t.attempt && typeof o.data.agentId === "string" && !ops.some((c) => c.data.type === "prereview_checked" && c.data.agentId === o.data.agentId));
+  const rows = tasks.map((t) => `- ${one(t.id)} ${t.status}${t.status === "reported" && t.reportStatus && t.reportStatus !== "done" ? ` (${one(t.reportStatus)})` : ""}${t.lastCommit ? ` @${t.lastCommit.slice(0, 7)}` : ""}${t.evidenceOk ? " ✓verify" : ""}${t.reviewOk ? " ✓review" : ""}${preOpen(t) ? " (pre-review)" : ""} — ${one(t.title)}`);
   if (rows.length) {
     lines.push("Tasks:");
     const room = Math.max(3, 30 - lines.length); // never squeeze the task list out

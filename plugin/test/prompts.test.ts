@@ -257,13 +257,15 @@ describe("rev 5.20: reviews block critical and high only, and the fourth review 
       expect(p).toContain("pass its absolute path in repro_files");
       expect(p).toContain("search the diff and the code it calls for every place that breaks the same rule, and list them in instances as file:line");
       expect(p).toContain('"non_blocking": medium and low. The Lead decides them.');
+      expect(p).toMatch(/rare case is at most medium, unless it loses data or opens a security hole/);
+      expect(p).toContain('Otherwise file it by level: "outside_spec" if you rate it critical or high, "non_blocking" if medium or low.');
       expect(p).toContain("do not clean up with rm");
     }
     expect(peerReviewPrompt("f", "T3", "abc")).toContain('From the second review of a task the brief has a "## Scope" section: keep to it.');
   });
   it("the Peer fixes a finding's rule in a fixed order and reports it per finding (rev 5.28 Part 2)", () => {
     const p = peerImplPrompt("f", "T1", "/wt", "npm test");
-    expect(p).toContain("1. Run each finding's repro and see it fail.");
+    expect(p).toContain("1. Run each finding's repro (for a pre-review finding, the command it ran) and see it fail.");
     expect(p).toContain("3. Write a test for the whole rule: a table test over every listed instance and the cases next to them");
     expect(p).toContain("5. In your report, per finding: the rule, the test names, the cases covered.");
     expect(p).not.toContain("fix the rule behind it, not only the case it shows");
@@ -289,6 +291,16 @@ describe("rev 5.20: reviews block critical and high only, and the fourth review 
     expect(same).toContain("git show --remerge-diff m1");
     expect(same).not.toContain("git diff m1..m1");
     expect(reviewBrief("cache", task, "c2", "go")).not.toContain("after a merge");
+  });
+  it("a merged task with earlier failed reviews has one scope, not two that contradict (rev 5.28 final review)", () => {
+    const failed = { commit: "aaaaaaa1", findings: [{ file: "b.ts", line: 1, issue: "[high] x" }] };
+    const t2 = { id: "T2", title: "b", dependsOn: [], verifies: [], touchSet: ["b.ts"], verify: "true" } as unknown as TaskState;
+    const b = reviewBrief("cache", t2, "c2", "go", [failed], [], [], "m1");
+    expect(b).not.toContain("git diff aaaaaaa1..c2");
+    expect(b).toContain('2. The fix: what the Peer changed in and after the merge, as the "## Scope (after a merge)" section below says. Code the merge brought in is not this task\'s work.');
+    expect(b).toContain("1. Each earlier blocking finding above");
+    expect(b).toContain("3. Code this fix did not change");
+    expect(b).toContain("git show --remerge-diff m1");
   });
   it("the Lead decides medium and low findings, and decides each blocking one after a third failed review", () => {
     const lead = leadPrompt("f");
@@ -663,14 +675,17 @@ describe("pre-review (rev 5.28 Part 4)", () => {
     expect(p).toContain("Do not construct hostile scenarios");
     expect(p).toContain("You block nothing.");
     expect(p).toContain("Finish with slp_prereview {commit, findings}");
+    expect(p).toContain("- Put every doubt in a finding, not in slp_ask or slp_challenge: the Lead has not seen this work yet.");
     expect(promptFor({ role: "peer-review", project: "demo", feature: "cache", task: "T1", reviewCommit: "abc1234" } as never, {})).toContain("# Role: Peer-review");
   });
   it("briefs it with the outcome, the mechanism, the diff since the task's base, the verify command and the Peer's report", () => {
-    const task = { id: "T1", title: "Save", outcome: "Save keeps the revision", mechanism: "reuse src/rev.ts", touchSet: ["src/save.ts"], verify: "npm test" } as never;
+    const task = { id: "T1", title: "Save", outcome: "Save keeps the revision", mechanism: "reuse src/rev.ts", verifies: ["R2", "R5"], touchSet: ["src/save.ts"], verify: "npm test" } as unknown as TaskState;
     const b = prereviewBrief("cache", task, "c2", "b1", "/home/x/reports/T1-1.md");
     expect(b).toContain("[SLP] Pre-review of commit c2 for task T1: Save");
     expect(b).toContain("## Outcome\nSave keeps the revision");
     expect(b).toContain("## Mechanism\nreuse src/rev.ts");
+    expect(b).toContain("## Spec lines this task verifies\n- R2\n- R5\nRead the spec with slp_state {doc: \"spec\"} and check the change against these lines.\n\n## The change\ngit diff b1..c2");
+    expect(prereviewBrief("cache", { ...task, verifies: [] }, "c2", "b1", null)).toContain("## Spec lines this task verifies\n- none listed\n");
     expect(b).toContain("## The change\ngit diff b1..c2");
     expect(b).toContain("## Verify command\nnpm test");
     expect(b).toContain("## The Peer's report (unverified)\n/home/x/reports/T1-1.md");

@@ -22,7 +22,10 @@ export async function holdForPrereview(ctx: Ctx, peer: Identity, commit: string,
   const events = ctx.stores.feature(peer.project, feature).all();
   const task = deriveFeature(feature, events).tasks.get(peer.task!);
   if (!task || task.mergeCommit) return false; // after a merge the official review is scoped to the resolution (rev 5.27)
-  if (opsOf(events, "prereview_start").some((e) => e.data.task === task.id && e.data.attempt === task.attempt)) return false;
+  const started = opsOf(events, "prereview_start").filter((e) => e.data.task === task.id && e.data.attempt === task.attempt);
+  // Rev 5.28 (Part 4): a replay of the same report while its pre-review runs: the notice is already held.
+  if (started.some((e) => typeof e.data.agentId === "string" && e.data.commit === commit && !opsOf(events, "prereview_checked").some((c) => c.data.agentId === e.data.agentId))) return true;
+  if (started.length) return false;
   const reportPath = typeof report.data.reportPath === "string" ? report.data.reportPath : null;
   try {
     const agentId = await spawnPrereview(ctx, peer, commit, reportPath);

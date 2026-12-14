@@ -17,7 +17,7 @@ You review exactly commit ${commit} in a throwaway worktree. You do not change t
 - Severity says whether the spec covers the finding (rev 5.23):
   - "blocking": the code breaks a line of the spec, and a real user or caller can meet it. The plugin refuses a blocking finding without spec, trigger, repro or rule (rev 5.28):
     - spec: that line: a contract (C3), an Example (E18), a decision (D11), "verify" for the verify command, or the line of the spec that keeps old behaviour. A variant the spec does not describe is not that line.
-    - trigger: "normal" (a user or caller meets it in ordinary use), "uncommon" (real but infrequent: a dependency fails, a retry, a slow network, a second tab) or "contrived" (input the UI or API does not produce in normal use, an exact timing window, a second process in a narrow window, an environment set up wrong on purpose, access an attacker would not have; seen in our runs: year 10000, a block from 23:59:30 to 23:59:59, one exact window width). A contrived finding blocks only with exploit: who attacks, with what access a real attacker has, and what is lost. Otherwise file it as "outside_spec".
+    - trigger: "normal" (a user or caller meets it in ordinary use), "uncommon" (real but infrequent: a dependency fails, a retry, a slow network, a second tab) or "contrived" (input the UI or API does not produce in normal use, an exact timing window, a second process in a narrow window, an environment set up wrong on purpose, access an attacker would not have; seen in our runs: year 10000, a block from 23:59:30 to 23:59:59, one exact window width). A contrived finding blocks only with exploit: who attacks, with what access a real attacker has, and what is lost. Otherwise file it by level: "outside_spec" if you rate it critical or high, "non_blocking" if medium or low.
     - repro: a command that shows the problem on this exact commit, such as a failing test or a script that prints the wrong value. Save any file it needs outside your worktree (for example under "$TMPDIR") and pass its absolute path in repro_files: the plugin copies it for the Peer.
     - rule: one sentence naming the rule the code breaks, for example "every path that accepts image bytes checks the header for each format". Then search the diff and the code it calls for every place that breaks the same rule, and list them in instances as file:line.
   - "outside_spec": you rate it critical or high and cannot name a spec line. It does not fail the review: the Lead and the Supervisor decide whether to fix it now, later, or not at all.
@@ -61,7 +61,9 @@ export function reviewBrief(feature: string, task: TaskState, commit: string, le
   const last = earlier.at(-1)?.commit;
   // Rev 5.28 (Part 3): fresh full re-reviews were the noisiest variant in the research, and findings missed earlier in unchanged code were 14% of later rounds.
   const fails = earlier.length;
-  const scopeSection = fails >= SCOPED_AFTER_FAILS && last ? `\n## Scope (review ${fails + 1} of this task)\nThis task failed ${fails} review${fails === 1 ? "" : "s"}. This review covers three things:\n1. Each earlier blocking finding above: run its repro and the tests the fix adds for its rule, and look at its instances. One still open is a finding again; start its issue with "still open (<commit> <file:line>)".\n2. The fix: git diff ${last}..${commit}. Read all of it; a new finding there follows the usual rules.\n3. Code this fix did not change: a finding there blocks only with trigger "normal" or "uncommon" and only for lost or corrupted data, a security hole, a crash or the main flow broken. Anything else there is "outside_spec" or "non_blocking".\n` : "";
+  // Rev 5.28 (Part 3): after a merge, item 2 points at the merge scope below: git diff last..commit would include the merged-in code.
+  const fixItem = mergeCommit ? `The fix: what the Peer changed in and after the merge, as the "## Scope (after a merge)" section below says. Code the merge brought in is not this task's work.` : `The fix: git diff ${last}..${commit}. Read all of it; a new finding there follows the usual rules.`;
+  const scopeSection = fails >= SCOPED_AFTER_FAILS && last ? `\n## Scope (review ${fails + 1} of this task)\nThis task failed ${fails} review${fails === 1 ? "" : "s"}. This review covers three things:\n1. Each earlier blocking finding above: run its repro and the tests the fix adds for its rule, and look at its instances. One still open is a finding again; start its issue with "still open (<commit> <file:line>)".\n2. ${fixItem}\n3. Code this fix did not change: a finding there blocks only with trigger "normal" or "uncommon" and only for lost or corrupted data, a security hole, a crash or the main flow broken. Anything else there is "outside_spec" or "non_blocking".\n` : "";
   // Rev 5.27 (spec Part 3): after a merge (the queue's, or a merge_base task's), the reviewer checks what the Peer did: the resolution and any fix after it.
   const mergeSection = mergeCommit ? `\n## Scope (after a merge)\nA branch was merged into this task (the feature branch by the merge queue, or the base branch for a merge_base task). Review only what the Peer changed in and after that merge: the conflict resolution (git show --remerge-diff ${mergeCommit})${mergeCommit !== commit ? ` and the commits after the merge (git diff ${mergeCommit}..${commit})` : ""}. The code the merge brought in is not this task's work. Outside that, report a finding only if it is critical.\n` : "";
   return `[SLP] Review commit ${commit} for task ${task.id}: ${task.title}
@@ -95,7 +97,7 @@ You review exactly commit ${commit}, the head of the feature branch, in a throwa
 - Severity says whether the spec covers the finding (rev 5.23):
   - "blocking": the code breaks a line of the spec, and a real user or caller can meet it. The plugin refuses a blocking finding without spec, trigger, repro or rule (rev 5.28):
     - spec: that line: a contract (C3), an Example (E18), a decision (D11), "verify" for the verify command, or the line of the spec that keeps old behaviour. A variant the spec does not describe is not that line.
-    - trigger: "normal" (a user or caller meets it in ordinary use), "uncommon" (real but infrequent: a dependency fails, a retry, a slow network, a second tab) or "contrived" (input the UI or API does not produce in normal use, an exact timing window, a second process in a narrow window, an environment set up wrong on purpose, access an attacker would not have; seen in our runs: year 10000, a block from 23:59:30 to 23:59:59, one exact window width). A contrived finding blocks only with exploit: who attacks, with what access a real attacker has, and what is lost. Otherwise file it as "outside_spec".
+    - trigger: "normal" (a user or caller meets it in ordinary use), "uncommon" (real but infrequent: a dependency fails, a retry, a slow network, a second tab) or "contrived" (input the UI or API does not produce in normal use, an exact timing window, a second process in a narrow window, an environment set up wrong on purpose, access an attacker would not have; seen in our runs: year 10000, a block from 23:59:30 to 23:59:59, one exact window width). A contrived finding blocks only with exploit: who attacks, with what access a real attacker has, and what is lost. Otherwise file it by level: "outside_spec" if you rate it critical or high, "non_blocking" if medium or low.
     - repro: a command that shows the problem on this exact commit, such as a failing test or a script that prints the wrong value. Save any file it needs outside your worktree (for example under "$TMPDIR") and pass its absolute path in repro_files: the plugin copies it for the Peer.
     - rule: one sentence naming the rule the code breaks, for example "every path that accepts image bytes checks the header for each format". Then search the diff and the code it calls for every place that breaks the same rule, and list them in instances as file:line.
   - "outside_spec": you rate it critical or high and cannot name a spec line. It does not fail the review: the Lead and the Supervisor decide whether to fix it now, later, or not at all.
@@ -151,6 +153,7 @@ You read exactly commit ${commit} in a throwaway worktree with a fresh eye, befo
 - If a tool asks for a permission, the plugin denies it: nobody watches your tab. Do not try another way: ask the Lead with slp_ask.
 - The command runner refuses commands that contain rm -f or rm -rf (seen in real runs). Put scratch files in a directory from mktemp -d and leave it there; do not clean up with rm.
 - Every finding cites file:line, the command you ran, and trigger: "normal" (a user or caller meets it in ordinary use) or "uncommon" (real but infrequent).
+- Put every doubt in a finding, not in slp_ask or slp_challenge: the Lead has not seen this work yet.
 - Finish with slp_prereview {commit, findings} (an empty list when you found nothing), then end your turn.
 
 ${COMMON}`;
@@ -160,6 +163,10 @@ export function prereviewBrief(feature: string, task: TaskState, commit: string,
   return `[SLP] Pre-review of commit ${commit} for task ${task.id}: ${task.title}
 Feature: ${feature}
 ${task.outcome ? `\n## Outcome\n${task.outcome}\n` : ""}${task.mechanism ? `\n## Mechanism\n${task.mechanism}\n` : ""}
+## Spec lines this task verifies
+${task.verifies.map((v) => `- ${v}`).join("\n") || "- none listed"}
+Read the spec with slp_state {doc: "spec"} and check the change against these lines.
+
 ## The change
 git diff ${base}..${commit}
 

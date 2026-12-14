@@ -88,7 +88,10 @@ async function afterPeerImplTurn(ctx: Ctx, ident: Identity, calledTool: boolean)
     // Checked before nudges.reset, so repeated dirty turns still reach noReportNudges and escalate.
     // Files the plugin left out on purpose (sensitive, protected) are not new work.
     const leftOut = new Set(out.outcome === "committed" ? [...out.flags.excludedSensitive, ...out.flags.excludedProtected] : []);
-    if (!calledTool && ident.worktree && changedFiles(ident.worktree).some((f) => !leftOut.has(f))) await nudgeOrEscalate(ctx, ident);
+    // Rev 5.28 (Part 4): a Peer that answers pre-review findings with text only never reaches the Lead; nudge it, then escalate.
+    const attempt = deriveFeature(feature, events).tasks.get(ident.task!)?.attempt;
+    const answeredWithText = events.some((e) => e.kind === "ops" && e.data.type === "prereview_checked" && e.data.task === ident.task && e.data.attempt === attempt && Number(e.data.findings) > 0 && e.seq > (report?.seq ?? 0));
+    if (!calledTool && ((ident.worktree && changedFiles(ident.worktree).some((f) => !leftOut.has(f))) || answeredWithText)) await nudgeOrEscalate(ctx, ident);
     return;
   }
   const told = () => {
@@ -388,7 +391,7 @@ async function tickOnce(ctx: Ctx): Promise<void> {
           continue;
         }
         // Rev 5.28 (Part 4): a pre-review that never ended must not hold the Lead's notice for ever.
-        await endStalePrereviews(ctx, project, feature);
+        try { await endStalePrereviews(ctx, project, feature); } catch (error) { ctx.log("pre-review net failed", error); }
         const st = deriveFeature(feature, ctx.stores.feature(project, feature).all());
         // Rev 5.27 (spec Part 2): overlaps between running Peers, at most every 2 minutes per feature.
         const okey = `${project}/${feature}`;

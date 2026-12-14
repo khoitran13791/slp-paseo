@@ -12,6 +12,7 @@ Contents:
 - [Survey](#survey-rev-518)
 - [Design step](#design-step-rev-525)
 - [Final review](#final-review-rev-519)
+- [Evidence-based review](#evidence-based-review-rev-528)
 - [QA](#qa-rev-517)
 - [Parallel Peers](#parallel-peers-rev-527)
 - [Supervisor host work](#supervisor-host-work)
@@ -78,6 +79,8 @@ All keys are optional; defaults are in [`plugin/server/config.ts`](../plugin/ser
 | `models.allowed` | `[]` (any) | Models a plan may assign to a task |
 | `review.task` | `{ "model": null, "thinkingOptionId": null }` | Model and thinking of each task's reviewer; `null` keeps the "Peer review" profile's. The final review always uses the profile (see [Final review](#final-review-rev-519)) |
 | `flags.finalReview` | `true` | One review of the whole feature before QA and ship. If `false`, QA and the ship package do not wait for it |
+| `review.pre` | `{ "model": null, "thinkingOptionId": null }` | Model and thinking of the pre-reviewer (rev 5.28); `null` takes `review.task`'s, then the "Peer review" profile's |
+| `flags.preReview` | `true` | A fresh-context pre-review of each task's first green report, before the Lead sees it (rev 5.28) |
 | `flags.supervisorPlanApproval` | `true` | The Supervisor checks and approves the Lead's plan. If `false`, plans are approved automatically |
 | `flags.qa` | `true` | Run QA before the ship package (see [QA](#qa-rev-517)). If `false`, `slp_qa` says "QA is off" and the ship package does not need a QA result |
 | `flags.survey` | `true` | The Lead surveys the repo before you choose the feature's direction (see [Survey](#survey-rev-518)). If `false`, the flow is as in rev 5.17 (a live Lead still gets clarifications via `slp_send`): no survey step, no plan-size warning |
@@ -149,6 +152,15 @@ in `~/.slp/config.json`, then `$PASEO plugin reload slp`. Each task's reviewer t
 - The ship package has a `## Final review` section with each counted review and its non-blocking findings.
 - **Findings outside the spec (rev 5.23):** a finding blocks only when the reviewer names the spec line the code breaks (`spec`). A serious finding no spec line covers is `outside_spec`: it does not fail the review. The Lead settles each one (fix, later or drop) in one `slp_rule` with `settle`, and the Supervisor answers once with `slp_settle`. `slp_accept` waits for that answer, and so do `slp_qa` and `slp_ship_package` for the final review. The human is asked only when the two disagree, when the fix changes something the human decided or adds a task or goes over the estimate, or when they want to leave lost data or a security hole unfixed. The ship package lists the outcome in `## Found outside the spec`.
 - An in-flight feature gets the gate on the next plugin reload. Its Lead still has the old prompt, so the first `slp_qa` refusal tells the Supervisor what the Lead must run. Set `flags.finalReview: false` to finish a run without it.
+
+## Evidence-based review (rev 5.28)
+
+In seven real runs, 59% of task reviews failed, 45% of blocking findings were contrived cases, and over half of later-round findings were sibling cases of a fix. Rev 5.28 changes four things:
+
+- **A blocking finding carries evidence.** Besides the spec line, it needs `trigger` (`normal` or `uncommon`; `contrived` blocks only with an `exploit` a real attacker could run), `repro` (a command that shows the problem on that commit) and `rule` (the rule the code breaks), plus `instances` (every place that breaks it). Files a repro needs are copied to `~/.slp/<project>/features/<slug>/reviews/<task>-<n>/`. Anything else serious is `outside_spec`.
+- **The Peer fixes the rule.** It runs the repro, turns it into a test, writes a table or property test for the whole rule, fixes, and reports per finding. A rule that repeats across tasks gets a shared helper from the Lead.
+- **Re-reviews are scoped from the second review:** earlier findings, the fix diff, and only serious realistic problems elsewhere. After three failed reviews the Lead's notice asks it to review the approach; nothing is capped.
+- **Pre-review.** A task's first green report goes to a fresh-context pre-reviewer (the "Peer review" vendor, `review.pre`'s model) before the Lead sees it. Its findings go to the Peer only and block nothing. If it finds nothing, never answers or disappears, the Lead is told as usual (it is skipped after 30 minutes without an answer). Turn it off with `flags.preReview: false`.
 
 ## QA (rev 5.17)
 

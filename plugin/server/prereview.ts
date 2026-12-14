@@ -8,7 +8,7 @@ import { identRepo, retireAgent, spawnPrereview } from "./tools/work";
 interface PreFinding { file: string; line?: number; issue: string; command: string; trigger: string }
 
 const opsOf = (events: readonly SlpEvent[], type: string) => events.filter((e) => e.kind === "ops" && e.data.type === type);
-export const prereviewNudgeKey = (agentId: string): string => `nudge:${agentId}`;
+export const PREREVIEW_MAX_MINUTES = 30;
 
 /**
  * Rev 5.28 (Part 4): on a task attempt's first green report with status done or done_with_concerns, start a pre-reviewer and hold
@@ -37,7 +37,7 @@ export async function holdForPrereview(ctx: Ctx, peer: Identity, commit: string,
 }
 
 /**
- * End a pre-review once: record it, send findings to the Peer (the Lead hears nothing until the Peer reports again), or send the
+ * Rev 5.28 (Part 4): end a pre-review once: record it, send findings to the Peer (the Lead hears nothing until the Peer reports again), or send the
  * held notice to the Lead when there are none or the pre-review was skipped, then retire the pre-reviewer. A notice of an older
  * commit is not sent: the Peer's newer report already reached the Lead. Everything up to the retire runs synchronously, so a
  * caller that cannot await (retireLost, failedAfterTurn) still gets its notice out.
@@ -51,29 +51,54 @@ export async function endPrereview(ctx: Ctx, pre: Identity, answer: SlpEvent | n
   const c7 = String(pre.reviewCommit ?? "").slice(0, 7);
   appendPlugin(ctx, pre.project, feature, { kind: "ops", data: { type: "prereview_checked", task: pre.task, attempt: start?.data.attempt ?? null, agentId: pre.agentId, commit: pre.reviewCommit, findings: findings.length, ...(skipped ? { skipped } : {}), summary: `${pre.task}: pre-review of ${c7}: ${skipped ? `skipped (${skipped})` : `${findings.length} finding(s)`}` } });
   const task = deriveFeature(feature, ctx.stores.feature(pre.project, feature).all()).tasks.get(pre.task!);
-  if (task && findings.length && (task.status === "reported" || task.status === "assigned")) {
+  // A task parked behind a spec-level challenge still hears of its pre-review; only a task that is over (accepted, dropped) or not running has no use for it.
+  const live = !!task && task.status !== "accepted" && task.status !== "dropped" && task.status !== "pending";
+  if (task && live && findings.length) {
     const lines = findings.map((f) => `- ${f.file}${f.line ? `:${f.line}` : ""} ${f.issue} (ran: ${f.command}; ${f.trigger})`).join("\n");
     const peer: Address = { role: "peer-impl", project: pre.project, feature, task: pre.task };
     notify(ctx, peer, `A fresh-context pre-review of ${c7} found ${findings.length} problem${findings.length === 1 ? "" : "s"} before the Lead sees your work:\n${lines}\nFix each one the way you fix review findings, or say in your report why you leave it. Then slp_report again; your report lists, per finding, what you fixed (with its test) or why you left it.`);
-  } else if (task && !findings.length && task.lastCommit === pre.reviewCommit && task.status === "reported") {
+  } else if (task && live && !findings.length && task.lastCommit === pre.reviewCommit) {
     const notice = typeof start?.data.notice === "string" ? start.data.notice : `${pre.task} committed ${c7}.`;
     notify(ctx, leadAddress(pre.project, feature), `${notice}\nPre-review: ${skipped ? `skipped (${skipped})` : "no findings"}.`);
   }
   await retireAgent(ctx, pre, identRepo(ctx, pre)).catch((error) => ctx.log(`could not retire pre-reviewer ${pre.agentId}`, error));
 }
 
-/** After a pre-reviewer's turn: invalid if it changed tracked files, ended on its answer, nudged once if it gave none, then given up. */
+/**
+ * Rev 5.28 (Part 4): after a pre-reviewer's turn: invalid if it changed tracked files, ended on its answer; a turn that ended with
+ * no answer and no tool call ends the pre-review at once (no nudge: the Lead's notice waits on it). A turn with a tool call and no
+ * answer (canceled, a pending ask) is left to endStalePrereviews.
+ */
 export async function afterPrereviewTurn(ctx: Ctx, pre: Identity, calledTool: boolean, changedTracked: boolean): Promise<void> {
   if (changedTracked) { await endPrereview(ctx, pre, null, "it changed tracked files"); return; }
-  const events = ctx.stores.feature(pre.project, pre.feature!).all();
-  const answer = [...events].reverse().find((e) => e.kind === "prereview" && e.by_agent === pre.agentId && e.data.commit === pre.reviewCommit) ?? null;
-  if (answer) { ctx.router.dropKey(prereviewNudgeKey(pre.agentId!)); await endPrereview(ctx, pre, answer, null); return; }
+  const answer = answerOf(ctx, pre);
+  if (answer) { await endPrereview(ctx, pre, answer, null); return; }
   if (calledTool) return;
-  if (ctx.nudges.shouldNudge(pre.agentId!, ctx.config.limits.noReportNudges)) {
-    notify(ctx, { role: pre.role, project: pre.project, feature: pre.feature, task: pre.task }, "You ended your turn without slp_prereview. Finish with slp_prereview {commit, findings}.", { key: prereviewNudgeKey(pre.agentId!) });
-    return;
+  await endPrereview(ctx, pre, null, "it ended its turn without slp_prereview");
+}
+
+/** The pre-reviewer's recorded slp_prereview answer for its commit, if any. */
+export function answerOf(ctx: Ctx, pre: Identity): SlpEvent | null {
+  return [...ctx.stores.feature(pre.project, pre.feature!).all()].reverse().find((e) => e.kind === "prereview" && e.by_agent === pre.agentId && e.data.commit === pre.reviewCommit) ?? null;
+}
+
+/**
+ * Rev 5.28 (Part 4): the safety net. A pre-reviewer that never ended its pre-review (a restart, a canceled turn, an exhausted usage
+ * limit, an archive) would hold the Lead's notice for ever. After PREREVIEW_MAX_MINUTES the pre-review ends as skipped, or with
+ * the answer it recorded, and the held notice goes out.
+ */
+export async function endStalePrereviews(ctx: Ctx, project: string, feature: string): Promise<void> {
+  const events = ctx.stores.feature(project, feature).all();
+  for (const start of opsOf(events, "prereview_start")) {
+    const agentId = start.data.agentId;
+    if (typeof agentId !== "string") continue;
+    if (opsOf(events, "prereview_checked").some((e) => e.data.agentId === agentId)) continue;
+    if ((ctx.now().getTime() - Date.parse(start.ts)) / 60_000 < PREREVIEW_MAX_MINUTES) continue;
+    const pre = ctx.identities.active(project).find((i) => i.agentId === agentId)
+      ?? ({ role: "peer-review", project, feature, task: String(start.data.task), agentId, reviewCommit: String(start.data.commit), pre: true } as unknown as Identity); // already retired: the notice still goes out
+    const answer = answerOf(ctx, pre);
+    await endPrereview(ctx, pre, answer, answer ? null : `it gave no answer in ${PREREVIEW_MAX_MINUTES} minutes`);
   }
-  await endPrereview(ctx, pre, null, "it ended its turns without slp_prereview");
 }
 
 /** The line a later commit notice of the same attempt carries, once a pre-review sent findings to the Peer. */

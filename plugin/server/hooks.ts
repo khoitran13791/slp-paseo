@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { appendPlugin, featuresTouching, leadAddress, notify, supervisorAddress, syncHumanMessages, type Ctx } from "./context";
-import { afterPrereviewTurn, endPrereview, holdForPrereview, prereviewNote } from "./prereview";
+import { afterPrereviewTurn, answerOf, endStalePrereviews, endPrereview, holdForPrereview, prereviewNote } from "./prereview";
 import { OwnCommitsError, processChallengeEvidence, verifyFailReason } from "./evidence";
 import { changedFiles, trackedChanges } from "./git";
 import type { TimelineItemLike } from "./human";
@@ -148,7 +148,7 @@ function failedAfterTurn(ctx: Ctx, ident: Identity, error: unknown): void {
   ctx.log(`after the turn of ${ident.role} ${ident.agentId}: ${message}`, error);
   if (!ident.feature) return;
   // Rev 5.28 (Part 4): a pre-review that cannot be checked is skipped, so the Lead still hears of the task.
-  if (ident.pre) { void endPrereview(ctx, ident, null, "the plugin could not check it").catch((e) => ctx.log("could not end the pre-review", e)); return; }
+  if (ident.pre) { void endPrereview(ctx, ident, answerOf(ctx, ident), "the plugin could not check it").catch((e) => ctx.log("could not end the pre-review", e)); return; }
   try {
     const events = ctx.stores.feature(ident.project, ident.feature).all();
     const review = ident.role === "peer-review";
@@ -186,7 +186,7 @@ async function nudgeOrEscalate(ctx: Ctx, ident: Identity): Promise<void> {
 async function afterReviewTurn(ctx: Ctx, ident: Identity, calledTool: boolean): Promise<void> {
   const extra = ident.feature && ident.agentId ? agentWorktrees(ctx.stores.feature(ident.project, ident.feature).all(), ident.agentId) : [];
   const changed = (ident.worktree && trackedChanges(ident.worktree).length > 0) || extra.some((x) => existsSync(x.worktree) && trackedChanges(x.worktree).length > 0);
-  if (ident.pre) { await afterPrereviewTurn(ctx, ident, calledTool, !!changed); return; } // rev 5.28 (Part 4)
+  if (ident.pre) { await afterPrereviewTurn(ctx, ident, calledTool, !!changed); return; } // Rev 5.28 (Part 4)
   if (changed) {
     appendPlugin(ctx, ident.project, ident.feature, { kind: "ops", data: { type: "review_invalidated", task: ident.task, commit: ident.reviewCommit, summary: `review of ${ident.task} changed tracked files` } });
     await retireAgent(ctx, ident, identRepo(ctx, ident));
@@ -280,6 +280,8 @@ export function onPermissionResolved(ctx: Ctx, agentId: string): void {
 
 export function onAgentArchived(ctx: Ctx, agentId: string): void {
   const ident = ctx.identities.byAgent(agentId);
+  // Rev 5.28 (Part 4): an archived pre-reviewer will never answer; the Lead still hears of the task.
+  if (ident?.pre && ident.feature) void endPrereview(ctx, ident, answerOf(ctx, ident), "the pre-reviewer was archived").catch((e) => ctx.log("could not end the pre-review", e));
   if (ident) ctx.identities.retire(ident.tokenHash);
 }
 
@@ -289,7 +291,7 @@ function retireLost(ctx: Ctx, ident: Identity): void {
   ctx.pendingPermissions.delete(ident.agentId ?? "");
   if (ident.agentId) ctx.resumes.clear(ident.agentId);
   if (!ident.feature) return;
-  if (ident.pre) { void endPrereview(ctx, ident, null, "the pre-reviewer is gone").catch((e) => ctx.log("could not end the pre-review", e)); return; } // rev 5.28 (Part 4)
+  if (ident.pre) { void endPrereview(ctx, ident, answerOf(ctx, ident), "the pre-reviewer is gone").catch((e) => ctx.log("could not end the pre-review", e)); return; } // Rev 5.28 (Part 4)
   if (ident.role === "peer-impl" || ident.role === "peer-review") notify(ctx, leadAddress(ident.project, ident.feature), `${ident.role} ${ident.task} is gone (closed or lost by the daemon). Its worktree and branch are kept; spawn a new Peer to continue.`);
   if (ident.role === "lead") notify(ctx, supervisorAddress(ident.project, ident.feature), `The lead of ${ident.feature} is gone (closed or lost by the daemon). Start a new one with slp_spawn {role: "lead"}; it resumes in the same worktree.`);
   if (ident.role === "qa") notify(ctx, supervisorAddress(ident.project, ident.feature), `QA of ${ident.feature} is gone (closed or lost by the daemon) before it submitted. Call slp_qa again.`);
@@ -334,6 +336,7 @@ export async function onAgentClosed(ctx: Ctx, agentId: string): Promise<void> {
   if (presence === "unknown") return;
   // Kept: the parent hears it, because on Paseo 0.12 a crashed agent can look the same, and a human may have closed it to stop it.
   if (!ident.feature || quiet) return;
+  if (ident.pre) return; // Rev 5.28 (Part 4): the Lead never heard of it; endStalePrereviews covers a pre-reviewer that does not come back
   if (ident.role === "peer-impl" || ident.role === "peer-review") { notify(ctx, leadAddress(ident.project, ident.feature), `The runtime of ${ident.role} ${ident.task} closed (its session is saved). The next message should reopen it; if a message to it fails, the plugin retires it and tells you. If it does not answer, slp_release ${ident.task} and spawn a new Peer.`); ctx.flags.closeNotified.add(agentId); }
   if (ident.role === "lead") { notify(ctx, supervisorAddress(ident.project, ident.feature), `The runtime of the lead of ${ident.feature} closed (its session is saved). The next message should reopen it; if a message to it fails, the plugin retires it and tells you, and you start a new Lead with slp_spawn {role: "lead"}.`); ctx.flags.closeNotified.add(agentId); }
 }
@@ -384,6 +387,8 @@ async function tickOnce(ctx: Ctx): Promise<void> {
           if (dropped) appendPlugin(ctx, project, feature, { kind: "ops", data: { type: "messages_dropped", count: dropped, summary: `${dropped} message(s) dropped: no agent of ${feature} is left` } });
           continue;
         }
+        // Rev 5.28 (Part 4): a pre-review that never ended must not hold the Lead's notice for ever.
+        await endStalePrereviews(ctx, project, feature);
         const st = deriveFeature(feature, ctx.stores.feature(project, feature).all());
         // Rev 5.27 (spec Part 2): overlaps between running Peers, at most every 2 minutes per feature.
         const okey = `${project}/${feature}`;

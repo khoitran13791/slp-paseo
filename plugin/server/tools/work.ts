@@ -347,7 +347,8 @@ export async function retireAgent(ctx: Ctx, i: Identity, repo: string): Promise<
   ctx.identities.retire(i.tokenHash);
   if (i.agentId) ctx.resumes.clear(i.agentId);
   // Messages are addressed by role: a "Verify failed" left for this Peer would reach the next Peer of the same task.
-  if (i.role === "peer-impl" || i.role === "peer-review" || i.role === "qa") ctx.router.drop((to) => to.role === i.role && to.project === i.project && to.feature === i.feature && (to.task ?? null) === (i.task ?? null));
+  // Rev 5.28 (Part 4): a pre-reviewer gets no queued messages, and shares its address with the task's official reviewer: dropping would remove that reviewer's.
+  if (!i.pre && (i.role === "peer-impl" || i.role === "peer-review" || i.role === "qa")) ctx.router.drop((to) => to.role === i.role && to.project === i.project && to.feature === i.feature && (to.task ?? null) === (i.task ?? null));
   const stopped = i.agentId ? await ctx.paseo().agents.ref(i.agentId).archive().then(() => true, () => false) : true;
   if (i.workspaceId) await ctx.paseo().workspaces.ref(i.workspaceId).archive().catch(() => undefined); // a directory workspace: Paseo only drops the record
   // What the agent left running in the worktrees it loses goes first; only SLP's own worktrees, never the main checkout.

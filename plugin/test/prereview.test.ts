@@ -1,7 +1,7 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { onAgentClosed, onTurnEnded, onTurnStarted } from "../server/hooks";
+import { onAgentClosed, onTurnEnded, onTurnStarted, tick } from "../server/hooks";
 import { deriveFeature } from "../server/store/derive";
 import { withLeadAndPlan } from "./helpers";
 
@@ -61,16 +61,34 @@ describe("pre-review flow (rev 5.28 Part 4)", () => {
     const blocked = await firstReport(PRE, "blocked");
     expect(blocked.preIdent()).toBeNull();
   });
-  it("nudges a pre-reviewer once, then gives up and sends the held notice (Review Focus 1)", async () => {
+  it("ends a pre-review at once when the pre-reviewer's turn ends without slp_prereview, and sends the held notice (Review Focus 1)", async () => {
     const r = await firstReport();
     const pre = r.preIdent()!;
     await onTurnStarted(r.ctx, pre.agentId!);
     await onTurnEnded(r.ctx, { agent: { id: pre.agentId! }, outcome: done });
-    expect(r.paseo.sent.some((s) => s.agentId === pre.agentId && s.text.includes("You ended your turn without slp_prereview"))).toBe(true);
+    expect(r.toLead().some((t) => /T1 committed[\s\S]*Pre-review: skipped \(it ended its turn without slp_prereview\)\./.test(t))).toBe(true);
+    expect(r.paseo.sent.some((s) => s.agentId === pre.agentId)).toBe(false);
+  });
+  it("sends the held notice after 30 minutes without an answer, and not at 29 (safety net)", async () => {
+    const r = await firstReport();
+    const t0 = Date.now();
+    r.ctx.now = () => new Date(t0 + 29 * 60_000);
+    await tick(r.ctx);
+    await r.ctx.router.flush();
     expect(r.toLead().some((t) => /T1 committed/.test(t))).toBe(false);
-    await onTurnStarted(r.ctx, pre.agentId!);
+    r.ctx.now = () => new Date(t0 + 31 * 60_000);
+    await tick(r.ctx);
+    await r.ctx.router.flush();
+    expect(r.toLead().some((t) => /T1 committed[\s\S]*Pre-review: skipped \(it gave no answer in 30 minutes\)\./.test(t))).toBe(true);
+  });
+  it("still sends the held notice to the Lead when a spec-level challenge parked the task during the pre-review", async () => {
+    const r = await firstReport();
+    const pre = r.preIdent()!;
+    await r.call(r.lead, "slp_challenge", { target: "T1", level: "spec", claim: "contract is wrong", evidence: "test retry exits 1: expected 200", impact: "T1", smallest_correction: "fix the contract" });
+    expect(deriveFeature("cache", r.events()).tasks.get("T1")!.status).toBe("parked");
+    await r.call(pre, "slp_prereview", { commit: pre.reviewCommit!, findings: [] });
     await onTurnEnded(r.ctx, { agent: { id: pre.agentId! }, outcome: done });
-    expect(r.toLead().some((t) => /T1 committed[\s\S]*Pre-review: skipped \(it ended its turns without slp_prereview\)\./.test(t))).toBe(true);
+    expect(r.toLead().some((t) => /T1 committed[\s\S]*Pre-review: no findings\./.test(t))).toBe(true);
   });
   it("sends the held notice when the pre-reviewer is gone (Review Focus 1)", async () => {
     const r = await firstReport();
@@ -89,8 +107,9 @@ describe("pre-review flow (rev 5.28 Part 4)", () => {
     await r.call(r.peer, "slp_report", { status: "done", message: "again", report: "Changed after the human asked." });
     await onTurnEnded(r.ctx, { agent: { id: r.peer.agentId! }, outcome: done });
     expect(r.toLead().filter((t) => /T1 committed/.test(t))).toHaveLength(1);
-    await r.call(pre, "slp_prereview", { commit: pre.reviewCommit!, findings: [] });
+    await r.call(pre, "slp_prereview", { commit: pre.reviewCommit!, findings: [{ file: "src.ts", line: 1, issue: "stale finding", command: "cat src.ts", trigger: "normal" }] });
     await onTurnEnded(r.ctx, { agent: { id: pre.agentId! }, outcome: done });
+    expect(r.toPeer().some((t) => t.includes("- src.ts:1 stale finding"))).toBe(true);
     expect(r.toLead().filter((t) => /T1 committed/.test(t))).toHaveLength(1);
   });
   it("tells the Lead as usual when the pre-reviewer cannot start, and does not try again on the next report (Review Focus 5)", async () => {
@@ -105,5 +124,11 @@ describe("pre-review flow (rev 5.28 Part 4)", () => {
     expect(r.paseo.sent.some((s) => s.agentId === r.lead.agentId && /T1 committed/.test(s.text))).toBe(true);
     expect(r.events().find((e) => e.kind === "ops" && e.data.type === "prereview_start")!.data).toMatchObject({ agentId: null, error: expect.any(String) });
     expect(deriveFeature("cache", r.events()).tasks.get("T1")!.status).toBe("reported");
+    writeFileSync(join(peer.worktree!, "src.ts"), "export const x = 2;\n");
+    await onTurnStarted(r.ctx, peer.agentId!);
+    await r.call(peer, "slp_report", { status: "done", message: "again", report: "Again." });
+    await onTurnEnded(r.ctx, { agent: { id: peer.agentId! }, outcome: done });
+    expect(r.events().filter((e) => e.kind === "ops" && e.data.type === "prereview_start")).toHaveLength(1);
+    expect(r.paseo.sent.filter((s) => s.agentId === r.lead.agentId && /T1 committed/.test(s.text))).toHaveLength(2);
   });
 });

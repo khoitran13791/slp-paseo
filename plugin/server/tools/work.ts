@@ -12,6 +12,7 @@ import { stopProcessesIn } from "../reap";
 import type { ToolDef } from "../mcp/server";
 import { contractQueues, contractsOf, holderOf, isContract } from "../planCheck";
 import { FINAL, finalReviewBlockers, finalReviewMissing, renderFinalReview } from "../finalReview";
+import { storeReproFiles } from "../repro";
 import { firstScreenNote, firstScreenTask, storeTaskPictures } from "../design";
 import { finalReviewBrief, leadKickoff, reviewBrief, surveyKickoff, taskBrief, type EarlierReview } from "../prompts";
 import { latestQaResult, qaBases, renderQa, type QaResult } from "../qa";
@@ -134,6 +135,13 @@ function shipSuitesNotice(feature: string, r: SuitesResult, heads: Record<string
 export function pipelineDeps(ctx: Ctx, project: string, feature: string, slot: number | null = 0): PipelineDeps {
   const env = { SLP_SLOT: String(slot ?? 0) };
   return { store: ctx.stores.feature(project, feature), config: ctx.config, run: (runner, worktree, command, timeout) => ctx.run(runner, worktree, command, timeout, env), now: () => ctx.now() };
+}
+/** Rev 5.28 (Part 1, Part 2): what a blocking finding lacks besides spec, or null. A contrived trigger blocks only with an exploit. */
+export function blockingProblem(f: { trigger?: string; repro?: string; rule?: string; exploit?: string }): string | null {
+  const missing = [!f.trigger && "trigger", !f.repro && "repro", !f.rule && "rule"].filter((m): m is string => typeof m === "string");
+  if (missing.length) return `lacks ${missing.join(", ")}`;
+  if (f.trigger === "contrived" && !f.exploit) return 'has trigger "contrived" and no exploit';
+  return null;
 }
 /** Failed reviews of `task` on commits before `commit`, with their blocking findings, so a re-review checks them first. */
 export function earlierReviews(events: readonly SlpEvent[], task: string, commit: string): EarlierReview[] {
@@ -709,19 +717,33 @@ export function workTools(ctx: Ctx): ToolDef[] {
     defineTool({
       name: "slp_review", description: "Submit your review of the commit you were assigned.",
       roles: ["peer-review"],
-      input: z.object({ commit: z.string(), verdict: z.enum(["pass", "fail"]), findings: z.array(z.object({ severity: z.enum(["blocking", "outside_spec", "non_blocking"]), spec: z.string().min(1).optional(), file: z.string(), line: z.number().int().optional(), issue: z.string(), command: z.string().optional() })).default([]) }),
+      input: z.object({ commit: z.string(), verdict: z.enum(["pass", "fail"]), findings: z.array(z.object({
+        severity: z.enum(["blocking", "outside_spec", "non_blocking"]), spec: z.string().min(1).optional(), file: z.string(), line: z.number().int().optional(), issue: z.string(), command: z.string().optional(),
+        // Rev 5.28 (Part 1, Part 2): the evidence a blocking finding carries.
+        trigger: z.enum(["normal", "uncommon", "contrived"]).optional(), repro: z.string().min(1).optional(), repro_files: z.array(z.string()).default([]),
+        exploit: z.string().min(1).optional(), rule: z.string().min(1).optional(), instances: z.array(z.string()).default([]),
+      })).default([]) }),
       run(who, a) {
         if (a.commit !== who.reviewCommit) throw new ToolError(`you were assigned commit ${who.reviewCommit}, not ${a.commit}`);
         // Rev 5.23: a finding blocks only when it names the spec line the code breaks.
         const unnamed = a.findings.findIndex((f) => f.severity === "blocking" && !f.spec);
         if (unnamed >= 0) throw new ToolError(`finding ${unnamed + 1} is "blocking" but names no spec line: set spec to the contract, Example, decision or verify command the code breaks (C3, E18, D11, "verify"), or file it as "outside_spec"`);
+        // Rev 5.28 (Part 1): 45% of blocking findings in seven real runs were contrived, Leads overruled reviews on 15 tasks, and the verify command caught none.
+        for (const [i, f] of a.findings.entries()) {
+          const problem = f.severity === "blocking" ? blockingProblem(f) : null;
+          if (problem) throw new ToolError(`finding ${i + 1} is "blocking" but ${problem}. A blocking finding needs trigger ("normal" or "uncommon"; "contrived" only with exploit: who attacks, with what access a real attacker has, and what is lost), repro (a command that shows the problem on this commit) and rule (one sentence naming the rule the code breaks). Add them, or file it as "outside_spec"`);
+        }
         const blocking = a.findings.filter((f) => f.severity === "blocking").length;
         const outside = a.findings.filter((f) => f.severity === "outside_spec").length;
         if (a.verdict === "fail" && blocking === 0) throw new ToolError('verdict "fail" needs at least one blocking finding (one that names the spec line it breaks). Findings outside the spec do not fail a review: file them as "outside_spec" and send verdict "pass"; the Lead and the Supervisor settle them');
         if (a.verdict === "pass" && blocking > 0) throw new ToolError('verdict "pass" cannot carry a blocking finding: send verdict "fail", or change the finding to "outside_spec" when no spec line covers it');
-        appendAs(ctx, who, who.feature!, { kind: "review", data: { task: who.task, commit: a.commit, verdict: a.verdict, blocking, outside, findings: a.findings } });
+        const copies = storeReproFiles(ctx.stores.featureDir(who.project, who.feature!), who.task!, a.findings.map((f) => f.repro_files), who.worktree);
+        const findings = a.findings.map((f, i) => ({ ...f, repro_files: copies.stored[i] ?? [] }));
+        appendAs(ctx, who, who.feature!, { kind: "review", data: { task: who.task, commit: a.commit, verdict: a.verdict, blocking, outside, findings } });
         if (who.agentId) ctx.toolCalls.set(who.agentId, Date.now());
-        return "Review recorded. End your turn: the plugin checks your worktree, then passes the review to the Lead.";
+        const copied = copies.dir ? ` Repro files copied to ${copies.dir}.` : "";
+        const skipped = copies.skipped.length ? ` Not copied: ${copies.skipped.join("; ")}.` : "";
+        return `Review recorded.${copied}${skipped} End your turn: the plugin checks your worktree, then passes the review to the Lead.`;
       },
     }),
     defineTool({

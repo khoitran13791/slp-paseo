@@ -207,6 +207,8 @@ export async function ready(over: Record<string, unknown> = {}) {
 }
 
 export const TASKS = [{ id: "T1", title: "add src", dependsOn: [], verifies: [], touchSet: ["src.ts"], verify: "test -f src.ts" }, { id: "T2", title: "more", dependsOn: ["T1"], verifies: [], touchSet: [], verify: "true" }];
+/** Rev 5.28 (Part 1): what a blocking finding needs besides spec. Tests about other rules spread it into their blocking findings. */
+export const REAL = { trigger: "normal", repro: "test -f src.ts", rule: "every save writes src.ts" } as const;
 
 export async function withLeadAndPlan(tasks: Array<Record<string, unknown>> = TASKS, before?: (r: Awaited<ReturnType<typeof ready>>) => void, over: Record<string, unknown> = {}) {
   const r = await ready(over);

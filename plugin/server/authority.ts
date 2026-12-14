@@ -16,6 +16,7 @@ const WRITERS: Record<EventKind, readonly Actor[]> = {
   merge: ["plugin"],
   evidence: ["plugin"],
   review: ["peer-review"],
+  prereview: ["peer-review"], // rev 5.28 (Part 4)
   challenge: ["peer-impl", "peer-review", "lead", "supervisor"],
   challenge_resolved: ["lead", "supervisor"],
   ask: ["peer-impl", "peer-review", "lead", "qa"],

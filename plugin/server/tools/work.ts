@@ -14,7 +14,7 @@ import { contractQueues, contractsOf, holderOf, isContract } from "../planCheck"
 import { FINAL, finalReviewBlockers, finalReviewMissing, renderFinalReview } from "../finalReview";
 import { storeReproFiles } from "../repro";
 import { firstScreenNote, firstScreenTask, storeTaskPictures } from "../design";
-import { finalReviewBrief, leadKickoff, reviewBrief, surveyKickoff, taskBrief, type EarlierReview } from "../prompts";
+import { finalReviewBrief, leadKickoff, prereviewBrief, reviewBrief, surveyKickoff, taskBrief, type EarlierReview } from "../prompts";
 import { latestQaResult, qaBases, renderQa, type QaResult } from "../qa";
 import type { SlpEvent } from "../store/events";
 import { findHumanQuote, messageUsed, verifyShipApproval } from "../quote";
@@ -212,7 +212,7 @@ async function projectIdOf(ctx: Ctx, repo: string): Promise<string | null> {
   }
 }
 
-export async function createAgent(ctx: Ctx, role: Role, o: { project: string; feature: string | null; task: string | null; placement: Placement; reviewCommit?: string | null; parent: string | null; title: string; prompt: string; model?: string; thinking?: string; deferPrompt?: boolean; setup?: string | null; repo?: string | null; beforeStart?: () => void; env?: Record<string, string> }): Promise<{ agentId: string; ident: Identity }> {
+export async function createAgent(ctx: Ctx, role: Role, o: { project: string; feature: string | null; task: string | null; placement: Placement; reviewCommit?: string | null; parent: string | null; title: string; prompt: string; model?: string; thinking?: string; deferPrompt?: boolean; setup?: string | null; repo?: string | null; beforeStart?: () => void; env?: Record<string, string>; pre?: boolean }): Promise<{ agentId: string; ident: Identity }> {
   try { await ctx.refreshSetup(); } catch (error) { throw new ToolError(error instanceof Error ? error.message : String(error)); }
   if (ctx.setup().missing.includes(role)) throw new ToolError(missingProviderError(role));
   const profile = ctx.setup().profile[role] ?? {};
@@ -220,7 +220,7 @@ export async function createAgent(ctx: Ctx, role: Role, o: { project: string; fe
   if (!model) throw new ToolError(missingProfileError(role));
   // Rev 5.21 (spec §6.9): an agent of a task in an extra repo works there; the feature, its store and its messages stay in o.project.
   const repoName = o.repo ?? o.project;
-  const minted = ctx.identities.mint({ role, project: o.project, feature: o.feature, task: o.task, reviewCommit: o.reviewCommit ?? null, parentAgentId: o.parent, ...(o.repo ? { repo: o.repo } : {}) });
+  const minted = ctx.identities.mint({ role, project: o.project, feature: o.feature, task: o.task, reviewCommit: o.reviewCommit ?? null, parentAgentId: o.parent, ...(o.repo ? { repo: o.repo } : {}), ...(o.pre ? { pre: true } : {}) });
   const opts: CreateOptions = {
     config: { provider: providerString(role, model), ...((o.thinking ?? profile.thinkingOptionId) ? { thinkingOptionId: o.thinking ?? profile.thinkingOptionId } : {}), ...(profile.featureValues ? { featureValues: profile.featureValues } : {}) },
     ...(o.parent ? { parent: o.parent } : {}), title: o.title, env: { SLP_TOKEN: minted.token, ...(o.env ?? {}) },
@@ -380,6 +380,28 @@ export const RETHINK_AFTER_FAILS = 3;
 export function failedReviewCount(events: readonly SlpEvent[], task: string): number {
   const checked = new Set(events.filter((e) => e.kind === "ops" && e.data.type === "review_checked" && e.data.task === task).map((e) => e.data.reviewSeq));
   return events.filter((e) => e.kind === "review" && e.data.task === task && e.data.verdict === "fail" && checked.has(e.seq)).length;
+}
+
+/**
+ * Rev 5.28 (Part 4): a fresh-context pre-reviewer of a task's first green report, on the slp-peer-review role (the vendor that is not
+ * the implementer's), with review.pre's model and thinking, each falling back to review.task's. It never counts as a review.
+ */
+export async function spawnPrereview(ctx: Ctx, peer: Identity, commit: string, reportPath: string | null): Promise<string> {
+  const feature = peer.feature!;
+  const st = stateOf(ctx, peer.project, feature);
+  const task = st.tasks.get(peer.task!);
+  if (!task) throw new Error(`no task ${peer.task} in ${feature}`);
+  const { pre, task: light } = ctx.config.review;
+  const model = pre.model ?? light.model;
+  const thinking = pre.thinkingOptionId ?? light.thinkingOptionId;
+  const branch = `slp/${feature}/prereview-${task.id}-${commit.slice(0, 7)}-${randomUUID().slice(0, 8)}`;
+  const { agentId } = await createAgent(ctx, "peer-review", {
+    project: peer.project, feature, task: task.id, placement: { kind: "worktree", branch, base: commit }, reviewCommit: commit,
+    parent: ctx.identities.current("lead", peer.project, feature)?.agentId ?? null, title: `[Pre-review ${task.id}] ${feature}`,
+    prompt: prereviewBrief(feature, task, commit, task.base ?? `${commit}~1`, reportPath), setup: setupFor(st, peer.project, peer.repo ?? peer.project),
+    repo: peer.repo ?? null, env: { SLP_SLOT: String(task.slot ?? 0) }, pre: true, ...(model ? { model } : {}), ...(thinking ? { thinking } : {}),
+  });
+  return agentId;
 }
 
 /** After a reviewer's turn ends with a clean worktree (T20): count its latest review and pass it to the Lead. Never earlier (review Codex 2026-10-22). */
@@ -741,6 +763,7 @@ export function workTools(ctx: Ctx): ToolDef[] {
         exploit: z.string().min(1).optional(), rule: z.string().min(1).optional(), instances: z.array(z.string()).default([]),
       })).default([]) }),
       run(who, a) {
+        if (who.pre) throw new ToolError("you are a pre-reviewer: send slp_prereview {commit, findings}");
         if (a.commit !== who.reviewCommit) throw new ToolError(`you were assigned commit ${who.reviewCommit}, not ${a.commit}`);
         // Rev 5.23: a finding blocks only when it names the spec line the code breaks.
         const unnamed = a.findings.findIndex((f) => f.severity === "blocking" && !f.spec);
@@ -761,6 +784,18 @@ export function workTools(ctx: Ctx): ToolDef[] {
         const copied = copies.dir ? ` Repro files copied to ${copies.dir}.` : "";
         const skipped = copies.skipped.length ? ` Not copied: ${copies.skipped.join("; ")}.` : "";
         return `Review recorded.${copied}${skipped} End your turn: the plugin checks your worktree, then passes the review to the Lead.`;
+      },
+    }),
+    defineTool({
+      name: "slp_prereview", description: "Submit your pre-review of the commit you were assigned (rev 5.28; pre-reviewers only). The plugin sends the findings to the Peer; they block nothing.",
+      roles: ["peer-review"],
+      input: z.object({ commit: z.string(), findings: z.array(z.object({ file: z.string(), line: z.number().int().optional(), issue: z.string().min(1), command: z.string().min(1), trigger: z.enum(["normal", "uncommon"]) })).default([]) }),
+      run(who, a) {
+        if (!who.pre) throw new ToolError("only a pre-reviewer sends slp_prereview; send your review with slp_review");
+        if (a.commit !== who.reviewCommit) throw new ToolError(`you were assigned commit ${who.reviewCommit}, not ${a.commit}`);
+        appendAs(ctx, who, who.feature!, { kind: "prereview", data: { task: who.task, commit: a.commit, findings: a.findings } });
+        if (who.agentId) ctx.toolCalls.set(who.agentId, Date.now());
+        return "Pre-review recorded. End your turn: the plugin sends it to the Peer.";
       },
     }),
     defineTool({

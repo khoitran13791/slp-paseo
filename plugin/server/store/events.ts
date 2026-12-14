@@ -10,6 +10,7 @@ export const EVENT_KINDS = [
   "watch_result", "contract_claim", "contract_release", "host_commit", "host_run", // host_run: rev 5.17, no longer written; old logs still hold it
   "qa", "qa_result", "survey", "design", "repo_join",
   "merge_queued", "merge_check", // rev 5.27: a behind task waits for its merge check; the check's outcome
+  "prereview", // rev 5.28: a pre-reviewer's findings, sent to the Peer; never a review
 ] as const;
 export type EventKind = (typeof EVENT_KINDS)[number];
 export type Actor = Role | "plugin";

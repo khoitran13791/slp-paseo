@@ -33,8 +33,8 @@ describe("parseSlpConfig", () => {
   });
   it("applies every default from the spec", () => {
     const c = parseSlpConfig({});
-    expect(c.flags).toEqual({ ask: true, evidenceCheck: true, touchSetGuard: true, crossVendorReview: true, supervisorPlanApproval: true, autoResume: true, watch: true, qa: true, survey: true, finalReview: true });
-    expect(c.review).toEqual({ task: { model: null, thinkingOptionId: null } });
+    expect(c.flags).toEqual({ ask: true, evidenceCheck: true, touchSetGuard: true, crossVendorReview: true, supervisorPlanApproval: true, autoResume: true, watch: true, qa: true, survey: true, finalReview: true, preReview: true });
+    expect(c.review).toEqual({ task: { model: null, thinkingOptionId: null }, pre: { model: null, thinkingOptionId: null } });
     expect(c.limits).toEqual({ resumeMaxAttempts: 6, challengeAnswerMinutes: 30, noReportNudges: 1, verifyTimeoutSeconds: 900, maxCommitFiles: 500, humanReminderMinutes: 30, maxWriters: 2, peersPerFeature: 2, qaRounds: 2, shipWaitSeconds: 40 });
     expect(c.sandbox.runner).toEqual([]);
     expect(c.rotation).toEqual({ contextRatio: 0.4, maxTurns: 200 });
@@ -75,4 +75,11 @@ it("defaults mcp.allow to empty, and parses an mcp.allow entry (rev 5.16)", () =
   const c = parseSlpConfig({ mcp: { allow: { lead: { context7: { type: "http", url: "https://mcp.context7.com/mcp" } } } } });
   expect(c.mcp.allow.lead.context7).toEqual({ type: "http", url: "https://mcp.context7.com/mcp" });
   expect(c.mcp.allow.supervisor).toEqual({});
+});
+
+it("turns the pre-review on by default and lets review.pre set its model and thinking (rev 5.28)", () => {
+  const c = parseSlpConfig({});
+  expect(c.flags.preReview).toBe(true);
+  expect(c.review.pre).toEqual({ model: null, thinkingOptionId: null });
+  expect(parseSlpConfig({ review: { pre: { model: "gpt-6.2-sol", thinkingOptionId: "medium" } } }).review.pre).toEqual({ model: "gpt-6.2-sol", thinkingOptionId: "medium" });
 });

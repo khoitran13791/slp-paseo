@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Identity } from "../server/identity";
 import { leadKickoff, promptFor, reviewBrief, taskBrief } from "../server/prompts";
+import { prereviewBrief } from "../server/prompts/peerReview";
 import { COMMON } from "../server/prompts/common";
 import { leadPrompt } from "../server/prompts/lead";
 import { peerImplPrompt } from "../server/prompts/peerImpl";
@@ -651,5 +652,28 @@ describe("prompts for parallel Peers (rev 5.27)", () => {
   });
   it("the Supervisor reads the schedule when it approves a plan", () => {
     expect(supervisorPrompt("demo", "f")).toContain("Parallel schedule");
+  });
+});
+
+describe("pre-review (rev 5.28 Part 4)", () => {
+  it("gives a pre-reviewer its own prompt: a careful read, no hostile scenarios, no power to block", () => {
+    const p = promptFor({ role: "peer-review", project: "demo", feature: "cache", task: "T1", reviewCommit: "abc1234", pre: true } as never, {});
+    expect(p).toContain("# Role: Pre-review (feature cache, task T1, commit abc1234)");
+    expect(p).toContain("a test that passes on broken code");
+    expect(p).toContain("Do not construct hostile scenarios");
+    expect(p).toContain("You block nothing.");
+    expect(p).toContain("Finish with slp_prereview {commit, findings}");
+    expect(promptFor({ role: "peer-review", project: "demo", feature: "cache", task: "T1", reviewCommit: "abc1234" } as never, {})).toContain("# Role: Peer-review");
+  });
+  it("briefs it with the outcome, the mechanism, the diff since the task's base, the verify command and the Peer's report", () => {
+    const task = { id: "T1", title: "Save", outcome: "Save keeps the revision", mechanism: "reuse src/rev.ts", touchSet: ["src/save.ts"], verify: "npm test" } as never;
+    const b = prereviewBrief("cache", task, "c2", "b1", "/home/x/reports/T1-1.md");
+    expect(b).toContain("[SLP] Pre-review of commit c2 for task T1: Save");
+    expect(b).toContain("## Outcome\nSave keeps the revision");
+    expect(b).toContain("## Mechanism\nreuse src/rev.ts");
+    expect(b).toContain("## The change\ngit diff b1..c2");
+    expect(b).toContain("## Verify command\nnpm test");
+    expect(b).toContain("## The Peer's report (unverified)\n/home/x/reports/T1-1.md");
+    expect(prereviewBrief("cache", task, "c2", "b1", null)).not.toContain("Peer's report");
   });
 });

@@ -10,8 +10,10 @@ export interface Identity {
   createdAt: string; retiredAt: string | null;
   /** Rev 5.21 (spec §6.9): the project name of the repo its worktree is in, when that is not `project`. */
   repo?: string | null;
+  /** Rev 5.28 (Part 4): a pre-reviewer: a peer-review identity whose answer is slp_prereview and never counts as a review. */
+  pre?: boolean;
 }
-export type IdentityMeta = Pick<Identity, "role" | "project" | "feature" | "task" | "reviewCommit" | "parentAgentId"> & { repo?: string | null };
+export type IdentityMeta = Pick<Identity, "role" | "project" | "feature" | "task" | "reviewCommit" | "parentAgentId"> & { repo?: string | null; pre?: boolean };
 export type Placement = Pick<Identity, "worktree" | "workspaceId" | "branch">;
 
 export const hashToken = (token: string): string => createHash("sha256").update(token).digest("hex");

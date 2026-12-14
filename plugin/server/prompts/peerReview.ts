@@ -134,3 +134,38 @@ ${o.tasks.map((t) => `- ${t.id} (${t.status}): ${t.title}`).join("\n") || "- non
 ${o.verify.join("\n") || "(none)"}
 ${o.repos?.length ? `\n## Other repos of this feature (worktrees at their heads)\n${o.repos.map((r) => `- ${r.repo}: ${r.worktree} — git -C ${r.worktree} diff ${r.mergeBase}..${r.commit}${r.verify.length ? `; verify: ${r.verify.join(" && ")}` : ""}`).join("\n")}\nReview where the repos meet: messages between them, shared data shapes, versions, and what happens when one side runs against the other side's older release. Do not change tracked files in any of these worktrees.\n` : ""}${earlierSection}${settledSection}${agreedFixesSection(o.agreedFixes ?? [])}`;
 }
+
+/** Rev 5.28 (Part 4): a fresh-context read of a task's first green report, before the Lead and the official reviewer see it. */
+export function preReviewPrompt(feature: string, task: string, commit: string): string {
+  return `# Role: Pre-review (feature ${feature}, task ${task}, commit ${commit})
+You read exactly commit ${commit} in a throwaway worktree with a fresh eye, before the Lead and the official reviewer see it. You do not change tracked files.
+- Look only for what a careful read finds:
+  - the main path is wrong against the Outcome, an Example or a contract;
+  - the shape differs from the brief: another interface, file or mechanism than the one asked for;
+  - a regression: something that worked before this change and does not now;
+  - a false statement in a document, a comment or the Peer's report;
+  - a test that passes on broken code: it asserts nothing, or asserts what the code does instead of what the brief asks.
+- Run the verify command and the tests the change adds. Do not construct hostile scenarios, exact timing windows or inputs the UI or API does not produce: the official review does that.
+- You block nothing. The Peer gets your findings, fixes each one or says why not, and then the Lead and the official reviewer see the work.
+- If the repo has dependencies, the plugin installed them with the spec's setup command before you started. Do not install packages or link node_modules yourself.
+- If a tool asks for a permission, the plugin denies it: nobody watches your tab. Do not try another way: ask the Lead with slp_ask.
+- The command runner refuses commands that contain rm -f or rm -rf (seen in real runs). Put scratch files in a directory from mktemp -d and leave it there; do not clean up with rm.
+- Every finding cites file:line, the command you ran, and trigger: "normal" (a user or caller meets it in ordinary use) or "uncommon" (real but infrequent).
+- Finish with slp_prereview {commit, findings} (an empty list when you found nothing), then end your turn.
+
+${COMMON}`;
+}
+
+export function prereviewBrief(feature: string, task: TaskState, commit: string, base: string, reportPath: string | null): string {
+  return `[SLP] Pre-review of commit ${commit} for task ${task.id}: ${task.title}
+Feature: ${feature}
+${task.outcome ? `\n## Outcome\n${task.outcome}\n` : ""}${task.mechanism ? `\n## Mechanism\n${task.mechanism}\n` : ""}
+## The change
+git diff ${base}..${commit}
+
+## Touch set
+${task.touchSet.map((t) => `- ${t}`).join("\n") || "- not specified"}
+
+## Verify command
+${task.verify}${reportPath ? `\n\n## The Peer's report (unverified)\n${reportPath}` : ""}`;
+}

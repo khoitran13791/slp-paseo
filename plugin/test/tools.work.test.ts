@@ -8,7 +8,7 @@ import { checkHostCommits } from "../server/hostCommits";
 import { buildPack, humanWaits, supervisorWaits } from "../server/watch";
 import { deriveFeature } from "../server/store/derive";
 import { buildTools } from "../server/tools";
-import { createAgent, failedReviewCount, featureBase, finalizeReview, processReportFor, retireAgent, worktreePath } from "../server/tools/work";
+import { createAgent, failedReviewCount, featureBase, finalizeReview, processReportFor, retireAgent, spawnPrereview, worktreePath } from "../server/tools/work";
 import { missingProviderError, resolveRoleSetup } from "../server/roles";
 import { approveSetup, bound, dropAll, EXAMPLES, makeCtx, pictureAt, ready as readyWithQa, REAL, sh, specArgs, surveyArgs, TASKS, TEST_SETUP, tmpDir, withLeadAndPlan as withLeadAndPlanWithQa } from "./helpers";
 
@@ -1720,5 +1720,38 @@ describe("the first screen (rev 5.25)", () => {
     const rep = await r.call(peer, "slp_report", { status: "done", message: "m", report: "r" });
     expect(rep.text).toBe("Report recorded. End your turn now; the plugin will commit and verify.");
     expect(r.events().filter((e) => e.kind === "report").at(-1)!.data).not.toHaveProperty("pictures");
+  });
+});
+
+describe("pre-reviewer tools (rev 5.28 Part 4)", () => {
+  const PRE = { flags: { preReview: true }, review: { task: { model: "gpt-6.2-sol", thinkingOptionId: "high" }, pre: { model: null, thinkingOptionId: "medium" } } };
+  async function withPre() {
+    const r = await withLeadAndPlan(undefined, undefined, PRE);
+    await r.call(r.lead, "slp_spawn", { role: "peer-impl", task: "T1", prompt: "x" });
+    const peer = r.ctx.identities.byAgent(r.paseo.created[1]!.id)!;
+    writeFileSync(join(peer.worktree!, "src.ts"), "export const x = 1;\n");
+    await r.call(peer, "slp_report", { status: "done", message: "add src", report: "Added src.ts." });
+    await processReportFor(r.ctx, peer);
+    const commit = deriveFeature("cache", r.events()).tasks.get("T1")!.lastCommit!;
+    const agentId = await spawnPrereview(r.ctx, peer, commit, null);
+    return { ...r, peer, commit, pre: r.ctx.identities.byAgent(agentId)! };
+  }
+  it("starts a pre-reviewer on the peer-review role at the commit, with review.pre's thinking and review.task's model", async () => {
+    const r = await withPre();
+    expect(r.pre).toMatchObject({ role: "peer-review", task: "T1", reviewCommit: r.commit, pre: true });
+    expect(r.paseo.created.at(-1)!.config).toMatchObject({ provider: "slp-peer-review/gpt-6.2-sol", thinkingOptionId: "medium" });
+    expect(headOf(r.paseo.created.at(-1)!.cwd)).toBe(r.commit);
+  });
+  it("records a pre-review, which is not a review; a pre-reviewer cannot send slp_review, nor a reviewer slp_prereview", async () => {
+    const r = await withPre();
+    expect((await r.call(r.pre, "slp_review", { commit: r.commit, verdict: "pass", findings: [] })).text).toMatch(/you are a pre-reviewer: send slp_prereview/);
+    const out = await r.call(r.pre, "slp_prereview", { commit: r.commit, findings: [{ file: "src.ts", line: 1, issue: "exports x, the brief asks for y", command: "cat src.ts", trigger: "normal" }] });
+    expect(out.text).toMatch(/Pre-review recorded/);
+    expect(r.events().find((e) => e.kind === "prereview")!.data).toMatchObject({ task: "T1", commit: r.commit, findings: [{ file: "src.ts", trigger: "normal" }] });
+    expect(deriveFeature("cache", r.events()).tasks.get("T1")!).toMatchObject({ reviewOk: false, reviewFails: [] });
+    await r.call(r.lead, "slp_spawn", { role: "peer-review", task: "T1", prompt: "review" });
+    const rev = r.ctx.identities.byAgent(r.paseo.created.at(-1)!.id)!;
+    expect((await r.call(rev, "slp_prereview", { commit: r.commit, findings: [] })).text).toMatch(/only a pre-reviewer sends slp_prereview/);
+    expect((await r.call(r.pre, "slp_prereview", { commit: "deadbeef", findings: [] })).text).toMatch(/you were assigned commit/);
   });
 });

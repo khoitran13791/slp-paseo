@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { appendPlugin, featuresTouching, leadAddress, notify, supervisorAddress, syncHumanMessages, type Ctx } from "./context";
+import { afterPrereviewTurn, endPrereview, holdForPrereview, prereviewNote } from "./prereview";
 import { OwnCommitsError, processChallengeEvidence, verifyFailReason } from "./evidence";
 import { changedFiles, trackedChanges } from "./git";
 import type { TimelineItemLike } from "./human";
@@ -111,7 +112,13 @@ async function afterPeerImplTurn(ctx: Ctx, ident: Identity, calledTool: boolean)
     // Rev 5.14 (M-18): the task's own evidence (a challenge's repro may run on the same commit), and the real reason it is red.
     const ev = out.evidenceOk === false ? [...ctx.stores.feature(ident.project, feature).all()].reverse().find((e) => e.kind === "evidence" && e.data.scope === "task" && e.data.task === ident.task && e.data.commit === out.commit) : undefined;
     const reason = ev ? verifyFailReason(ev.data, ctx.config.limits.verifyTimeoutSeconds) : "no evidence found";
-    notify(ctx, leadAddress(ident.project, feature), `${ident.task} committed ${out.commit.slice(0, 7)}, ${out.evidenceOk === null ? "verify skipped" : out.evidenceOk ? "verify exit 0 ✓" : `verify failed (${reason}) ✗`}.${flags}${excluded}${protectedFiles}${said}`);
+    const notice = `${ident.task} committed ${out.commit.slice(0, 7)}, ${out.evidenceOk === null ? "verify skipped" : out.evidenceOk ? "verify exit 0 ✓" : `verify failed (${reason}) ✗`}.${flags}${excluded}${protectedFiles}${said}`;
+    // Rev 5.28 (Part 4): a first green report goes to a pre-reviewer; the Lead hears of it when the pre-review ends.
+    const held = out.evidenceOk !== false && await holdForPrereview(ctx, ident, out.commit, report, notice);
+    if (!held) {
+      const st = deriveFeature(feature, ctx.stores.feature(ident.project, feature).all()).tasks.get(ident.task!);
+      notify(ctx, leadAddress(ident.project, feature), `${notice}${st ? prereviewNote(ctx.stores.feature(ident.project, feature).all(), st.id, st.attempt) : ""}`);
+    }
     if (out.evidenceOk === false) notify(ctx, addressOf(ident), `Verify failed on ${out.commit.slice(0, 7)} (${reason}):\n${String(ev?.data.stderrTail ?? "").slice(-1500)}\nFix it and slp_report again.`);
     told();
     alertTouchingSupervisors(ctx, ident, out.commit);
@@ -140,6 +147,8 @@ function failedAfterTurn(ctx: Ctx, ident: Identity, error: unknown): void {
   const message = (error instanceof Error ? error.message : String(error)).slice(0, 1000);
   ctx.log(`after the turn of ${ident.role} ${ident.agentId}: ${message}`, error);
   if (!ident.feature) return;
+  // Rev 5.28 (Part 4): a pre-review that cannot be checked is skipped, so the Lead still hears of the task.
+  if (ident.pre) { void endPrereview(ctx, ident, null, "the plugin could not check it").catch((e) => ctx.log("could not end the pre-review", e)); return; }
   try {
     const events = ctx.stores.feature(ident.project, ident.feature).all();
     const review = ident.role === "peer-review";
@@ -176,7 +185,9 @@ async function nudgeOrEscalate(ctx: Ctx, ident: Identity): Promise<void> {
 
 async function afterReviewTurn(ctx: Ctx, ident: Identity, calledTool: boolean): Promise<void> {
   const extra = ident.feature && ident.agentId ? agentWorktrees(ctx.stores.feature(ident.project, ident.feature).all(), ident.agentId) : [];
-  if ((ident.worktree && trackedChanges(ident.worktree).length > 0) || extra.some((x) => existsSync(x.worktree) && trackedChanges(x.worktree).length > 0)) {
+  const changed = (ident.worktree && trackedChanges(ident.worktree).length > 0) || extra.some((x) => existsSync(x.worktree) && trackedChanges(x.worktree).length > 0);
+  if (ident.pre) { await afterPrereviewTurn(ctx, ident, calledTool, !!changed); return; } // rev 5.28 (Part 4)
+  if (changed) {
     appendPlugin(ctx, ident.project, ident.feature, { kind: "ops", data: { type: "review_invalidated", task: ident.task, commit: ident.reviewCommit, summary: `review of ${ident.task} changed tracked files` } });
     await retireAgent(ctx, ident, identRepo(ctx, ident));
     notify(ctx, leadAddress(ident.project, ident.feature!), `The reviewer of ${ident.task} changed tracked files; its review is invalid and it was stopped. Spawn a new reviewer.`);
@@ -278,6 +289,7 @@ function retireLost(ctx: Ctx, ident: Identity): void {
   ctx.pendingPermissions.delete(ident.agentId ?? "");
   if (ident.agentId) ctx.resumes.clear(ident.agentId);
   if (!ident.feature) return;
+  if (ident.pre) { void endPrereview(ctx, ident, null, "the pre-reviewer is gone").catch((e) => ctx.log("could not end the pre-review", e)); return; } // rev 5.28 (Part 4)
   if (ident.role === "peer-impl" || ident.role === "peer-review") notify(ctx, leadAddress(ident.project, ident.feature), `${ident.role} ${ident.task} is gone (closed or lost by the daemon). Its worktree and branch are kept; spawn a new Peer to continue.`);
   if (ident.role === "lead") notify(ctx, supervisorAddress(ident.project, ident.feature), `The lead of ${ident.feature} is gone (closed or lost by the daemon). Start a new one with slp_spawn {role: "lead"}; it resumes in the same worktree.`);
   if (ident.role === "qa") notify(ctx, supervisorAddress(ident.project, ident.feature), `QA of ${ident.feature} is gone (closed or lost by the daemon) before it submitted. Call slp_qa again.`);

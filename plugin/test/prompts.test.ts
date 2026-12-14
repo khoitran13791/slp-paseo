@@ -676,4 +676,8 @@ describe("pre-review (rev 5.28 Part 4)", () => {
     expect(b).toContain("## The Peer's report (unverified)\n/home/x/reports/T1-1.md");
     expect(prereviewBrief("cache", task, "c2", "b1", null)).not.toContain("Peer's report");
   });
+  it("tells the Peer and the Lead what the pre-review does", () => {
+    expect(peerImplPrompt("f", "T1", "/wt", "npm test")).toContain("your first green report goes to a fresh-context pre-reviewer before the Lead sees it");
+    expect(leadPrompt("f")).toContain("a task's first green report goes to a fresh-context pre-reviewer before it reaches you");
+  });
 });

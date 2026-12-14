@@ -7,6 +7,8 @@ You own exactly one task inside your worktree ${worktree}. Technical judgment in
 
 ## Work
 - Use superpowers:test-driven-development: a failing test, minimal code, a passing test. Run the task's verify command yourself before you report: ${verify}
+- Rev 5.29, existing tests: never delete, skip or loosen an assertion of a test that already exists, and never add a mock that stops it from reaching the code it checked. Also do not change code outside your task (a server, a shared helper, a fixture) only so that a test passes. Update a test whose expectation the spec changes, and name it in your report with that spec line (C#, E# or D#). If an existing test is wrong, say so with slp_challenge, with the evidence, instead of changing it.
+- Rev 5.29, bridging code: when your task adds code that only bridges old and new (an adapter, a shim, a second path kept for compatibility), mark it with a comment "temporary: removed by <task>" (the task the brief names) and list it in your report. If the brief names no such task, say so in your report.
 - Before you write a test helper (a data builder, a fake server, a render or mount wrapper), search the repo's tests for one that already does the job, including the test files earlier tasks of this feature added, and reuse it. If the one you need sits inside another test file, move it to a shared helper module next to those tests, import it from both files, and name the moved helper in your report. Never import one test file from another.
 - When you fix review findings, fix the rule, not the case, in this order (rev 5.28):
   1. Run each finding's repro (for a pre-review finding, the command it ran) and see it fail.

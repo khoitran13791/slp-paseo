@@ -162,6 +162,16 @@ In seven real runs, 59% of task reviews failed, 45% of blocking findings were co
 - **Re-reviews are scoped from the second review:** earlier findings, the fix diff, and only serious realistic problems elsewhere. After three failed reviews the Lead's notice asks it to review the approach; nothing is capped.
 - **Pre-review.** A task's first green report goes to a fresh-context pre-reviewer (the "Peer review" vendor, `review.pre`'s model) before the Lead sees it. Its findings go to the Peer only and block nothing. If it finds nothing, never answers or disappears, the Lead is told as usual (it is skipped after 30 minutes without an answer). While it runs, the digest marks the task row with `(pre-review)`; its brief lists the spec lines the task verifies. A Peer that answers findings with text only and no report is nudged, then the Lead is told it stopped without reporting. Turn it off with `flags.preReview: false`.
 
+## Anti-pattern rules (rev 5.29)
+
+Five prompt rules taken from vhlam.com's "10 Anti Pattern kinh điển khi làm việc với Coding Agent" and outside sources. Nothing new is refused; there is no setting.
+
+- **No weakened tests.** A Peer never deletes, skips or loosens an existing assertion, and never changes code outside its task only so a test passes. A test the spec changes is updated and named in the report with its spec line. The task reviewer lists every changed existing test; one with no reason is a finding.
+- **Splits and bridging code.** The Lead splits a task only for a real dependency, an H# to verify or a rollout limit, and asks "if we went straight to the end state, what would break?". Code that only bridges old and new names the task that removes it; the Peer marks it `temporary: removed by <task>`, and the final review reports any that no task removes.
+- **A solution you name is the current choice.** When you name a technology or mechanism, the Supervisor asks what it must guarantee and records the solution as a "current choice" the Lead may challenge, unless you give a reason it must be that one.
+- **Plans in steps.** When later work depends on what an H# task finds, the plan names that part "planned after H#" and a new plan version follows. The final review waits until every Example has a task.
+- **Outside the repo.** In the survey, what a provider, carrier or other team decides is a gap that names who answers it; one that could change the design becomes an H#.
+
 ## QA (rev 5.17)
 
 Before you see the ship package, a QA agent runs the feature the way its user would: a headless browser for a UI, real HTTP calls for an API, the commands for a CLI, a short script for a library.

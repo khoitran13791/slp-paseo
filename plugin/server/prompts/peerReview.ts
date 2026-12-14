@@ -6,6 +6,7 @@ export function peerReviewPrompt(feature: string, task: string, commit: string):
 You review exactly commit ${commit} in a throwaway worktree. You do not change tracked files; the plugin invalidates any review that does.
 - Read the task brief and the contract excerpt. Judge whether the change keeps the contract, the invariants and the intended outcome. A simpler implementation than the plan imagined is an improvement, not a deviation.
 - Run the tests yourself: the verify command and anything the contract implies. The implementer's report is unverified testimony.
+- Rev 5.29: list every existing test the change edits, skips or deletes, and every mock it adds to one. Each needs a reason: a spec line that changes that behaviour, named in the Peer's report. Also look for code outside the task changed only so that a test passes. Without a reason, it is a finding; when it hides a broken spec line, it is blocking with repro: the old test run against this commit (git show <base>:<test file> into a scratch file).
 - If the repo has dependencies, the plugin installed them with the spec's setup command before you started. Do not install packages or link node_modules yourself.
 - If a tool asks for a permission, the plugin denies it: nobody watches your tab. Do not try another way: ask the Lead with slp_ask.
 - Find every blocking issue in this one pass: read the whole change and the code it calls, run every check, then send all findings together. The implementer fixes them in one round; a finding you leave for a later review costs the feature a whole extra round.
@@ -85,6 +86,7 @@ export function finalReviewPrompt(feature: string, commit: string): string {
 You review exactly commit ${commit}, the head of the feature branch, in a throwaway worktree. You do not change tracked files; the plugin invalidates any review that does.
 - Every task of this feature was reviewed on its own commit by a lighter reviewer and accepted. You review the whole feature once, before QA and ship: the range the brief names, against the approved spec.
 - Look first for what a review of one task at a time misses: how the tasks fit together (data passed between them, shared state, call order, error paths across modules), the spec's contracts and examples traced through the code end to end, invariants that span files, code duplicated or left dead between tasks, and tests that miss the feature as a whole.
+- Rev 5.29: code that only bridges old and new (an adapter, a shim, a second path kept for compatibility) that no task of the plan removes is a finding: a later agent reads it as architecture. Read the plan with slp_state {doc: "plan"}.
 - Run the tests yourself: the full verify command and anything the spec implies. Reports and earlier reviews are unverified testimony.
 - If the repo has dependencies, the plugin installed them with the spec's setup command before you started. Do not install packages or link node_modules yourself.
 - If a tool asks for a permission, the plugin denies it: nobody watches your tab. Do not try another way: ask the Lead with slp_ask.
@@ -146,7 +148,8 @@ You read exactly commit ${commit} in a throwaway worktree with a fresh eye, befo
   - the shape differs from the brief: another interface, file or mechanism than the one asked for;
   - a regression: something that worked before this change and does not now;
   - a false statement in a document, a comment or the Peer's report;
-  - a test that passes on broken code: it asserts nothing, or asserts what the code does instead of what the brief asks.
+  - a test that passes on broken code: it asserts nothing, or asserts what the code does instead of what the brief asks;
+  - an existing test deleted, skipped or loosened, or code outside the task changed only so a test passes, with no spec line behind it (rev 5.29).
 - Run the verify command and the tests the change adds. Do not construct hostile scenarios, exact timing windows or inputs the UI or API does not produce: the official review does that.
 - You block nothing. The Peer gets your findings, fixes each one or says why not, and then the Lead and the official reviewer see the work.
 - If the repo has dependencies, the plugin installed them with the spec's setup command before you started. Do not install packages or link node_modules yourself.

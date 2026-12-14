@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Identity } from "../server/identity";
 import { leadKickoff, promptFor, reviewBrief, taskBrief } from "../server/prompts";
-import { prereviewBrief } from "../server/prompts/peerReview";
+import { prereviewBrief, preReviewPrompt } from "../server/prompts/peerReview";
 import { COMMON } from "../server/prompts/common";
 import { leadPrompt } from "../server/prompts/lead";
 import { peerImplPrompt } from "../server/prompts/peerImpl";
@@ -694,5 +694,47 @@ describe("pre-review (rev 5.28 Part 4)", () => {
   it("tells the Peer and the Lead what the pre-review does", () => {
     expect(peerImplPrompt("f", "T1", "/wt", "npm test")).toContain("your first green report goes to a fresh-context pre-reviewer before the Lead sees it");
     expect(leadPrompt("f")).toContain("a task's first green report goes to a fresh-context pre-reviewer before it reaches you");
+  });
+});
+
+describe("anti-pattern gaps (rev 5.29)", () => {
+  it("the Peer never weakens an existing test or fixes a test by changing code outside its task", () => {
+    const p = peerImplPrompt("f", "T1", "/w", "npm test");
+    expect(p).toMatch(/Rev 5\.29, existing tests:[^\n]*never delete, skip or loosen an assertion[^\n]*mock/);
+    expect(p).toMatch(/do not change code outside your task[^\n]*only so that a test passes/);
+    expect(p).toMatch(/a test whose expectation the spec changes[^\n]*name it in your report with that spec line/);
+    expect(p).toMatch(/an existing test is wrong[^\n]*slp_challenge/);
+  });
+  it("the task reviewer and the pre-reviewer check changed existing tests", () => {
+    const r = peerReviewPrompt("f", "T3", "abc");
+    expect(r).toMatch(/Rev 5\.29: list every existing test the change edits, skips or deletes, and every mock it adds to one/);
+    expect(r).toMatch(/repro: the old test run against this commit/);
+    expect(preReviewPrompt("f", "T3", "abc")).toMatch(/an existing test deleted, skipped or loosened, or code outside the task changed only so a test passes/);
+  });
+  it("the Lead splits only where the system needs it and plans the removal of bridging code", () => {
+    const p = leadPrompt("f");
+    expect(p).toMatch(/Rev 5\.29, splits:[^\n]*a real dependency, a point to verify \(an H#\) or a rollout limit/);
+    expect(p).toMatch(/if we went straight to the end state, what would break\?/);
+    expect(p).toMatch(/Changes that are correct only together stay one task/);
+    expect(p).toMatch(/bridges old and new[^\n]*names in its outcome the task that removes it/);
+  });
+  it("the Peer marks bridging code and the final reviewer reports bridging code no task removes", () => {
+    expect(peerImplPrompt("f", "T1", "/w", "npm test")).toMatch(/Rev 5\.29, bridging code:[^\n]*removed by <task>/);
+    expect(finalReviewPrompt("f", "abc")).toMatch(/Rev 5\.29: code that only bridges old and new[^\n]*no task of the plan removes/);
+  });
+  it("the Lead may plan in steps, and the final review waits until every Example has a task", () => {
+    const p = leadPrompt("f");
+    expect(p).toMatch(/Rev 5\.29, plan in steps:[^\n]*planned after H2/);
+    expect(p).toMatch(/Call the final review only when every Example of the spec has a task/);
+    expect(supervisorPrompt("demo", "f")).toMatch(/Rev 5\.29: a plan may leave a named part for later \("planned after H#"\)/);
+  });
+  it("the Supervisor records a solution the human names as the current choice", () => {
+    const p = supervisorPrompt("demo", "f");
+    expect(p).toMatch(/Rev 5\.29: when the human names a solution[^\n]*ask what it must guarantee/);
+    expect(p).toMatch(/"current choice"[^\n]*a hard constraint only when the human gives a reason/);
+  });
+  it("the survey turns what someone outside the repo decides into a gap that names who answers it", () => {
+    expect(leadPrompt("f")).toMatch(/Rev 5\.29, outside the repo:[^\n]*a gap that names who answers it[^\n]*becomes an H# in the spec/);
+    expect(leadPrompt("f", { survey: false })).not.toContain("Rev 5.29, outside the repo");
   });
 });

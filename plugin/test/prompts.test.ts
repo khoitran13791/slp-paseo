@@ -247,14 +247,25 @@ describe("re-review carries the earlier blocking findings (P2: T9 failed review 
 describe("rev 5.20: reviews block critical and high only, and the fourth review of a task is scoped (calendar T3 5 reviews, T5 4)", () => {
   const task = { id: "T3", title: "Calendar", touchSet: ["src/c.ts"], verify: "npm test" } as never;
   const fail = (c: string) => ({ commit: c, findings: [{ file: "src/c.ts", line: 1, issue: "[high] x" }] });
-  it("task and final reviewers rate findings by level; only critical and high are blocking; rare cases at most medium", () => {
+  it("task and final reviewers file a blocking finding with spec, trigger, repro and rule (rev 5.28)", () => {
     for (const p of [peerReviewPrompt("f", "T3", "abc"), finalReviewPrompt("f", "abc")]) {
       expect(p).toContain('"outside_spec": you rate it critical or high and cannot name a spec line');
-      expect(p).toContain("The plugin refuses a blocking finding without spec");
+      expect(p).toContain("The plugin refuses a blocking finding without spec, trigger, repro or rule (rev 5.28)");
+      expect(p).toContain('"contrived" (input the UI or API does not produce in normal use');
+      expect(p).toContain("A contrived finding blocks only with exploit");
+      expect(p).toContain("pass its absolute path in repro_files");
+      expect(p).toContain("search the diff and the code it calls for every place that breaks the same rule, and list them in instances as file:line");
       expect(p).toContain('"non_blocking": medium and low. The Lead decides them.');
-      expect(p).toMatch(/rare case is at most medium, unless it loses data or opens a security hole/);
       expect(p).toContain("do not clean up with rm");
     }
+    expect(peerReviewPrompt("f", "T3", "abc")).toContain('From the second review of a task the brief has a "## Scope" section: keep to it.');
+  });
+  it("the Peer fixes a finding's rule in a fixed order and reports it per finding (rev 5.28 Part 2)", () => {
+    const p = peerImplPrompt("f", "T1", "/wt", "npm test");
+    expect(p).toContain("1. Run each finding's repro and see it fail.");
+    expect(p).toContain("3. Write a test for the whole rule: a table test over every listed instance and the cases next to them");
+    expect(p).toContain("5. In your report, per finding: the rule, the test names, the cases covered.");
+    expect(p).not.toContain("fix the rule behind it, not only the case it shows");
   });
   it("the first review has no scope; from the second the brief has the three scope items (rev 5.28 Part 3)", () => {
     expect(reviewBrief("f", task, "eeeeeee1", "x", [])).not.toContain("## Scope");
@@ -264,7 +275,7 @@ describe("rev 5.20: reviews block critical and high only, and the fourth review 
     expect(b).toContain("2. The fix: git diff aaaaaaa1..eeeeeee1. Read all of it");
     expect(b).toContain('3. Code this fix did not change: a finding there blocks only with trigger "normal" or "uncommon" and only for lost or corrupted data, a security hole, a crash or the main flow broken.');
     expect(reviewBrief("f", task, "eeeeeee1", "x", [fail("aaaaaaa1"), fail("bbbbbbb1")])).toContain("git diff bbbbbbb1..eeeeeee1");
-    expect(peerReviewPrompt("f", "T3", "eeeeeee1")).toContain('unless the brief has a "## Scope" section: then keep to it');
+    expect(peerReviewPrompt("f", "T3", "eeeeeee1")).toContain('From the second review of a task the brief has a "## Scope" section: keep to it.');
   });
   it("scopes a review after a merge fix to the resolution and what followed it (rev 5.27)", () => {
     const task = { id: "T2", title: "b", dependsOn: [], verifies: [], touchSet: ["b.ts"], verify: "true" } as unknown as TaskState;
@@ -282,10 +293,12 @@ describe("rev 5.20: reviews block critical and high only, and the fourth review 
     const lead = leadPrompt("f");
     expect(lead).toContain("Medium and low findings are yours to decide: fix now, note as follow-up work, or drop");
     expect(lead).toContain("slp_settle");
-    expect(lead).toMatch(/third review still has blocking findings, decide each one before another round/);
+    expect(lead).toContain("pass each blocking finding to the Peer as the plugin listed it, with its rule, repro and instances");
+    expect(lead).toContain("When a task has failed three reviews, the plugin's notice says so");
+    expect(lead).toContain("When the same rule shows up in findings of two or more tasks, put a shared helper or mechanism in place");
   });
-  it("a Peer fixes the rule behind a finding; the Supervisor explains a manual step before asking for it (p4 T8)", () => {
-    expect(peerImplPrompt("f", "T1", "/w", "npm test")).toContain("fix the rule behind it, not only the case it shows");
+  it("a Peer fixes the rule behind a finding in order; the Supervisor explains a manual step before asking for it (p4 T8)", () => {
+    expect(peerImplPrompt("f", "T1", "/w", "npm test")).toContain("fix the rule, not the case, in this order (rev 5.28)");
     expect(supervisorPrompt("demo", "f")).toContain("slp_settle");
     expect(supervisorPrompt("demo", "f")).toContain("Then tell the Lead what the human decided; the Lead records a ruling that follows it, and you answer that ruling with slp_settle, passing the human's exact words as quote.");
     expect(supervisorPrompt("demo", "f")).toMatch(/Before you ask the human to run a command or do a step by hand/);

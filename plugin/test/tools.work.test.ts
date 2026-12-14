@@ -8,7 +8,7 @@ import { checkHostCommits } from "../server/hostCommits";
 import { buildPack, humanWaits, supervisorWaits } from "../server/watch";
 import { deriveFeature } from "../server/store/derive";
 import { buildTools } from "../server/tools";
-import { createAgent, featureBase, finalizeReview, processReportFor, retireAgent, worktreePath } from "../server/tools/work";
+import { createAgent, failedReviewCount, featureBase, finalizeReview, processReportFor, retireAgent, worktreePath } from "../server/tools/work";
 import { missingProviderError, resolveRoleSetup } from "../server/roles";
 import { approveSetup, bound, dropAll, EXAMPLES, makeCtx, pictureAt, ready as readyWithQa, REAL, sh, specArgs, surveyArgs, TASKS, TEST_SETUP, tmpDir, withLeadAndPlan as withLeadAndPlanWithQa } from "./helpers";
 
@@ -583,6 +583,34 @@ describe("report → review → accept", () => {
     const rev = r.ctx.identities.byAgent(r.paseo.created.at(-1)!.id)!;
     return { ...r, commit, rev };
   }
+  it("shows the Lead each blocking finding's trigger, rule, repro and instances (rev 5.28)", async () => {
+    const r = await withReviewer();
+    await r.call(r.rev, "slp_review", { commit: r.commit, verdict: "fail", findings: [{ severity: "blocking", spec: "C3", file: "src.ts", line: 1, issue: "[high] old revision", ...REAL, instances: ["src.ts:1"] }] });
+    finalizeReview(r.ctx, r.rev);
+    await r.ctx.router.flush();
+    const told = r.paseo.sent.find((s) => s.agentId === r.lead.agentId && s.text.includes("Review of T1"))!.text;
+    expect(told).toContain("- [blocking C3 normal] src.ts:1 [high] old revision\n  rule: every save writes src.ts\n  repro: test -f src.ts\n  instances: src.ts:1");
+    expect(told).not.toMatch(/failed \d reviews/);
+  });
+  it("after the third failed review of a task, tells the Lead to review the approach, and refuses nothing (rev 5.28 Part 3)", async () => {
+    const r = await withReviewer();
+    const failOnce = async () => {
+      await r.call(r.lead, "slp_spawn", { role: "peer-review", task: "T1", prompt: "again" });
+      const rev = r.ctx.identities.byAgent(r.paseo.created.at(-1)!.id)!;
+      await r.call(rev, "slp_review", { commit: r.commit, verdict: "fail", findings: [{ severity: "blocking", spec: "C1", file: "src.ts", issue: "[high] wrong", ...REAL }] });
+      finalizeReview(r.ctx, rev);
+    };
+    await r.call(r.rev, "slp_review", { commit: r.commit, verdict: "fail", findings: [{ severity: "blocking", spec: "C1", file: "src.ts", issue: "[high] wrong", ...REAL }] });
+    finalizeReview(r.ctx, r.rev);
+    await failOnce();
+    await r.ctx.router.flush();
+    expect(r.paseo.sent.some((s) => /failed \d reviews/.test(s.text))).toBe(false);
+    await failOnce();
+    await r.ctx.router.flush();
+    const last = r.paseo.sent.filter((s) => s.agentId === r.lead.agentId && s.text.includes("Review of T1")).at(-1)!.text;
+    expect(last).toContain("T1 has failed 3 reviews. Before another fix, review the approach: give the Peer a mechanism (a new plan version), split the task, or record a ruling. Nothing is refused; another fix round is allowed too.");
+    expect(failedReviewCount(r.events(), "T1")).toBe(3);
+  });
   async function withOutsideFinding() {
     const r = await withReviewer();
     await r.call(r.rev, "slp_review", { commit: r.commit, verdict: "pass", findings: [{ severity: "outside_spec", file: "src.ts", line: 1, issue: "[critical] two tabs overwrite" }] });

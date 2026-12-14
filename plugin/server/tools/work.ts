@@ -374,13 +374,21 @@ export async function retireTaskAgents(ctx: Ctx, project: string, feature: strin
   }
 }
 
+/** Rev 5.28 (Part 3): after this many counted failed reviews of a task, the Lead's notice asks it to review the approach. Not a cap. */
+export const RETHINK_AFTER_FAILS = 3;
+/** Failed reviews of a task the plugin counted (review_checked), on any commit. */
+export function failedReviewCount(events: readonly SlpEvent[], task: string): number {
+  const checked = new Set(events.filter((e) => e.kind === "ops" && e.data.type === "review_checked" && e.data.task === task).map((e) => e.data.reviewSeq));
+  return events.filter((e) => e.kind === "review" && e.data.task === task && e.data.verdict === "fail" && checked.has(e.seq)).length;
+}
+
 /** After a reviewer's turn ends with a clean worktree (T20): count its latest review and pass it to the Lead. Never earlier (review Codex 2026-10-22). */
 export function finalizeReview(ctx: Ctx, rev: Identity): boolean {
   const events = ctx.stores.feature(rev.project, rev.feature!).all();
   const review = [...events].reverse().find((e) => e.kind === "review" && e.by_agent === rev.agentId && e.data.commit === rev.reviewCommit);
   if (!review || events.some((e) => e.kind === "ops" && e.data.type === "review_checked" && e.data.reviewSeq === review.seq)) return false;
   appendPlugin(ctx, rev.project, rev.feature, { kind: "ops", data: { type: "review_checked", task: rev.task, commit: review.data.commit, agentId: rev.agentId, reviewSeq: review.seq } });
-  const findings = (review.data.findings as Array<{ severity: string; spec?: string; file: string; line?: number; issue: string; command?: string }> | undefined) ?? [];
+  const findings = (review.data.findings as Array<{ severity: string; spec?: string; file: string; line?: number; issue: string; command?: string; trigger?: string; repro?: string; repro_files?: string[]; rule?: string; instances?: string[] }> | undefined) ?? [];
   const blocking = Number(review.data.blocking ?? 0);
   const outside = findings.filter((f) => f.severity === "outside_spec").length;
   const final = rev.task === FINAL;
@@ -390,8 +398,17 @@ export function finalizeReview(ctx: Ctx, rev: Identity): boolean {
   const next = !final ? "" : clean
     ? `\n${outside ? "Once that is settled, tell" : "Tell"} the Supervisor the feature is ready for QA (slp_send to "supervisor").`
     : "\nFix it with new tasks (a new plan version), accept them, then run the final review again; or overrule it with slp_rule dismiss_review: [\"final\"] and your reason (it shows in the ship package).";
-  const label = (f: { severity: string; spec?: string }) => (f.severity === "blocking" && f.spec ? `blocking ${f.spec}` : f.severity);
-  notify(ctx, leadAddress(rev.project, rev.feature!), `${final ? "Final review" : `Review of ${rev.task}`} @${String(review.data.commit).slice(0, 7)}: ${String(review.data.verdict)}, ${blocking} blocking, ${outside} outside the spec, ${findings.length - blocking - outside} non-blocking.\n${findings.map((f) => `- [${label(f)}] ${f.file}${f.line ? `:${f.line}` : ""} ${f.issue}${f.command ? ` (ran: ${f.command})` : ""}`).join("\n")}${settleFirst}${next}`);
+  const label = (f: { severity: string; spec?: string; trigger?: string }) => (f.severity === "blocking" && f.spec ? `blocking ${f.spec}${f.trigger ? ` ${f.trigger}` : ""}` : f.severity);
+  // Rev 5.28 (Part 2): the Lead passes these to the Peer as they are, so the fix covers the rule and not only the case.
+  const detail = (f: (typeof findings)[number]) => f.severity !== "blocking" ? "" : [
+    f.rule ? `\n  rule: ${f.rule}` : "",
+    f.repro ? `\n  repro: ${f.repro}${f.repro_files?.length ? ` (files: ${f.repro_files.join(", ")})` : ""}` : "",
+    f.instances?.length ? `\n  instances: ${f.instances.join(", ")}` : "",
+  ].join("");
+  const fails = !final && !clean ? failedReviewCount(ctx.stores.feature(rev.project, rev.feature!).all(), rev.task!) : 0;
+  // Rev 5.28 (Part 3): the Claude Code team's rethink-after-three; 1b4 T3's answer was the repo's own pattern, found at its fourth review.
+  const rethink = fails >= RETHINK_AFTER_FAILS ? `\n${rev.task} has failed ${fails} reviews. Before another fix, review the approach: give the Peer a mechanism (a new plan version), split the task, or record a ruling. Nothing is refused; another fix round is allowed too.` : "";
+  notify(ctx, leadAddress(rev.project, rev.feature!), `${final ? "Final review" : `Review of ${rev.task}`} @${String(review.data.commit).slice(0, 7)}: ${String(review.data.verdict)}, ${blocking} blocking, ${outside} outside the spec, ${findings.length - blocking - outside} non-blocking.\n${findings.map((f) => `- [${label(f)}] ${f.file}${f.line ? `:${f.line}` : ""} ${f.issue}${f.command ? ` (ran: ${f.command})` : ""}${detail(f)}`).join("\n")}${settleFirst}${next}${rethink}`);
   refreshDigest(ctx, rev.project, rev.feature!);
   return true;
 }

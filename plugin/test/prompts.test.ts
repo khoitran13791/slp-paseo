@@ -4,7 +4,7 @@ import { leadKickoff, promptFor, reviewBrief, taskBrief } from "../server/prompt
 import { COMMON } from "../server/prompts/common";
 import { leadPrompt } from "../server/prompts/lead";
 import { peerImplPrompt } from "../server/prompts/peerImpl";
-import { finalReviewBrief, finalReviewPrompt, peerReviewPrompt } from "../server/prompts/peerReview";
+import { earlierLines, finalReviewBrief, finalReviewPrompt, peerReviewPrompt } from "../server/prompts/peerReview";
 import { qaBrief, qaPrompt } from "../server/prompts/qa";
 import { earlierReviews } from "../server/tools/work";
 import { supervisorPrompt } from "../server/prompts/supervisor";
@@ -197,6 +197,14 @@ describe("role prompts", () => {
 });
 
 describe("re-review carries the earlier blocking findings (P2: T9 failed review three times, one new finding per round)", () => {
+  it("lists an earlier finding's rule, repro with its files, and instances; an old finding prints as before (rev 5.28)", () => {
+    const task = { id: "T9", title: "Demo CLI", touchSet: ["src/cli/demo.ts"], verify: "npm test" } as never;
+    const withEvidence = [{ commit: "aaaaaaa1", findings: [{ file: "src/save.ts", line: 4, issue: "[high] old revision", rule: "every save sends the current revision", repro: "npx vitest run /home/r/f1-1-save.test.ts", repro_files: ["/home/r/f1-1-save.test.ts"], instances: ["src/save.ts:4", "src/autosave.ts:12"] }] }];
+    const b = reviewBrief("f", task, "eeeeeee1", "x", withEvidence);
+    expect(b).toContain("- aaaaaaa src/save.ts:4: [high] old revision\n  rule: every save sends the current revision\n  repro: npx vitest run /home/r/f1-1-save.test.ts (files: /home/r/f1-1-save.test.ts)\n  instances: src/save.ts:4, src/autosave.ts:12");
+    expect(earlierLines({ commit: "aaaaaaa1", findings: [{ file: "a.ts", issue: "x" }] })).toEqual(["- aaaaaaa a.ts: x"]);
+    expect(b).not.toContain("undefined");
+  });
   const ev = (seq: number, data: Record<string, unknown>) => ({ seq, ts: "2026-11-24T00:00:00.000Z", feature: "f", kind: "review", id: null, by_role: "peer-review", by_agent: "r", refs: [], supersedes: null, data }) as never;
   const events = [
     ev(1, { task: "T9", commit: "aaaaaaa1", verdict: "fail", blocking: 2, findings: [{ severity: "blocking", file: "src/cli/demo.ts", line: 50, issue: "A following flag is accepted as a value" }, { severity: "non_blocking", file: "x.ts", line: 1, issue: "style" }] }),
@@ -248,12 +256,14 @@ describe("rev 5.20: reviews block critical and high only, and the fourth review 
       expect(p).toContain("do not clean up with rm");
     }
   });
-  it("the first three reviews have no scope; the fourth checks what is still open and the last fix's diff", () => {
-    expect(reviewBrief("f", task, "eeeeeee1", "x", [fail("aaaaaaa1"), fail("bbbbbbb1")])).not.toContain("## Scope");
-    const b = reviewBrief("f", task, "eeeeeee1", "x", [fail("aaaaaaa1"), fail("bbbbbbb1"), fail("ccccccc1")]);
-    expect(b).toContain("## Scope (review 4 of this task)");
-    expect(b).toContain("git diff ccccccc1..eeeeeee1");
-    expect(b).toContain("Outside that, report a finding only if it is critical.");
+  it("the first review has no scope; from the second the brief has the three scope items (rev 5.28 Part 3)", () => {
+    expect(reviewBrief("f", task, "eeeeeee1", "x", [])).not.toContain("## Scope");
+    const b = reviewBrief("f", task, "eeeeeee1", "x", [fail("aaaaaaa1")]);
+    expect(b).toContain("## Scope (review 2 of this task)\nThis task failed 1 review. This review covers three things:");
+    expect(b).toContain("1. Each earlier blocking finding above: run its repro and the tests the fix adds for its rule, and look at its instances.");
+    expect(b).toContain("2. The fix: git diff aaaaaaa1..eeeeeee1. Read all of it");
+    expect(b).toContain('3. Code this fix did not change: a finding there blocks only with trigger "normal" or "uncommon" and only for lost or corrupted data, a security hole, a crash or the main flow broken.');
+    expect(reviewBrief("f", task, "eeeeeee1", "x", [fail("aaaaaaa1"), fail("bbbbbbb1")])).toContain("git diff bbbbbbb1..eeeeeee1");
     expect(peerReviewPrompt("f", "T3", "eeeeeee1")).toContain('unless the brief has a "## Scope" section: then keep to it');
   });
   it("scopes a review after a merge fix to the resolution and what followed it (rev 5.27)", () => {

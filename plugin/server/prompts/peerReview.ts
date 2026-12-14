@@ -26,23 +26,38 @@ You review exactly commit ${commit} in a throwaway worktree. You do not change t
 ${COMMON}`;
 }
 
-/** Rev 5.20: failed reviews of a task after which the next review is scoped to what is still open. */
-export const SCOPED_AFTER_FAILS = 3;
+/** Rev 5.28 (Part 3): from the second review of a task, the reviewer checks the earlier findings, the fix, and serious problems elsewhere. Rev 5.20 had 3. */
+export const SCOPED_AFTER_FAILS = 1;
 
 /** Rev 5.23: what the Lead and the Supervisor agreed to fix, so the next reviewer checks each one. */
 const agreedFixesSection = (lines: readonly string[]): string => lines.length ? `\n## Agreed to fix\nThe Lead and the Supervisor agreed these are fixed in this commit. Check each one; one that is not fixed is a finding.\n${lines.join("\n")}\n` : "";
 
 /** Blocking findings of an earlier failed review of the same task, on an older commit. */
-export interface EarlierReview { commit: string; findings: Array<{ file?: string; line?: number; issue?: string }> }
+/** A blocking finding of an earlier failed review. Rev 5.28: with the evidence it was filed with; older ones have none. */
+export interface EarlierFinding { file?: string; line?: number; issue?: string; spec?: string; trigger?: string; repro?: string; repro_files?: string[]; rule?: string; instances?: string[] }
+/** Blocking findings of an earlier failed review of the same task, on an older commit. */
+export interface EarlierReview { commit: string; findings: EarlierFinding[] }
+
+/** Rev 5.28 (Part 3): one entry per earlier finding, with what a re-review checks it by. */
+export function earlierLines(r: EarlierReview): string[] {
+  return r.findings.map((f) => [
+    `- ${r.commit.slice(0, 7)} ${f.file ?? "?"}${f.line ? `:${f.line}` : ""}: ${f.issue ?? ""}`.trimEnd(),
+    ...(f.rule ? [`  rule: ${f.rule}`] : []),
+    ...(f.repro ? [`  repro: ${f.repro}${f.repro_files?.length ? ` (files: ${f.repro_files.join(", ")})` : ""}`] : []),
+    ...(f.instances?.length ? [`  instances: ${f.instances.join(", ")}`] : []),
+  ].join("\n"));
+}
 
 export function reviewBrief(feature: string, task: TaskState, commit: string, leadBrief: string, earlier: readonly EarlierReview[] = [], settled: readonly string[] = [], agreedFixes: readonly string[] = [], mergeCommit: string | null = null): string {
-  const listed = earlier.flatMap((r) => r.findings.map((f) => `- ${r.commit.slice(0, 7)} ${f.file ?? "?"}${f.line ? `:${f.line}` : ""}: ${f.issue ?? ""}`.trimEnd()));
+  const listed = earlier.flatMap(earlierLines);
   const earlierSection = listed.length ? `\n## Earlier reviews of this task (blocking findings, oldest first)\n${listed.slice(0, 20).join("\n")}${listed.length > 20 ? `\n- +${listed.length - 20} more` : ""}\n` : "";
   // Rev 5.23: what the Lead and the Supervisor agreed to leave, so a later review does not open it again.
   const settledSection = settled.length ? `\n## Settled outside the spec\nThe Lead and the Supervisor agreed to leave these. Report one of these again only if this diff changes it.\n${settled.join("\n")}\n` : "";
   // Rev 5.20: from the fourth review of a task, the reviewer checks what is still open and what the last fix changed, not the whole change again.
   const last = earlier.at(-1)?.commit;
-  const scopeSection = earlier.length >= SCOPED_AFTER_FAILS && last ? `\n## Scope (review ${earlier.length + 1} of this task)\nThis task failed ${earlier.length} reviews. Check only the earlier blocking findings above that are still open, and the code changed since the last failed review: git diff ${last}..${commit}. Outside that, report a finding only if it is critical.\n` : "";
+  // Rev 5.28 (Part 3): fresh full re-reviews were the noisiest variant in the research, and findings missed earlier in unchanged code were 14% of later rounds.
+  const fails = earlier.length;
+  const scopeSection = fails >= SCOPED_AFTER_FAILS && last ? `\n## Scope (review ${fails + 1} of this task)\nThis task failed ${fails} review${fails === 1 ? "" : "s"}. This review covers three things:\n1. Each earlier blocking finding above: run its repro and the tests the fix adds for its rule, and look at its instances. One still open is a finding again; start its issue with "still open (<commit> <file:line>)".\n2. The fix: git diff ${last}..${commit}. Read all of it; a new finding there follows the usual rules.\n3. Code this fix did not change: a finding there blocks only with trigger "normal" or "uncommon" and only for lost or corrupted data, a security hole, a crash or the main flow broken. Anything else there is "outside_spec" or "non_blocking".\n` : "";
   // Rev 5.27 (spec Part 3): after a merge (the queue's, or a merge_base task's), the reviewer checks what the Peer did: the resolution and any fix after it.
   const mergeSection = mergeCommit ? `\n## Scope (after a merge)\nA branch was merged into this task (the feature branch by the merge queue, or the base branch for a merge_base task). Review only what the Peer changed in and after that merge: the conflict resolution (git show --remerge-diff ${mergeCommit})${mergeCommit !== commit ? ` and the commits after the merge (git diff ${mergeCommit}..${commit})` : ""}. The code the merge brought in is not this task's work. Outside that, report a finding only if it is critical.\n` : "";
   return `[SLP] Review commit ${commit} for task ${task.id}: ${task.title}
@@ -86,7 +101,7 @@ ${COMMON}`;
 }
 
 export function finalReviewBrief(o: { feature: string; commit: string; mergeBase: string; previous: string | null; specPath: string; planPath: string; tasks: ReadonlyArray<{ id: string; title: string; status: string }>; verify: readonly string[]; leadBrief: string; earlier: readonly EarlierReview[]; settled?: readonly string[]; agreedFixes?: readonly string[]; repos?: ReadonlyArray<{ repo: string; worktree: string; commit: string; mergeBase: string; verify: readonly string[] }> }): string {
-  const listed = o.earlier.flatMap((r) => r.findings.map((f) => `- ${r.commit.slice(0, 7)} ${f.file ?? "?"}${f.line ? `:${f.line}` : ""}: ${f.issue ?? ""}`.trimEnd()));
+  const listed = o.earlier.flatMap(earlierLines);
   const earlierSection = listed.length ? `\n## Earlier final reviews (blocking findings, oldest first)\n${listed.slice(0, 20).join("\n")}${listed.length > 20 ? `\n- +${listed.length - 20} more` : ""}\n` : "";
   // Rev 5.23: what the Lead and the Supervisor agreed to leave, so a later review does not open it again.
   const settledSection = (o.settled ?? []).length ? `\n## Settled outside the spec\nThe Lead and the Supervisor agreed to leave these. Report one of these again only if this diff changes it.\n${(o.settled ?? []).join("\n")}\n` : "";

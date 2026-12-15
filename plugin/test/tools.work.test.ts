@@ -1176,6 +1176,15 @@ describe("slp_checkpoint", () => {
     expect(r.ctx.identities.byAgent(r.lead.agentId!)).toBeNull();
     expect(r.paseo.archived).toContain(r.lead.agentId);
   });
+  it("nests a rotated Lead under the feature's current Supervisor after the Supervisor rotated (grasp long-content 2026-12-15: \"Caller agent … not found\")", async () => {
+    const r = await withLeadAndPlan();
+    await r.call(r.sup, "slp_checkpoint", { summary: "watching", pending_human: [], promises: [] });
+    const newSup = r.paseo.created.at(-1)!.id;
+    expect(r.ctx.identities.current("supervisor", "demo", "cache")?.agentId).toBe(newSup);
+    const res = await r.call(r.lead, "slp_checkpoint", { summary: "T1 next", pending_human: [], promises: [] });
+    expect(res.isError).toBeFalsy();
+    expect(r.paseo.created.at(-1)).toMatchObject({ parent: newSup });
+  });
   it("refuses a Lead with no recorded workspace before it writes the checkpoint file or event (review 2 F10)", async () => {
     const r = await withLeadAndPlan();
     const orphan = bound(r.ctx, { role: "lead", project: "demo", feature: "cache", task: null, worktree: r.lead.worktree, reviewCommit: null, parentAgentId: "sup-1" }, "lead-orphan");

@@ -44,12 +44,6 @@ export const SlpConfigSchema = z.object({
     // from an older config.json (codex sandbox -P slp-verify …) still works: the command is appended after it.
     runner: z.array(z.string()).default([]),
   }).prefault({}),
-  rotation: z.object({
-    contextRatio: z.number().gt(0).lte(1).default(0.4),
-    // Rev 5.30: Opus 5.5 reports a 1M window but Claude Code compacts near 366K, so 0.4 never tripped; this absolute cap does.
-    contextTokens: z.number().int().positive().default(250_000),
-    maxTurns: z.number().int().positive().default(200),
-  }).prefault({}),
   watch: z.object({
     intervalMinutes: z.number().positive().default(15),
     packToolCalls: z.number().int().positive().max(50).default(10),

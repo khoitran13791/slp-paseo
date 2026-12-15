@@ -202,18 +202,6 @@ async function afterReviewTurn(ctx: Ctx, ident: Identity, calledTool: boolean): 
   if (!calledTool && !counted) await nudgeOrEscalate(ctx, ident);
 }
 
-async function maybeAskForCheckpoint(ctx: Ctx, ident: Identity): Promise<void> {
-  const ref = ctx.paseo().agents.ref(ident.agentId!);
-  await ref.refresh().catch(() => undefined);
-  const u = ref.lastUsage;
-  if (!u?.contextWindowMaxTokens || !u.contextWindowUsedTokens) return;
-  const ratio = u.contextWindowUsedTokens / u.contextWindowMaxTokens;
-  const { contextRatio, contextTokens } = ctx.config.rotation;
-  if ((ratio < contextRatio && u.contextWindowUsedTokens < contextTokens) || ctx.flags.checkpointAsked.has(ident.tokenHash)) return;
-  ctx.flags.checkpointAsked.add(ident.tokenHash);
-  notify(ctx, addressOf(ident), `Your context is at ${Math.round(u.contextWindowUsedTokens / 1000)}K tokens (${Math.round(ratio * 100)}%). Call slp_checkpoint now, then end your turn.`);
-}
-
 /** `replay`: reconcile, after a restart, replays a turn end for an idle agent; the in-memory tool-call marks are gone, so it must not read as "ended without reporting". */
 type TurnEnded = { agent: { id: string }; outcome: { kind: string; error?: { message: string } }; replay?: boolean };
 const chains = new WeakMap<Ctx, Map<string, Promise<void>>>();
@@ -248,7 +236,6 @@ async function turnEnded(ctx: Ctx, ev: TurnEnded): Promise<void> {
     if (ident.role === "qa") await afterQaTurn(ctx, ident, calledTool, ev.outcome);
   } catch (error) { failedAfterTurn(ctx, ident, error); }
   if (ident.role === "supervisor") { try { checkHostCommits(ctx, ident); } catch (error) { ctx.log(`host commit check of ${ident.agentId} failed`, error); } }
-  if (ident.role === "supervisor" || ident.role === "lead") await maybeAskForCheckpoint(ctx, ident);
   await ctx.router.flush();
 }
 

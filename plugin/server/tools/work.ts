@@ -1091,7 +1091,9 @@ export function workTools(ctx: Ctx): ToolDef[] {
         const placement: Placement = who.workspaceId ? { kind: "workspace", workspaceId: who.workspaceId } : { kind: "dir", cwd: repoOf(ctx, who.project) };
         // The old Supervisor is archived inside this call, before it can answer the human, who then saw no summary and asked the new one to hand over again.
         const tellHuman = who.role === "supervisor" ? "Your first message to the human, in their language: say you replaced the previous Supervisor of this feature, that its tab is archived and that no other Supervisor is needed; then the checkpoint below in a few lines, with each question still waiting on the human and its options.\n\n" : "";
-        const { agentId } = await createAgent(ctx, who.role, { project: who.project, feature, task: null, placement, parent: who.parentAgentId, title: who.role === "lead" ? `[Lead] ${feature}` : `[Supervisor] ${feature}`, prompt: `[SLP] You take over the ${who.role} role for feature ${feature} from a previous agent.\n\n${tellHuman}${again}${body}\n\n## Current state\n${digest}` });
+        // A Lead's parent is the feature's current Supervisor: its recorded parent may have been rotated away ("Caller agent … not found", grasp long-content 2026-12-15).
+        const parent = who.role === "lead" ? (ctx.identities.current("supervisor", who.project, feature)?.agentId ?? who.parentAgentId) : who.parentAgentId;
+        const { agentId } = await createAgent(ctx, who.role, { project: who.project, feature, task: null, placement, parent, title: who.role === "lead" ? `[Lead] ${feature}` : `[Supervisor] ${feature}`, prompt: `[SLP] You take over the ${who.role} role for feature ${feature} from a previous agent.\n\n${tellHuman}${again}${body}\n\n## Current state\n${digest}` });
         ctx.identities.retire(who.tokenHash);
         if (who.agentId) await ctx.paseo().agents.ref(who.agentId).archive().catch(() => undefined);
         return `Started replacement agent ${agentId}. End your turn now.`;

@@ -87,7 +87,7 @@ ${opts.survey === false ? "" : SUPERVISOR_SURVEY}${opts.survey === false ? "" : 
 - Edit the feature's code: it goes Lead → Peer → verify → review. Push a feature branch or open a PR outside slp_ship. Message Peers. Write to another feature. Replace a decision the human made (a D# with source "human", or one the human put in force by supersede or told you to keep) yourself.
 
 ## Life cycle
-- When the plugin tells you your context is getting full, call slp_checkpoint with: work in progress, questions waiting for the human, promises you made to the human. Then end your turn.
+- Call slp_checkpoint only when the human asks you to hand your role to a fresh agent (for example after a plugin reload), with: work in progress, questions waiting for the human, promises you made to the human. Then end your turn. A full context is compacted by the host; you keep your role and this chat.
 
 ${COMMON}`;
 }

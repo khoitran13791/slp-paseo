@@ -211,24 +211,13 @@ describe("turn_ended", () => {
     expect(w.store.all().some((e) => e.kind === "ops" && e.data.type === "review_checked" && e.data.agentId === "rev-2")).toBe(true);
     expect(w.paseo.sent.some((s) => s.agentId === "lead-1" && s.text.includes("Review of T1 @abc: pass"))).toBe(true);
   });
-  it("asks a Lead to checkpoint once when its context passes the ratio", async () => {
+  it("never asks a Lead or Supervisor to checkpoint, however full its context (rev 5.31: the host compacts; rotation lost the human's chat)", async () => {
     const w = world();
-    w.paseo.usageOf.set("lead-1", { contextWindowUsedTokens: 130_000, contextWindowMaxTokens: 200_000 });
+    w.paseo.usageOf.set("lead-1", { contextWindowUsedTokens: 900_000, contextWindowMaxTokens: 1_000_000 });
+    w.paseo.usageOf.set("sup-1", { contextWindowUsedTokens: 900_000, contextWindowMaxTokens: 1_000_000 });
     await onTurnEnded(w.ctx, { agent: { id: "lead-1" }, outcome: done });
-    await onTurnEnded(w.ctx, { agent: { id: "lead-1" }, outcome: done });
-    expect(w.paseo.sent.filter((s) => s.agentId === "lead-1" && s.text.includes("slp_checkpoint"))).toHaveLength(1);
-  });
-  it("asks a Lead to checkpoint at rotation.contextTokens even when the ratio of a 1M window is low (rev 5.30: Opus 5.5 compacted at ~366K, never asked)", async () => {
-    const w = world();
-    w.paseo.usageOf.set("lead-1", { contextWindowUsedTokens: 260_000, contextWindowMaxTokens: 1_000_000 });
-    await onTurnEnded(w.ctx, { agent: { id: "lead-1" }, outcome: done });
-    expect(w.paseo.sent.filter((s) => s.agentId === "lead-1" && s.text.includes("slp_checkpoint"))).toHaveLength(1);
-  });
-  it("does not ask below both thresholds", async () => {
-    const w = world();
-    w.paseo.usageOf.set("lead-1", { contextWindowUsedTokens: 240_000, contextWindowMaxTokens: 1_000_000 });
-    await onTurnEnded(w.ctx, { agent: { id: "lead-1" }, outcome: done });
-    expect(w.paseo.sent.filter((s) => s.agentId === "lead-1" && s.text.includes("slp_checkpoint"))).toHaveLength(0);
+    await onTurnEnded(w.ctx, { agent: { id: "sup-1" }, outcome: done });
+    expect(w.paseo.sent.filter((s) => s.text.includes("slp_checkpoint"))).toHaveLength(0);
   });
   it("ignores agents that are not SLP roles", async () => {
     const w = world();
@@ -688,16 +677,6 @@ describe("messages to SLP agents go through the router", () => {
     w.paseo.statuses.set("peer-1", "idle");
     await w.ctx.router.flush();
     expect(w.paseo.sent.some((s) => s.agentId === "peer-1" && s.text.includes("without slp_report"))).toBe(true);
-  });
-  it("holds the checkpoint request for a Lead that is running again", async () => {
-    const w = world();
-    w.paseo.usageOf.set("lead-1", { contextWindowUsedTokens: 130_000, contextWindowMaxTokens: 200_000 });
-    w.paseo.statuses.set("lead-1", "running");
-    await onTurnEnded(w.ctx, { agent: { id: "lead-1" }, outcome: done });
-    expect(heldFor(w, "lead-1", "lead", "slp_checkpoint")).toEqual({ sentNow: [], pending: true });
-    w.paseo.statuses.set("lead-1", "idle");
-    await w.ctx.router.flush();
-    expect(w.paseo.sent.filter((s) => s.agentId === "lead-1" && s.text.includes("slp_checkpoint"))).toHaveLength(1);
   });
   it("still tells the Lead and the Peer when the touch-set alert cannot read a sibling feature's log", async () => {
     const w = world();

@@ -14,7 +14,7 @@ import { contractQueues, contractsOf, holderOf, isContract } from "../planCheck"
 import { FINAL, finalReviewBlockers, finalReviewMissing, renderFinalReview } from "../finalReview";
 import { storeReproFiles } from "../repro";
 import { firstScreenNote, firstScreenTask, storeTaskPictures } from "../design";
-import { finalReviewBrief, leadKickoff, prereviewBrief, reviewBrief, surveyKickoff, taskBrief, type EarlierReview } from "../prompts";
+import { finalReviewBrief, leadKickoff, prereviewBrief, reviewBrief, surveyKickoff, taskBrief, type EarlierReview, type PreReview } from "../prompts";
 import { latestQaResult, qaBases, renderQa, type QaResult } from "../qa";
 import type { SlpEvent } from "../store/events";
 import { findHumanQuote, messageUsed, verifyShipApproval } from "../quote";
@@ -149,6 +149,12 @@ export function earlierReviews(events: readonly SlpEvent[], task: string, commit
     .filter((d) => d.task === task && d.commit && d.commit !== commit && d.verdict === "fail")
     .map((d) => ({ commit: d.commit!, findings: (d.findings ?? []).filter((f) => f.severity === "blocking") }))
     .filter((r) => r.findings.length > 0);
+}
+/** Rev 5.30: the pre-reviews of `task` that found something, oldest first, for the reviewer's brief. */
+export function prereviewsFor(events: readonly SlpEvent[], task: string): PreReview[] {
+  return events.filter((e) => e.kind === "prereview" && e.data.task === task && typeof e.data.commit === "string")
+    .map((e) => ({ commit: String(e.data.commit), findings: (e.data.findings as PreReview["findings"] | undefined) ?? [] }))
+    .filter((p) => p.findings.length > 0);
 }
 export const stateOf = (ctx: Ctx, project: string, feature: string): FeatureState => deriveFeature(feature, ctx.stores.feature(project, feature).all());
 
@@ -724,7 +730,7 @@ export function workTools(ctx: Ctx): ToolDef[] {
         const branch = `slp/${feature}/review-${task.id}-${task.lastCommit.slice(0, 7)}-${randomUUID().slice(0, 8)}`;
         // Rev 5.19: review.task sets a lighter model or thinking for a task's reviewer; the final review keeps the profile's.
         const light = ctx.config.review.task;
-        const { agentId } = await createAgent(ctx, "peer-review", { project: who.project, feature, task: task.id, placement: { kind: "worktree", branch, base: task.lastCommit }, reviewCommit: task.lastCommit, parent: who.agentId, title: `[Review ${task.id}] ${feature}`, prompt: reviewBrief(feature, task, task.lastCommit, a.prompt, earlierReviews(ctx.stores.feature(who.project, feature).all(), task.id, task.lastCommit), settledForBrief(ctx.stores.feature(who.project, feature).all(), task.id), agreedFixesForBrief(ctx.stores.feature(who.project, feature).all(), task.id), task.mergeCommit), setup: setupFor(st, who.project, repoName), repo: rj ? repoName : null, env: { SLP_SLOT: String(task.slot ?? 0) }, ...(light.model ? { model: light.model } : {}), ...(light.thinkingOptionId ? { thinking: light.thinkingOptionId } : {}) });
+        const { agentId } = await createAgent(ctx, "peer-review", { project: who.project, feature, task: task.id, placement: { kind: "worktree", branch, base: task.lastCommit }, reviewCommit: task.lastCommit, parent: who.agentId, title: `[Review ${task.id}] ${feature}`, prompt: reviewBrief(feature, task, task.lastCommit, a.prompt, earlierReviews(ctx.stores.feature(who.project, feature).all(), task.id, task.lastCommit), settledForBrief(ctx.stores.feature(who.project, feature).all(), task.id), agreedFixesForBrief(ctx.stores.feature(who.project, feature).all(), task.id), task.mergeCommit, prereviewsFor(ctx.stores.feature(who.project, feature).all(), task.id)), setup: setupFor(st, who.project, repoName), repo: rj ? repoName : null, env: { SLP_SLOT: String(task.slot ?? 0) }, ...(light.model ? { model: light.model } : {}), ...(light.thinkingOptionId ? { thinking: light.thinkingOptionId } : {}) });
         return `Reviewer ${agentId} started on ${task.lastCommit.slice(0, 7)}.`;
       }),
     }),

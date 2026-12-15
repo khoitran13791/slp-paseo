@@ -583,6 +583,17 @@ describe("report → review → accept", () => {
     const rev = r.ctx.identities.byAgent(r.paseo.created.at(-1)!.id)!;
     return { ...r, commit, rev };
   }
+  it("gives the reviewer the pre-review findings sent to the Peer, not just their count (rev 5.30; p5 T1 reviewer had to ask)", async () => {
+    const r = await reported();
+    await processReportFor(r.ctx, r.peer);
+    r.ctx.stores.feature("demo", "cache").append({ feature: "cache", kind: "prereview", by_role: "peer-review", by_agent: "pre-1", data: { task: "T1", commit: "0123456789abcdef", findings: [{ file: "src.ts", line: 3, issue: "N>100 block not kept verbatim", command: "git diff a..b -- src.ts", trigger: "normal" }] } });
+    r.ctx.stores.feature("demo", "cache").append({ feature: "cache", kind: "prereview", by_role: "peer-review", by_agent: "pre-2", data: { task: "T2", commit: "fedcba9876543210", findings: [{ file: "other.ts", issue: "another task", command: "true", trigger: "normal" }] } });
+    await r.call(r.lead, "slp_spawn", { role: "peer-review", task: "T1", prompt: "review" });
+    const prompt = String(r.paseo.created.at(-1)!.prompt);
+    expect(prompt).toContain("## Pre-review findings");
+    expect(prompt).toContain("- 0123456 src.ts:3: N>100 block not kept verbatim (ran: git diff a..b -- src.ts; normal)");
+    expect(prompt).not.toContain("another task");
+  });
   it("shows the Lead each blocking finding's trigger, rule, repro and instances (rev 5.28)", async () => {
     const r = await withReviewer();
     await r.call(r.rev, "slp_review", { commit: r.commit, verdict: "fail", findings: [{ severity: "blocking", spec: "C3", file: "src.ts", line: 1, issue: "[high] old revision", ...REAL, instances: ["src.ts:1"] }] });

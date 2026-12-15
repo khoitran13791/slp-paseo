@@ -208,9 +208,10 @@ async function maybeAskForCheckpoint(ctx: Ctx, ident: Identity): Promise<void> {
   const u = ref.lastUsage;
   if (!u?.contextWindowMaxTokens || !u.contextWindowUsedTokens) return;
   const ratio = u.contextWindowUsedTokens / u.contextWindowMaxTokens;
-  if (ratio < ctx.config.rotation.contextRatio || ctx.flags.checkpointAsked.has(ident.tokenHash)) return;
+  const { contextRatio, contextTokens } = ctx.config.rotation;
+  if ((ratio < contextRatio && u.contextWindowUsedTokens < contextTokens) || ctx.flags.checkpointAsked.has(ident.tokenHash)) return;
   ctx.flags.checkpointAsked.add(ident.tokenHash);
-  notify(ctx, addressOf(ident), `Your context is at ${Math.round(ratio * 100)}%. Call slp_checkpoint now, then end your turn.`);
+  notify(ctx, addressOf(ident), `Your context is at ${Math.round(u.contextWindowUsedTokens / 1000)}K tokens (${Math.round(ratio * 100)}%). Call slp_checkpoint now, then end your turn.`);
 }
 
 /** `replay`: reconcile, after a restart, replays a turn end for an idle agent; the in-memory tool-call marks are gone, so it must not read as "ended without reporting". */

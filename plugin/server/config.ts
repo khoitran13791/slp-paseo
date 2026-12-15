@@ -46,6 +46,8 @@ export const SlpConfigSchema = z.object({
   }).prefault({}),
   rotation: z.object({
     contextRatio: z.number().gt(0).lte(1).default(0.4),
+    // Rev 5.30: Opus 5.5 reports a 1M window but Claude Code compacts near 366K, so 0.4 never tripped; this absolute cap does.
+    contextTokens: z.number().int().positive().default(250_000),
     maxTurns: z.number().int().positive().default(200),
   }).prefault({}),
   watch: z.object({

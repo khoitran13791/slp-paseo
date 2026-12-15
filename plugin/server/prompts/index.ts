@@ -9,7 +9,7 @@ import { supervisorPrompt } from "./supervisor";
 
 export { leadKickoff, surveyKickoff, type KickoffRepo } from "./lead";
 export { taskBrief } from "./peerImpl";
-export { finalReviewBrief, prereviewBrief, reviewBrief, type EarlierReview } from "./peerReview";
+export { finalReviewBrief, prereviewBrief, reviewBrief, type EarlierReview, type PreReview } from "./peerReview";
 export { qaBrief } from "./qa";
 
 export function promptFor(ident: Identity, info: { task?: TaskState | null; survey?: boolean; repo?: string }): string {

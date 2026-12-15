@@ -53,7 +53,14 @@ export function earlierLines(r: EarlierReview): string[] {
   ].join("\n"));
 }
 
-export function reviewBrief(feature: string, task: TaskState, commit: string, leadBrief: string, earlier: readonly EarlierReview[] = [], settled: readonly string[] = [], agreedFixes: readonly string[] = [], mergeCommit: string | null = null): string {
+/** Rev 5.30: a pre-review's findings, as sent to the Peer; the reviewer gets the text, not just the count the Lead hears. */
+export interface PreReview { commit: string; findings: Array<{ file?: string; line?: number; issue?: string; command?: string; trigger?: string }> }
+const prereviewSection = (pres: readonly PreReview[]): string => {
+  const lines = pres.flatMap((p) => p.findings.map((f) => `- ${p.commit.slice(0, 7)} ${f.file ?? "?"}${f.line ? `:${f.line}` : ""}: ${f.issue ?? ""} (ran: ${f.command ?? "?"}; ${f.trigger ?? "?"})`));
+  return lines.length ? `\n## Pre-review findings\nA fresh-context pre-review sent these to the Peer before its report; they block nothing on their own. The Peer's report says, per finding, what it fixed (with its test) or why it left it. Check the fixes; one that is wrong, or one left without a good reason that breaks a spec line, is a finding by the usual rules.\n${lines.join("\n")}\n` : "";
+};
+
+export function reviewBrief(feature: string, task: TaskState, commit: string, leadBrief: string, earlier: readonly EarlierReview[] = [], settled: readonly string[] = [], agreedFixes: readonly string[] = [], mergeCommit: string | null = null, prereviews: readonly PreReview[] = []): string {
   const listed = earlier.flatMap(earlierLines);
   const earlierSection = listed.length ? `\n## Earlier reviews of this task (blocking findings, oldest first)\n${listed.slice(0, 20).join("\n")}${listed.length > 20 ? `\n- +${listed.length - 20} more` : ""}\n` : "";
   // Rev 5.23: what the Lead and the Supervisor agreed to leave, so a later review does not open it again.
@@ -77,7 +84,7 @@ ${task.outcome ? `\n## Outcome\n${task.outcome}\n` : ""}${task.mechanism ? `\n##
 ${task.touchSet.map((t) => `- ${t}`).join("\n") || "- not specified"}
 
 ## Verify command
-${task.verify}${earlierSection}${settledSection}${agreedFixesSection(agreedFixes)}${scopeSection}${mergeSection}`;
+${task.verify}${prereviewSection(prereviews)}${earlierSection}${settledSection}${agreedFixesSection(agreedFixes)}${scopeSection}${mergeSection}`;
 }
 
 /** Rev 5.19 (spec §6.7): the reviewer of the whole feature, once every task is accepted, on the slp-peer-review profile. */

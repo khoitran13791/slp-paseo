@@ -218,6 +218,18 @@ describe("turn_ended", () => {
     await onTurnEnded(w.ctx, { agent: { id: "lead-1" }, outcome: done });
     expect(w.paseo.sent.filter((s) => s.agentId === "lead-1" && s.text.includes("slp_checkpoint"))).toHaveLength(1);
   });
+  it("asks a Lead to checkpoint at rotation.contextTokens even when the ratio of a 1M window is low (rev 5.30: Opus 5.5 compacted at ~366K, never asked)", async () => {
+    const w = world();
+    w.paseo.usageOf.set("lead-1", { contextWindowUsedTokens: 260_000, contextWindowMaxTokens: 1_000_000 });
+    await onTurnEnded(w.ctx, { agent: { id: "lead-1" }, outcome: done });
+    expect(w.paseo.sent.filter((s) => s.agentId === "lead-1" && s.text.includes("slp_checkpoint"))).toHaveLength(1);
+  });
+  it("does not ask below both thresholds", async () => {
+    const w = world();
+    w.paseo.usageOf.set("lead-1", { contextWindowUsedTokens: 240_000, contextWindowMaxTokens: 1_000_000 });
+    await onTurnEnded(w.ctx, { agent: { id: "lead-1" }, outcome: done });
+    expect(w.paseo.sent.filter((s) => s.agentId === "lead-1" && s.text.includes("slp_checkpoint"))).toHaveLength(0);
+  });
   it("ignores agents that are not SLP roles", async () => {
     const w = world();
     await onTurnEnded(w.ctx, { agent: { id: "stranger" }, outcome: done });

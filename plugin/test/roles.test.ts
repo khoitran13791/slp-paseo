@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { missingProfileError, missingProviderError, normalizeModel, providerString, resolveRoleSetup, roleOfProvider } from "../server/roles";
+import { missingProfileError, missingProviderError, normalizeModel, providerString, resolveRoleSetup, roleOfProvider, vendorOfProvider } from "../server/roles";
 
 const off = { enabled: false };
 const providers = {
@@ -58,8 +58,58 @@ describe("roles", () => {
     expect(missingProfileError("lead")).toMatch(/no agent profile for slp-lead/);
   });
   it("builds provider strings and normalizes models", () => {
-    expect(providerString("lead", "claude-opus-5-5")).toBe("slp-lead/claude-opus-5-5");
-    expect(providerString("lead", undefined)).toBe("slp-lead");
+    expect(providerString("slp-lead", "claude-opus-5-5")).toBe("slp-lead/claude-opus-5-5");
+    expect(providerString("slp-lead-codex", "gpt-6.2-sol")).toBe("slp-lead-codex/gpt-6.2-sol");
+    expect(providerString("slp-lead", undefined)).toBe("slp-lead");
     expect(normalizeModel("claude/claude-sonnet-5")).toBe("claude-sonnet-5");
+  });
+
+  describe("vendor switch (rev 5.32)", () => {
+    const both = { ...providers, "slp-supervisor-codex": { extends: "codex", paseoTools: off }, "slp-qa-codex": { extends: "codex", paseoTools: off } };
+    const agentProfiles = [{ provider: "slp-supervisor", model: "claude-opus-5-5" }, { provider: "slp-supervisor-codex", model: "gpt-6.2-sol", thinkingOptionId: "high" }, { provider: "slp-qa-codex", model: "gpt-6.2-sol" }];
+    it("maps a role's per-vendor providers to the role", () => {
+      expect(roleOfProvider("slp-supervisor-codex/gpt-6.2-sol")).toBe("supervisor");
+      expect(roleOfProvider("slp-qa-claude")).toBe("qa");
+      expect(roleOfProvider("slp-lead-gpt")).toBeNull();
+    });
+    it("keeps each role on its base provider when ~/.slp/config.json picks no vendor", () => {
+      const s = resolveRoleSetup({ providers: both, agentProfiles }, { crossVendorReview: true });
+      expect(s.provider.supervisor).toBe("slp-supervisor");
+      expect(s.vendor.supervisor).toBe("claude");
+      expect(s.profile.supervisor).toMatchObject({ model: "claude-opus-5-5" });
+      expect(s.vendorOf).toMatchObject({ "slp-supervisor": "claude", "slp-supervisor-codex": "codex", "slp-qa-codex": "codex" });
+      expect(s.missing).toEqual(["qa"]); // no base slp-qa and no vendor picked
+    });
+    it("starts new agents on the provider and profile of the vendor the config picks, and back again", () => {
+      const s = resolveRoleSetup({ providers: both, agentProfiles }, { crossVendorReview: true, vendor: { supervisor: "codex", qa: "codex" } });
+      expect(s.provider).toMatchObject({ supervisor: "slp-supervisor-codex", qa: "slp-qa-codex", lead: "slp-lead" });
+      expect(s.vendor).toMatchObject({ supervisor: "codex", qa: "codex", lead: "claude" });
+      expect(s.profile.supervisor).toMatchObject({ model: "gpt-6.2-sol", thinkingOptionId: "high" });
+      expect(s.profile.qa).toMatchObject({ model: "gpt-6.2-sol" });
+      expect(s.missing).toEqual([]);
+      const back = resolveRoleSetup({ providers: both, agentProfiles }, { crossVendorReview: true, vendor: { supervisor: "claude" } });
+      expect(back.provider.supervisor).toBe("slp-supervisor"); // the base provider is Claude: no slp-supervisor-claude needed
+    });
+    it("refuses a vendor the role has no provider for, and a provider whose name says another vendor", () => {
+      expect(() => resolveRoleSetup({ providers }, { crossVendorReview: true, vendor: { lead: "codex" } })).toThrow(/vendor\.lead is "codex".*"slp-lead-codex": \{ "extends": "codex"/);
+      expect(() => resolveRoleSetup({ providers: { ...providers, "slp-lead-codex": { extends: "claude", paseoTools: off } } }, { crossVendorReview: true })).toThrow(/slp-lead-codex must extend "codex"/);
+      expect(() => resolveRoleSetup({ providers: { ...providers, "slp-lead-codex": { extends: "codex" } } }, { crossVendorReview: true })).toThrow(/slp-lead-codex must set paseoTools\.enabled to false/);
+    });
+    it("checks the reviewer against the implementer's chosen vendor", () => {
+      const withCodexPeer = { ...providers, "slp-peer-impl-codex": { extends: "codex", paseoTools: off } };
+      expect(() => resolveRoleSetup({ providers: withCodexPeer }, { crossVendorReview: true, vendor: { "peer-impl": "codex" } })).toThrow(/different vendor/);
+      const ok = resolveRoleSetup({ providers: { ...withCodexPeer, "slp-peer-review-claude": { extends: "claude", paseoTools: off } } }, { crossVendorReview: true, vendor: { "peer-impl": "codex", "peer-review": "claude" } });
+      expect(ok.provider).toMatchObject({ "peer-impl": "slp-peer-impl-codex", "peer-review": "slp-peer-review-claude" });
+    });
+    it("names an agent's vendor from its own provider, not from the role's current pick", () => {
+      const s = resolveRoleSetup({ providers: both, agentProfiles }, { crossVendorReview: true, vendor: { supervisor: "codex" } });
+      expect(vendorOfProvider(s, "slp-supervisor/claude-opus-5-5")).toBe("claude");
+      expect(vendorOfProvider(s, "slp-supervisor-codex/gpt-6.2-sol")).toBe("codex");
+      expect(vendorOfProvider(s, "slp-lead-codex")).toBe("codex"); // removed from the config since: its name still says
+      expect(vendorOfProvider(s, "codex/gpt-6.2-sol")).toBeNull();
+    });
+  });
+  it("names the provider of the vendor in use when its profile is missing", () => {
+    expect(missingProfileError("qa", "slp-qa-codex")).toMatch(/no agent profile for slp-qa-codex/);
   });
 });

@@ -38,6 +38,7 @@ describe("parseSlpConfig", () => {
     expect(c.limits).toEqual({ resumeMaxAttempts: 6, challengeAnswerMinutes: 30, noReportNudges: 1, verifyTimeoutSeconds: 900, maxCommitFiles: 500, humanReminderMinutes: 30, maxWriters: 2, peersPerFeature: 2, qaRounds: 2, shipWaitSeconds: 40 });
     expect(c.sandbox.runner).toEqual([]);
     expect("rotation" in c).toBe(false); // rev 5.31: no rotation by context size; the host compacts
+    expect(c.vendor).toEqual({ supervisor: null, lead: null, "peer-impl": null, "peer-review": null, qa: null }); // rev 5.32: base providers
     expect(c.watch).toEqual({ intervalMinutes: 15, packToolCalls: 10 });
     expect(c.mcp.port).toBe(47320);
     expect(c.ship).toEqual({ remote: "origin", openPr: "auto" });
@@ -47,6 +48,10 @@ describe("parseSlpConfig", () => {
 });
 
 describe("loadSlpConfig (rev 5.11)", () => {
+  it("takes a vendor per role and refuses an unknown one (rev 5.32)", () => {
+    expect(parseSlpConfig({ vendor: { supervisor: "codex", qa: "codex" } }).vendor).toMatchObject({ supervisor: "codex", qa: "codex", lead: null });
+    expect(() => parseSlpConfig({ vendor: { lead: "gpt" } })).toThrow(/vendor/);
+  });
   it("runs on defaults when ~/.slp/config.json is missing", () => {
     expect(loadSlpConfig(join(tmpDir(), "none.json")).limits.maxWriters).toBe(2);
   });

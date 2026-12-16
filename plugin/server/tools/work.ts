@@ -223,12 +223,13 @@ export async function createAgent(ctx: Ctx, role: Role, o: { project: string; fe
   if (ctx.setup().missing.includes(role)) throw new ToolError(missingProviderError(role));
   const profile = ctx.setup().profile[role] ?? {};
   const model = o.model ?? profile.model;
-  if (!model) throw new ToolError(missingProfileError(role));
+  const providerId = ctx.setup().provider[role]; // rev 5.32: the provider of the vendor ~/.slp/config.json picks for this role
+  if (!model) throw new ToolError(missingProfileError(role, providerId));
   // Rev 5.21 (spec §6.9): an agent of a task in an extra repo works there; the feature, its store and its messages stay in o.project.
   const repoName = o.repo ?? o.project;
   const minted = ctx.identities.mint({ role, project: o.project, feature: o.feature, task: o.task, reviewCommit: o.reviewCommit ?? null, parentAgentId: o.parent, ...(o.repo ? { repo: o.repo } : {}), ...(o.pre ? { pre: true } : {}) });
   const opts: CreateOptions = {
-    config: { provider: providerString(role, model), ...((o.thinking ?? profile.thinkingOptionId) ? { thinkingOptionId: o.thinking ?? profile.thinkingOptionId } : {}), ...(profile.featureValues ? { featureValues: profile.featureValues } : {}) },
+    config: { provider: providerString(providerId, model), ...((o.thinking ?? profile.thinkingOptionId) ? { thinkingOptionId: o.thinking ?? profile.thinkingOptionId } : {}), ...(profile.featureValues ? { featureValues: profile.featureValues } : {}) },
     ...(o.parent ? { parent: o.parent } : {}), title: o.title, env: { SLP_TOKEN: minted.token, ...(o.env ?? {}) },
     ...(o.deferPrompt ? {} : { prompt: o.prompt, clientMessageId: ctx.router.issue() }),
   };

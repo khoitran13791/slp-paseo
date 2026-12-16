@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
-import type { Role } from "./roles";
+import type { Role, Vendor } from "./roles";
 
 export interface Identity {
   tokenHash: string; role: Role; project: string; feature: string | null; task: string | null;
@@ -12,6 +12,8 @@ export interface Identity {
   repo?: string | null;
   /** Rev 5.28 (Part 4): a pre-reviewer: a peer-review identity whose answer is slp_prereview and never counts as a review. */
   pre?: boolean;
+  /** Rev 5.32: the vendor its provider runs on, set when Paseo creates it; older identities have none. */
+  vendor?: Vendor;
 }
 export type IdentityMeta = Pick<Identity, "role" | "project" | "feature" | "task" | "reviewCommit" | "parentAgentId"> & { repo?: string | null; pre?: boolean };
 export type Placement = Pick<Identity, "worktree" | "workspaceId" | "branch">;
@@ -52,6 +54,12 @@ export class IdentityRegistry {
     if (!id) throw new Error("unknown SLP identity");
     Object.assign(id, placement);
     this.save();
+  }
+
+  setVendor(tokenHash: string, vendor: Vendor): void {
+    const id = this.items.find((i) => i.tokenHash === tokenHash);
+    if (!id) throw new Error("unknown SLP identity");
+    if (id.vendor !== vendor) { id.vendor = vendor; this.save(); }
   }
 
   /** A Supervisor gets its feature from its first brief; it never changes afterwards. */

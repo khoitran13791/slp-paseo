@@ -117,6 +117,15 @@ describe("slp_spawn", () => {
     expect((await r.call(r.sup, "slp_spawn", { role: "lead", feature: "cache", prompt: "go" })).isError).toBeFalsy();
     expect((r.paseo.createdWorkspaces[0]!.source as { projectId?: string }).projectId).toBeUndefined();
   });
+  it("starts QA on the provider and profile of the vendor ~/.slp/config.json picks (rev 5.32)", async () => {
+    const r = await withLeadAndPlan(TASKS, (x) => {
+      const s = resolveRoleSetup({ providers: { ...FOUR, "slp-qa": { extends: "claude", paseoTools: OFF }, "slp-qa-codex": { extends: "codex", paseoTools: OFF } }, agentProfiles: [...PROFILES, { provider: "slp-qa-codex", model: "gpt-6.2-sol", thinkingOptionId: "high" }] }, { crossVendorReview: true, vendor: { qa: "codex" } });
+      x.ctx.setup = () => s; x.ctx.refreshSetup = async () => s;
+    });
+    const { ident } = await qaOn(r, headOf(r.lead.worktree!));
+    expect(r.paseo.created.at(-1)).toMatchObject({ config: { provider: "slp-qa-codex/gpt-6.2-sol", thinkingOptionId: "high" } });
+    expect(ident.role).toBe("qa");
+  });
   it("names the missing agent profile instead of failing inside the client (T21 B-1)", async () => {
     const r = await ready();
     const bare = { ...TEST_SETUP, profile: {} };

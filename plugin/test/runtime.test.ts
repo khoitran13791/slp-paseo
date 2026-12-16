@@ -18,15 +18,16 @@ describe("runtime", () => {
     expect(() => headOf(repo)).not.toThrow();
     await rt.close();
   });
-  it("sends a notification in Paseo's shape: an agent open target and a key within its 128 characters (Paseo 0.18)", async () => {
+  it("sends a notification in Paseo's shape: no open target (rev 5.33) and a key within its 128 characters (Paseo 0.18)", async () => {
     const home = tmpDir(); process.env.SLP_HOME = home;
     writeFileSync(join(home, "config.json"), JSON.stringify({ sandbox: { runner: FAKE_RUNNER }, mcp: { port: 0 }, runtime: { claudePluginDir: home } }));
     const sent: NotificationInput[] = [];
     const rt = createRuntime({ notify: async (input) => { sent.push(input); return { status: "sent" }; } });
     const key = `demo/cache/spec:${"a".repeat(64)}/${"b".repeat(64)}`;
-    rt.ctx.notifyHuman({ title: "SLP cache: waiting on you", body: "approve spec v1", key, open: "sup-1" });
+    rt.ctx.notifyHuman({ title: "SLP cache: waiting on you", body: "approve spec v1", key });
     rt.ctx.notifyHuman({ title: "SLP cache: waiting on you", body: "approve spec v1", key: `${key}:reminder` });
-    expect(sent[0]).toMatchObject({ title: "SLP cache: waiting on you", body: "approve spec v1", open: { type: "agent", agentId: "sup-1" } });
+    expect(sent[0]).toMatchObject({ title: "SLP cache: waiting on you", body: "approve spec v1" });
+    expect(sent[0]).not.toHaveProperty("open");
     expect(String(sent[0]!.key).length).toBeLessThanOrEqual(128);
     expect(sent[1]!.key).not.toBe(sent[0]!.key);
     expect(sent[1]).not.toHaveProperty("open");

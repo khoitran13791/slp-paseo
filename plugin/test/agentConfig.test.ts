@@ -7,7 +7,7 @@ import { headOf, trustRepo } from "../server/git";
 import { IdentityRegistry, type Identity } from "../server/identity";
 import { ProjectRegistry } from "../server/projects";
 import type { Role, RoleSetup } from "../server/roles";
-import { initRepo, sh, tmpDir } from "./helpers";
+import { initRepo, roleSetup, sh, tmpDir } from "./helpers";
 
 const PLUGIN_DIR = "/home/u/.claude/plugins/cache/claude-plugins-official/superpowers/6.4.1";
 const CODEX_HOME = "/home/u/.slp/codex-home";
@@ -17,7 +17,7 @@ function deps() {
   const config = parseSlpConfig({});
   const projects = new ProjectRegistry(join(tmpDir(), "projects.json"));
   const identities = new IdentityRegistry(join(tmpDir(), "ids.json"));
-  const setup: RoleSetup = { vendor: { supervisor: "claude", lead: "claude", "peer-impl": "claude", "peer-review": "codex", qa: "claude" }, profile: {}, missing: [] };
+  const setup: RoleSetup = roleSetup({ supervisor: "claude", lead: "claude", "peer-impl": "claude", "peer-review": "codex", qa: "claude" });
   const slpHome = tmpDir();
   const d = { identities, config, projects, setup: () => setup, mcpUrl: () => "http://127.0.0.1:47320/mcp", promptFor: (i: { role: string }) => `PROMPT ${i.role}`, toolNames: (r: Role) => ["slp_state", `slp_${r}`], claudePluginDir: PLUGIN_DIR as string | null, codexHome: () => CODEX_HOME, projectDir: (p: string) => join(slpHome, p) };
   return { repo, config, identities, d, slpHome };
@@ -144,6 +144,7 @@ describe("ensureCodexHome", () => {
     expect(toml).toContain('sandbox_mode = "danger-full-access"');
     expect(toml).toContain('approval_policy = "never"');
     expect(toml).not.toMatch(/permissions|default_permissions|mcp_servers/);
+    expect(toml).toContain('project_doc_fallback_filenames = ["CLAUDE.md"]'); // rev 5.32: a repo with only CLAUDE.md still instructs a Codex role
     expect(readlinkSync(join(dir, "auth.json"))).toBe(join(src, "auth.json"));
   });
   it("leaves the human's sandbox and approval choice out of a Supervisor's Codex home", () => {
@@ -151,6 +152,7 @@ describe("ensureCodexHome", () => {
     const dir = join(tmpDir(), "codex-home-sup");
     ensureCodexHome(dir, src, false);
     expect(readFileSync(join(dir, "config.toml"), "utf8")).not.toMatch(/sandbox_mode|approval_policy/);
+    expect(readFileSync(join(dir, "config.toml"), "utf8")).toContain('project_doc_fallback_filenames = ["CLAUDE.md"]');
     expect(readlinkSync(join(dir, "auth.json"))).toBe(join(src, "auth.json"));
   });
   it("writes a runner home with the slp-verify profile (an old codex sandbox.runner config keeps working)", () => {
@@ -213,6 +215,16 @@ describe("sessionOpen (rev 5.10 F6)", () => {
     sessionOpen({ ...base, workspaceId: "ws-lead", agentId: "lead-9", provider: "slp-lead/claude-opus-5-5", reason: "create", env: { SLP_TOKEN: lead.token } }, d);
     expect(identities.byAgent("lead-9")?.workspaceId).toBeNull(); // a Lead's workspace is recorded by createAgent, as before
   });
+  it("gives each agent the env of its own provider's vendor after the human switched the role (rev 5.32)", () => {
+    const { identities, d } = deps();
+    // The Supervisor role now starts new agents on slp-supervisor-codex; the Claude Supervisor made before the switch is still open.
+    const switched: RoleSetup = { ...d.setup(), vendor: { ...d.setup().vendor, supervisor: "codex" }, provider: { ...d.setup().provider, supervisor: "slp-supervisor-codex" }, vendorOf: { ...d.setup().vendorOf, "slp-supervisor-codex": "codex" } };
+    const dx = { ...d, setup: () => switched, codexHome: (sv?: boolean) => (sv ? `${CODEX_HOME}-supervisor` : CODEX_HOME) };
+    const old = identities.mint({ role: "supervisor", project: "demo", feature: null, task: null, reviewCommit: null, parentAgentId: null });
+    identities.bind(old.token, "sup-claude");
+    expect(sessionOpen({ ...base, agentId: "sup-claude", provider: "slp-supervisor/claude-opus-5-5", reason: "resume", env: {} }, dx)?.env).toEqual({ CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD: "1" });
+    expect(sessionOpen({ ...base, agentId: "sup-codex", provider: "slp-supervisor-codex/gpt-6.2-sol", reason: "resume", env: {} }, dx)?.env).toEqual({ CODEX_HOME: `${CODEX_HOME}-supervisor` });
+  });
   it("leaves a non-SLP session alone, and still restores env for a retired SLP agent (Review Focus)", () => {
     const { identities, d } = deps();
     expect(sessionOpen({ ...base, agentId: "x", provider: "codex/gpt-5.5", reason: "refresh", env: { A: "1" } }, d)).toBeUndefined();
@@ -248,7 +260,7 @@ describe("rev 5.17 trust model at create", () => {
   });
   it("keeps the human's mode on a Codex Supervisor and gives every other Codex role full access", () => {
     const { d, repo } = deps();
-    const codexSetup: RoleSetup = { vendor: { supervisor: "codex", lead: "codex", "peer-impl": "codex", "peer-review": "codex", qa: "claude" }, profile: {}, missing: [] };
+    const codexSetup: RoleSetup = roleSetup({ supervisor: "codex", lead: "codex", "peer-impl": "codex", "peer-review": "codex", qa: "claude" });
     const dx = { ...d, setup: () => codexSetup };
     const sup = transformCreate({ config: { provider: "slp-supervisor", cwd: repo, modeId: "auto" } }, dx);
     expect(sup.config.modeId).toBe("auto");
@@ -260,6 +272,17 @@ describe("rev 5.17 trust model at create", () => {
     transformCreate({ config: { provider: "slp-supervisor", cwd: repo } }, { ...dx, codexHome: (sv) => (seen.push(!!sv), CODEX_HOME) });
     expect(seen).toEqual([true]);
     expect(roleIn(dx, repo).config.modeId).toBe(CODEX_FULL_ACCESS);
+  });
+  it("runs an agent on its own provider's vendor and records it, whatever the role's base provider runs on (rev 5.32)", () => {
+    const { d, identities, repo } = deps();
+    const m = identities.mint({ role: "lead", project: "demo", feature: "f", task: null, reviewCommit: null, parentAgentId: "p" });
+    const out = transformCreate({ config: { provider: "slp-lead-codex/gpt-6.2-sol", cwd: worktree(repo, "slp/f/lead-codex") }, env: { SLP_TOKEN: m.token } }, d);
+    expect(out.config.modeId).toBe(CODEX_FULL_ACCESS);
+    expect(out.env).toMatchObject({ CODEX_HOME });
+    expect(identities.byToken(m.token)?.vendor).toBe("codex");
+    const n = identities.mint({ role: "peer-impl", project: "demo", feature: "f", task: "T1", reviewCommit: null, parentAgentId: "p" });
+    transformCreate({ config: { provider: "slp-peer-impl", cwd: worktree(repo, "slp/f/peer-claude") }, env: { SLP_TOKEN: n.token } }, d);
+    expect(identities.byToken(n.token)?.vendor).toBe("claude");
   });
   it("runs the Codex reviewer in full access with approval never and drops sandbox keys the caller brought", () => {
     const { d, repo } = deps();

@@ -24,7 +24,7 @@ Before the human approves the ship, you check that the feature works end to end 
 - Stop only processes you started: record each PID when you start it, and kill those PIDs. Never use pkill or killall, or any stop by process name; they can kill the human's own processes.
 - Real systems, no mocks. Keep your scripts, screenshots and logs in the evidence folder from the brief, never in the repo. Do not change tracked files in any worktree: the plugin discards a run that does.
 - Evidence is only what you did and saw yourself. The Peers' tests, reports and verify output are not evidence; read code only to find the way to a screen, an endpoint or a command.
-- Design (rev 5.25): when the brief has a "## Design" section, open every picture it lists before you run the Examples (the Read tool shows an image). For each Example the section ties to a picture, take a screenshot of the same screen at the same size and compare the two on what the section says is fixed (layout, components, type).
+- Design (rev 5.25): when the brief has a "## Design" section, open every picture it lists before you run the Examples (open it with your file viewing tool; on Codex, view_image). For each Example the section ties to a picture, take a screenshot of the same screen at the same size and compare the two on what the section says is fixed (layout, components, type).
 
 ## Scoring
 - The spec says it and the app does not do it → fail. Example: the spec says "show an error on a wrong password" and the app shows nothing.

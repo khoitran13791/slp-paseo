@@ -85,9 +85,22 @@ All keys are optional; defaults are in [`plugin/server/config.ts`](../plugin/ser
 | `flags.qa` | `true` | Run QA before the ship package (see [QA](#qa-rev-517)). If `false`, `slp_qa` says "QA is off" and the ship package does not need a QA result |
 | `flags.survey` | `true` | The Lead surveys the repo before you choose the feature's direction (see [Survey](#survey-rev-518)). If `false`, the flow is as in rev 5.17 (a live Lead still gets clarifications via `slp_send`): no survey step, no plan-size warning |
 | `mcp.allow` | `{ "lead": {}, "supervisor": {} }` | MCP servers added for the Lead and the Supervisor, each as name → definition (same shape as Claude Code's `mcpServers`). See [Supervisor host work](#supervisor-host-work) |
+| `vendor.<role>` | `null` for every role | Rev 5.32: the vendor (`"claude"` or `"codex"`) that **new** agents of a role run on; roles are `supervisor`, `lead`, `peer-impl`, `peer-review`, `qa`. `null` uses the role's base provider `slp-<role>`. A vendor picks `slp-<role>` or `slp-<role>-<vendor>`, whichever extends it; that provider and an agent profile for it must exist. Running agents keep their own vendor. See [Switch a role's vendor](#switch-a-roles-vendor-rev-532) |
 | `sandbox.runner` | `[]` (`sh -c <command>` in the worktree) | How verify and setup run. An older value (`codex sandbox -P slp-verify …`) still works; delete the key to get the plain shell |
 
 **Removed in rev 5.17:** `sandbox.hostRunner`, `sandbox.denyRead`, `sandbox.claudeAllowedDomains` and `sandbox.registryDomains`. If your `~/.slp/config.json` still has them, the plugin ignores them and writes one warning line to its log (`$PASEO plugin logs slp`); nothing fails. Delete them to silence the warning.
+
+## Switch a role's vendor (rev 5.32)
+
+Each role can have a Claude provider and a Codex provider at the same time. You pick which one new agents use in `~/.slp/config.json`; agents already running keep theirs, so a switch never breaks a running Supervisor or Lead. Never change the `extends` of a provider that has running agents.
+
+To move QA to Codex, for example:
+
+1. In `~/.paseo/config.json`, next to the other `slp-*` providers, add `"slp-qa-codex": { "extends": "codex", "label": "SLP QA (Codex)", "paseoTools": { "enabled": false } }`. The name ends in the vendor, and `extends` must match it.
+2. In Paseo, create an agent profile with provider `slp-qa-codex` and a Codex model (for example `gpt-6.2-sol`, thinking `high`), then run `$PASEO reload --json`.
+3. In `~/.slp/config.json`, set `"vendor": { "qa": "codex" }`, then run `$PASEO plugin reload slp`.
+
+To switch back, set `vendor.qa` to `"claude"` (or `null`) and reload the plugin. The Supervisor is the one you start yourself: pick the profile of the provider you want; `vendor.supervisor` applies only to a Supervisor that `slp_checkpoint` starts. If you move the reviewer, change `review.task.model` too: it names a model of one vendor. Codex roles read a folder's `CLAUDE.md` when it has no `AGENTS.md`.
 
 ## How approvals are checked
 
@@ -250,9 +263,9 @@ From 0.14, Paseo closes an agent's runtime after an hour without activity and re
 
 ## Notifications (Paseo 0.18 and later)
 
-Paseo notifies a finished turn only once until you open the tab, and SLP's own messages keep the Supervisor's turns coming, so the turn that asks you something often goes by without a notification. On Paseo 0.18 or later the plugin sends its own notification for each thing waiting on you: spec approval, ship approval, a challenge only you can decide, and a permission an SLP agent is asking for. It sends one within 30 seconds of the wait starting, and a second one with the reminder after `limits.humanReminderMinutes`. A spec version that follows an approved one gets no notification at once (the Supervisor may approve it itself): only the one reminder after `limits.humanReminderMinutes`, if nobody has approved it by then. Clicking it opens the Supervisor's tab, or the tab of the agent that asks for a permission. Brainstorm questions get no notification of their own yet.
+Paseo notifies a finished turn only once until you open the tab, and SLP's own messages keep the Supervisor's turns coming, so the turn that asks you something often goes by without a notification. On Paseo 0.18 or later the plugin sends its own notification for each thing waiting on you: spec approval, ship approval, a challenge only you can decide, and a permission an SLP agent is asking for. It sends one within 30 seconds of the wait starting, and a second one with the reminder after `limits.humanReminderMinutes`. A spec version that follows an approved one gets no notification at once (the Supervisor may approve it itself): only the one reminder after `limits.humanReminderMinutes`, if nobody has approved it by then. Since rev 5.33 clicking it opens Paseo, not a particular tab: a notification tied to a tab was dropped while that tab was in front and Paseo's window showed, even when you were working in another app. The body says which feature and, for a permission, which agent. Brainstorm questions get no notification of their own yet.
 
-Paseo picks the channel. If you are looking at that tab, nothing is shown. If you have used the Mac in the last 3 minutes, the notification shows on the desktop, so let macOS show Paseo's notifications (System Settings → Notifications → Paseo). If you have been away longer, it goes as a push to a phone paired with the Paseo app; with no phone paired, it is lost. On Paseo older than 0.18 there is no plugin notification and only the reminder in the Supervisor's tab is left.
+Paseo picks the channel. If you have used the Mac in the last 3 minutes, the notification shows on the desktop, so let macOS show Paseo's notifications (System Settings → Notifications → Paseo). If you have been away longer, it goes as a push to a phone paired with the Paseo app; with no phone paired, it is lost. On Paseo older than 0.18 there is no plugin notification and only the reminder in the Supervisor's tab is left.
 
 ## Upgrading to rev 5.17
 

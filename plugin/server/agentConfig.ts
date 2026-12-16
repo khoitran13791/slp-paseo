@@ -4,7 +4,7 @@ import type { SlpConfig } from "./config";
 import { currentBranch, gitCommonDir, headOf } from "./git";
 import type { Identity, IdentityRegistry } from "./identity";
 import type { ProjectRegistry } from "./projects";
-import { ROLE_PROVIDER, roleOfProvider, type Role, type RoleSetup, type Vendor } from "./roles";
+import { ROLE_PROVIDER, roleOfProvider, vendorOfProvider, type Role, type RoleSetup, type Vendor } from "./roles";
 
 interface McpToolRef { kind: "mcp"; server: string; tool: string }
 export interface CreateRequest {
@@ -51,7 +51,8 @@ export function roleEnv(vendor: Vendor, codexHome: (supervisor?: boolean) => str
   return vendor === "claude" ? { ...CLAUDE_ISOLATION_ENV } : { CODEX_HOME: codexHome(role === "supervisor") };
 }
 
-const CODEX_CONFIG = "# Written by the SLP plugin before each Codex role starts. No MCP servers and no trusted projects:\n# the agent gets only what Paseo passes for its session.\n";
+// Rev 5.32: Codex reads only AGENTS.md by itself; a folder without one gives its CLAUDE.md, as a Claude role gets it.
+const CODEX_CONFIG = "# Written by the SLP plugin before each Codex role starts. No MCP servers and no trusted projects:\n# the agent gets only what Paseo passes for its session.\nproject_doc_fallback_filenames = [\"CLAUDE.md\"]\n";
 
 /** A Codex permission profile on top of :workspace that denies reading each path (checked with codex sandbox -P, 2026-10-23). */
 export function codexDenyProfile(name: string, denyRead: string[]): string {
@@ -125,7 +126,9 @@ export function transformCreate(req: CreateRequest, deps: AgentConfigDeps): Crea
   if (ident.role !== role) throw new Error(`SLP: token role ${ident.role} does not match provider ${req.config.provider}`);
   if (req.config.thinkingOptionId === "ultracode") throw new Error("SLP: thinking \"ultracode\" starts Claude Code's own multi-agent workflow, outside slp_spawn and the writer cap; pick xhigh in the role's agent profile.");
   recordPlacement(ident, cwd, deps.identities);
-  const vendor = deps.setup().vendor[role];
+  // Rev 5.32: the agent's own provider says its vendor, not the role's current choice; kept for limit resumes.
+  const vendor = vendorOfProvider(deps.setup(), req.config.provider)!;
+  deps.identities.setVendor(ident.tokenHash, vendor);
   const base = asRecord(req.config.providerOptions);
   const allowed = vendor === "claude" && (role === "supervisor" || role === "lead") ? deps.config.mcp.allow[role] : {};
   const reserved = Object.keys(allowed).find((n) => ["paseo", "slp"].includes(n.toLowerCase()));
@@ -172,5 +175,6 @@ export function sessionOpen(req: SessionOpenRequest, deps: { identities: Identit
   // The Supervisor's workspace, so slp_checkpoint rotates it in place (read-vi-images 2026-12-12); createAgent records the other roles'.
   const sup = role === "supervisor" && req.workspaceId ? deps.identities.byAgent(req.agentId) : null;
   if (sup && sup.workspaceId !== req.workspaceId) deps.identities.place(sup.tokenHash, { worktree: sup.worktree, workspaceId: req.workspaceId, branch: sup.branch });
-  return { ...req, env: { ...req.env, ...roleEnv(deps.setup().vendor[role], deps.codexHome, role) } };
+  // Rev 5.32: the vendor of this agent's provider; a Claude agent stays Claude after the human switched its role to Codex.
+  return { ...req, env: { ...req.env, ...roleEnv(vendorOfProvider(deps.setup(), req.provider)!, deps.codexHome, role) } };
 }

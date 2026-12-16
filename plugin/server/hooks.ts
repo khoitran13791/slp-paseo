@@ -27,7 +27,7 @@ export async function onTurnStarted(ctx: Ctx, agentId: string): Promise<void> {
 
 async function scheduleResume(ctx: Ctx, ident: Identity): Promise<void> {
   if (!ctx.config.flags.autoResume || !ident.agentId) return;
-  const vendor = ctx.setup().vendor[ident.role];
+  const vendor = ident.vendor ?? ctx.setup().vendor[ident.role]; // rev 5.32: its own vendor, the role may have switched since
   const attempt = ctx.resumes.attemptOf(ident.agentId) + 1;
   if (attempt > ctx.config.limits.resumeMaxAttempts) {
     ctx.resumes.done(ident.agentId);
@@ -412,14 +412,13 @@ async function tickOnce(ctx: Ctx): Promise<void> {
           // Paseo notifies a finished turn only once until the human reads the tab, and the plugin's own messages keep the
           // Supervisor's turns coming, so a wait on the human gets its own notification at once and again with the reminder.
           const title = `SLP ${feature}: waiting on you`;
-          const open = (w: { agentId?: string }) => w.agentId ?? sup.agentId ?? undefined;
           for (const w of humanWaits(ctx, project, feature, ctx.now(), 0)) {
             // Rev 5.24: a spec version after an approved one is first the Supervisor's to approve; the human is not pinged for it at once.
             if (w.supervisorMay) continue;
             // Already past the reminder (a plugin restart): the reminder below sends the one notification.
             if (ctx.flags.humanReminded.has(`now:${w.key}`) || w.minutes >= ctx.config.limits.humanReminderMinutes) continue;
             ctx.flags.humanReminded.add(`now:${w.key}`);
-            ctx.notifyHuman({ title, body: w.what, key: w.key, open: open(w) });
+            ctx.notifyHuman({ title, body: w.what, key: w.key });
           }
           for (const w of humanWaits(ctx, project, feature, ctx.now())) {
             if (ctx.flags.humanReminded.has(w.key)) continue;
@@ -428,7 +427,7 @@ async function tickOnce(ctx: Ctx): Promise<void> {
             notify(ctx, supervisorAddress(project, feature), w.supervisorMay
               ? `${feature}: the latest spec version has waited ${w.minutes} min for an approval, and the plan, spawns and accepts wait with it. Check slp_state first. If it only carries your amendments, approve it now with slp_approve_spec; if it carries a change from the human's side, remind them in one line in your tab.`
               : `${feature}: "${w.what}" has waited on the human for ${w.minutes} min. Check slp_state first; if it still waits, remind them in one line in your tab, otherwise ignore this.`);
-            ctx.notifyHuman({ title, body: `Still waiting after ${w.minutes} min: ${w.what}`, key: `${w.key}:reminder`, open: open(w) });
+            ctx.notifyHuman({ title, body: `Still waiting after ${w.minutes} min: ${w.what}`, key: `${w.key}:reminder` });
           }
           for (const w of supervisorWaits(ctx, project, feature, ctx.now())) {
             if (ctx.flags.humanReminded.has(w.key)) continue;

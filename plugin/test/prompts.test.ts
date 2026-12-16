@@ -429,7 +429,7 @@ describe("rev 5.18 prompts: the survey", () => {
   it("Lead: architecture docs, a bounded search with a capability search and gaps, siblings as evidence, 2–3 options or onlyOption, no secrets, spec rules from the chosen option", () => {
     const p = leadPrompt("f");
     expect(p).toMatch(/AGENTS\.md, CLAUDE\.md, earlier design docs, ADRs/);
-    expect(p).toMatch(/Claude loads only CLAUDE\.md by itself/);
+    expect(p).toMatch(/Your host loads only one of them by itself \(Claude: CLAUDE\.md; Codex: AGENTS\.md/);
     expect(p).toMatch(/Search with a bound/);
     expect(p).toMatch(/write what you did not check in gaps/);
     expect(p).toMatch(/by capability, shared interface, registry or call site, not by a vendor name/);

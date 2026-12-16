@@ -32,7 +32,7 @@ import { SeenIds, TimelineMarks } from "../server/human";
 import { ProjectRegistry } from "../server/projects";
 import { IdentityRegistry, type Identity, type IdentityMeta } from "../server/identity";
 import { Router } from "../server/router";
-import type { RoleSetup } from "../server/roles";
+import { ROLE_PROVIDER, ROLES, type RoleSetup } from "../server/roles";
 import { runSandboxed } from "../server/sandbox";
 import { StoreRegistry } from "../server/store/registry";
 import { NudgeTracker, ResumeQueue } from "../server/watchdog";
@@ -141,11 +141,15 @@ export class FakePaseo implements PaseoLike {
   }
 }
 
-export const TEST_SETUP: RoleSetup = {
-  vendor: { supervisor: "claude", lead: "claude", "peer-impl": "claude", "peer-review": "codex", qa: "claude" },
-  profile: { supervisor: { model: "claude-opus-5-5" }, lead: { model: "claude-opus-5-5" }, "peer-impl": { model: "claude-sonnet-5" }, "peer-review": { model: "gpt-6-astra" }, qa: { model: "claude-opus-5-5" } },
-  missing: [],
-};
+/** A RoleSetup where each role runs on its base provider (slp-<role>) with the given vendor. */
+export function roleSetup(vendor: RoleSetup["vendor"], profile: RoleSetup["profile"] = {}, missing: RoleSetup["missing"] = []): RoleSetup {
+  return { vendor, profile, missing, provider: { ...ROLE_PROVIDER }, vendorOf: Object.fromEntries(ROLES.map((r) => [ROLE_PROVIDER[r], vendor[r]])) };
+}
+
+export const TEST_SETUP: RoleSetup = roleSetup(
+  { supervisor: "claude", lead: "claude", "peer-impl": "claude", "peer-review": "codex", qa: "claude" },
+  { supervisor: { model: "claude-opus-5-5" }, lead: { model: "claude-opus-5-5" }, "peer-impl": { model: "claude-sonnet-5" }, "peer-review": { model: "gpt-6-astra" }, qa: { model: "claude-opus-5-5" } },
+);
 
 export function makeCtx(over: Record<string, unknown> = {}): { ctx: Ctx; paseo: FakePaseo; repo: string; home: string; config: SlpConfig; origin: string } {
   const repo = initRepo("demo"); // the folder name is the project name (rev 5.11)

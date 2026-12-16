@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
+import { ROLES, type Role } from "./roles";
 
 // zod 4: .prefault({}) parses the default through the inner schema so nested defaults apply.
 export const SlpConfigSchema = z.object({
@@ -58,6 +59,9 @@ export const SlpConfigSchema = z.object({
   }).prefault({}),
   // openPr "auto" (rev 5.14, gate E4): a PR only when the remote is on GitHub and `gh auth status` passes; otherwise push only.
   ship: z.object({ remote: z.string().default("origin"), openPr: z.union([z.boolean(), z.literal("auto")]).default("auto") }).prefault({}),
+  // Rev 5.32: the vendor NEW agents of a role run on; null keeps the role's base provider (slp-<role>). A vendor picks slp-<role>
+  // or slp-<role>-<vendor>, whichever extends it. Running agents keep their own vendor. Read at plugin start: reload after a change.
+  vendor: z.object(Object.fromEntries(ROLES.map((r) => [r, z.enum(["claude", "codex"]).nullable().default(null)])) as Record<Role, z.ZodDefault<z.ZodNullable<z.ZodEnum<{ claude: "claude"; codex: "codex" }>>>>).prefault({}),
   // null: the newest Superpowers in Claude Code's plugin cache (T16 findSuperpowersDir).
   runtime: z.object({ claudePluginDir: z.string().min(1).nullable().default(null) }).prefault({}),
 });

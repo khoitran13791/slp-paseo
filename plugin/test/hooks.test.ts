@@ -90,6 +90,16 @@ describe("turn_ended", () => {
     expect(w.store.all().some((e) => e.kind === "ops" && e.data.type === "limit_hit")).toBe(true);
     expect(w.paseo.sent.filter((s) => s.agentId === "peer-1")).toEqual([]);
   });
+  it("waits on the limit of the agent's own vendor, not the role's current one (rev 5.32)", async () => {
+    const w = world();
+    const peer = w.ctx.identities.byAgent("peer-1")!;
+    w.ctx.identities.setVendor(peer.tokenHash, "codex"); // made on slp-peer-impl-codex; the role still picks Claude for new Peers
+    w.paseo.usage = { requestId: "r", fetchedAt: "", providers: [{ providerId: "codex", displayName: "Codex", status: "available", planLabel: null, windows: [{ id: "5h", label: "5h", usedPct: 100, resetsAt: new Date(Date.now() + 7200_000).toISOString() }] }] };
+    w.paseo.timelines.set("peer-1", [{ type: "assistant_message", text: "You've hit your usage limit · resets at 3pm" }]);
+    await onTurnEnded(w.ctx, { agent: { id: "peer-1" }, outcome: done });
+    expect(w.ctx.resumes.jobs()[0]).toMatchObject({ agentId: "peer-1", vendor: "codex" });
+    expect(Date.parse(w.ctx.resumes.jobs()[0]!.at)).toBeGreaterThan(Date.now() + 7100_000);
+  });
   it("counts resume attempts across resumes and tells the Supervisor once the cap is reached", async () => {
     const w = world({ limits: { resumeMaxAttempts: 1 } });
     const limited = { kind: "failed" as const, error: { message: "429 Too Many Requests" } };
@@ -241,9 +251,9 @@ describe("permissions, archive, tick", () => {
     expect(all.filter((t) => t.includes("approve spec v1"))).toHaveLength(1);
     expect(all.filter((t) => t.includes("permission Read"))).toHaveLength(1);
   });
-  it("notifies the human at once, once per wait, and opens the Supervisor for the spec and the agent that asks for a permission", async () => {
+  it("notifies the human at once, once per wait, with no open target so a visible Supervisor tab cannot suppress it (rev 5.33)", async () => {
     const w = world();
-    const got: Array<{ title: string; body: string; key: string; open?: string }> = [];
+    const got: Array<{ title: string; body: string; key: string }> = [];
     w.ctx.notifyHuman = (n) => { got.push(n); };
     w.store.append({ feature: "cache", kind: "spec", by_role: "lead", by_agent: "lead-1", data: { version: 1, sha256: "s1", path: "p", premises: [] } });
     w.ctx.pendingPermissions.set("peer-1", { name: "Read", since: Date.now() });
@@ -251,14 +261,13 @@ describe("permissions, archive, tick", () => {
     await tick(w.ctx);
     expect(got).toHaveLength(2);
     const spec = got.find((n) => n.body.includes("approve spec v1"));
-    expect(spec?.open).toBe("sup-1");
     expect(spec?.title).toContain("cache");
-    expect(got.find((n) => n.body.includes("permission Read"))?.open).toBe("peer-1");
+    expect(got.every((n) => !("open" in n))).toBe(true);
     expect(new Set(got.map((n) => n.key)).size).toBe(2);
   });
   it("notifies the human a second time when the reminder to the Supervisor goes out", async () => {
     const w = world();
-    const got: Array<{ title: string; body: string; key: string; open?: string }> = [];
+    const got: Array<{ title: string; body: string; key: string }> = [];
     w.ctx.notifyHuman = (n) => { got.push(n); };
     w.store.append({ feature: "cache", kind: "spec", by_role: "lead", by_agent: "lead-1", data: { version: 1, sha256: "s1", path: "p", premises: [] } });
     await tick(w.ctx);
@@ -288,7 +297,7 @@ describe("permissions, archive, tick", () => {
   });
   it("does not ping the human at once for a spec version that follows an approved one, and reminds once, saying the Supervisor may approve it (rev 5.24)", async () => {
     const w = world();
-    const got: Array<{ title: string; body: string; key: string; open?: string }> = [];
+    const got: Array<{ title: string; body: string; key: string }> = [];
     w.ctx.notifyHuman = (n) => { got.push(n); };
     w.store.append({ feature: "cache", kind: "spec", by_role: "lead", by_agent: "lead-1", data: { version: 1, sha256: "s1", path: "p", premises: [] } });
     w.store.append({ feature: "cache", kind: "human_decision", by_role: "supervisor", by_agent: "sup-1", data: { decides: "approve_spec", target: "s1", quote: "duyệt" } });

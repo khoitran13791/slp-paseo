@@ -22,7 +22,9 @@ import { NudgeTracker, ResumeQueue } from "./watchdog";
 export interface Runtime { ctx: Ctx; capture(paseo: unknown): Promise<void>; wake(paseo: unknown): Promise<void>; transformCreate(req: CreateRequest): Promise<CreateRequest>; openSession(req: SessionOpenRequest): Promise<SessionOpenRequest | undefined>; close(): Promise<void> }
 
 /** Paseo 0.18 server.notifications.send input (read from the 0.18.1 daemon; not in the 0.12 SDK typings). */
-export interface NotificationInput { title: string; body: string; key: string; open?: { type: "agent"; agentId: string } }
+// Rev 5.33: no open target. Paseo 0.21 drops a notification whose open target is the tab in front while its window shows,
+// even when the human works in another app; SLP's waits are rare and must reach them.
+export interface NotificationInput { title: string; body: string; key: string }
 
 export function createRuntime(opts: { notify?: (input: NotificationInput) => Promise<unknown> } = {}): Runtime {
   const home = slpHome();
@@ -57,10 +59,10 @@ export function createRuntime(opts: { notify?: (input: NotificationInput) => Pro
     run, now: () => new Date(), toolCalls: new Map(), turnStarts: new Map(), flags: { challengeNudged: new Set(), humanReminded: new Set(), closeNotified: new PersistedSet(join(home, "close-notified.json"), (e) => console.error("[slp] could not write close-notified.json; keeping it in memory", e)) }, worktreeRoot,
     pendingPermissions: new Map(), log: (message, error) => console.error(`[slp] ${message}`, error ?? ""),
     refreshSetup,
-    notifyHuman: ({ title, body, key, open }) => {
+    notifyHuman: ({ title, body, key }) => {
       if (!opts.notify) return;
       // Paseo refuses a key over 128 characters; a wait key holds a 64-character hash. Paseo dedups per key for a minute.
-      const input: NotificationInput = { title, body, key: createHash("sha256").update(key).digest("hex"), ...(open ? { open: { type: "agent", agentId: open } } : {}) };
+      const input: NotificationInput = { title, body, key: createHash("sha256").update(key).digest("hex") };
       void opts.notify(input).then((r) => {
         const status = (r as { status?: string } | null)?.status;
         if (status !== "sent" && status !== "deduplicated") console.error(`[slp] notification to the human not sent (${status ?? "no status"}): ${title}`);
@@ -78,7 +80,7 @@ export function createRuntime(opts: { notify?: (input: NotificationInput) => Pro
   async function refreshSetup(): Promise<RoleSetup> {
     if (!paseo) throw new Error("SLP: no Paseo client captured yet");
     const r = await paseo.config.get();
-    setup = resolveRoleSetup(r.config, { crossVendorReview: config.flags.crossVendorReview });
+    setup = resolveRoleSetup(r.config, { crossVendorReview: config.flags.crossVendorReview, vendor: config.vendor });
     // The setup at capture failed (profiles or providers made later, T21): the restart reconcile never ran, so run it now, once.
     if (!reconciled) { reconciled = true; void reconcile(ctx).catch((e) => console.error("[slp] reconcile failed", e)); }
     return setup;
@@ -88,7 +90,7 @@ export function createRuntime(opts: { notify?: (input: NotificationInput) => Pro
   async function capture(p: unknown): Promise<void> {
     if (paseo) return;
     paseo = p as PaseoLike;
-    setupPromise = paseo.config.get().then((r) => (setup = resolveRoleSetup(r.config, { crossVendorReview: config.flags.crossVendorReview })));
+    setupPromise = paseo.config.get().then((r) => (setup = resolveRoleSetup(r.config, { crossVendorReview: config.flags.crossVendorReview, vendor: config.vendor })));
     setupPromise.catch((e) => console.error("[slp] role setup failed; SLP agents cannot be created until ~/.paseo/config.json is fixed", e));
     void checkRunner(config.sandbox.runner, home, run).then((problem) => { if (problem) console.error(`[slp] ${problem}. Verification will fail closed until this is fixed.`); });
     void setupPromise.then(() => { if (!reconciled) { reconciled = true; return reconcile(ctx); } }).catch((e) => console.error("[slp] reconcile failed", e));

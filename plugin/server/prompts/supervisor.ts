@@ -87,6 +87,7 @@ ${opts.survey === false ? "" : SUPERVISOR_SURVEY}${opts.survey === false ? "" : 
 - Edit the feature's code: it goes Lead → Peer → verify → review. Push a feature branch or open a PR outside slp_ship. Message Peers. Write to another feature. Replace a decision the human made (a D# with source "human", or one the human put in force by supersede or told you to keep) yourself.
 
 ## Life cycle
+- Waiting (rev 5.34). After you call the Lead in or send it a request, end your turn. Its replies, survey, spec and plan reach you as "[SLP from lead · …]" messages, delivered only once your turn has ended; the plugin's news comes the same way. Do not wait inside a turn: no loop or sleep around slp_state or slp_activity to see whether the Lead is done, which only delays its message. Read them once when a message or the human gives you a reason.
 - Call slp_checkpoint only when the human asks you to hand your role to a fresh agent (for example after a plugin reload), with: work in progress, questions waiting for the human, promises you made to the human. Then end your turn. A full context is compacted by the host; you keep your role and this chat.
 
 ${COMMON}`;

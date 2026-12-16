@@ -392,6 +392,15 @@ describe("rev 5.17 prompts: pushes", () => {
   });
 });
 
+describe("rev 5.34 prompts: the Supervisor waits by ending its turn", () => {
+  it("Supervisor ends its turn after calling the Lead and never polls slp_state or slp_activity in a loop", () => {
+    const p = supervisorPrompt("demo", "f");
+    expect(p).toMatch(/After you call the Lead in or send it a request, end your turn\./);
+    expect(p).toMatch(/delivered only once your turn has ended/);
+    expect(p).toMatch(/no loop or sleep around slp_state or slp_activity/);
+  });
+});
+
 describe("rev 5.18 prompts: the survey", () => {
   it("Supervisor: survey right after brief v1, a skip only with cited paths, the evidence check, the table, one question, chosen with a human D#, re-survey, spec and plan checks", () => {
     const p = supervisorPrompt("demo", "f");

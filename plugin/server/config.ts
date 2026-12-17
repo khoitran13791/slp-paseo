@@ -18,6 +18,7 @@ export const SlpConfigSchema = z.object({
     survey: z.boolean().default(true), // rev 5.18 (spec §8): the Lead's survey before the direction is chosen
     finalReview: z.boolean().default(true), // rev 5.19 (spec §6.7): one review of the whole feature on the reviewer profile, before QA and ship
     preReview: z.boolean().default(true), // rev 5.28 (Part 4): a fresh-context pre-review of a task's first green report, before the Lead sees it
+    leadAutopilot: z.boolean().default(true), // rev 5.35 (spec §6.13 Part 1): the plugin spawns task reviews, accepts clean passes and sends early fails to the Peer
   }).prefault({}),
   limits: z.object({
     resumeMaxAttempts: z.number().int().nonnegative().default(6),

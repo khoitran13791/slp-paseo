@@ -13,6 +13,10 @@ describe("parseSlpConfig", () => {
     expect(c.limits.qaRounds).toBe(2);
     expect(expandHome("~/.ssh")).toBe(join(homedir(), ".ssh"));
   });
+  it("turns the Lead autopilot on by default (rev 5.35)", () => {
+    expect(parseSlpConfig({}).flags.leadAutopilot).toBe(true);
+    expect(parseSlpConfig({ flags: { leadAutopilot: false } }).flags.leadAutopilot).toBe(false);
+  });
   it("defaults limits.peersPerFeature to 2 and refuses 0 (rev 5.27)", () => {
     expect(parseSlpConfig({}).limits.peersPerFeature).toBe(2);
     expect(() => parseSlpConfig({ limits: { peersPerFeature: 0 } })).toThrow();
@@ -33,7 +37,7 @@ describe("parseSlpConfig", () => {
   });
   it("applies every default from the spec", () => {
     const c = parseSlpConfig({});
-    expect(c.flags).toEqual({ ask: true, evidenceCheck: true, touchSetGuard: true, crossVendorReview: true, supervisorPlanApproval: true, autoResume: true, watch: true, qa: true, survey: true, finalReview: true, preReview: true });
+    expect(c.flags).toEqual({ ask: true, evidenceCheck: true, touchSetGuard: true, crossVendorReview: true, supervisorPlanApproval: true, autoResume: true, watch: true, qa: true, survey: true, finalReview: true, preReview: true, leadAutopilot: true });
     expect(c.review).toEqual({ task: { model: null, thinkingOptionId: null }, pre: { model: null, thinkingOptionId: null } });
     expect(c.limits).toEqual({ resumeMaxAttempts: 6, challengeAnswerMinutes: 30, noReportNudges: 1, verifyTimeoutSeconds: 900, maxCommitFiles: 500, humanReminderMinutes: 30, maxWriters: 2, peersPerFeature: 2, qaRounds: 2, shipWaitSeconds: 40 });
     expect(c.sandbox.runner).toEqual([]);

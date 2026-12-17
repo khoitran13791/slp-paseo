@@ -81,6 +81,7 @@ All keys are optional; defaults are in [`plugin/server/config.ts`](../plugin/ser
 | `flags.finalReview` | `true` | One review of the whole feature before QA and ship. If `false`, QA and the ship package do not wait for it |
 | `review.pre` | `{ "model": null, "thinkingOptionId": null }` | Model and thinking of the pre-reviewer (rev 5.28); `null` takes `review.task`'s, then the "Peer review" profile's |
 | `flags.preReview` | `true` | A fresh-context pre-review of each task's first green report, before the Lead sees it (rev 5.28) |
+| `flags.leadAutopilot` | `true` | The plugin spawns each task's reviewer, accepts a clean pass and sends a task's first two failed reviews to its Peer; the Lead wakes for judgment only (rev 5.35) |
 | `flags.supervisorPlanApproval` | `true` | The Supervisor checks and approves the Lead's plan. If `false`, plans are approved automatically |
 | `flags.qa` | `true` | Run QA before the ship package (see [QA](#qa-rev-517)). If `false`, `slp_qa` says "QA is off" and the ship package does not need a QA result |
 | `flags.survey` | `true` | The Lead surveys the repo before you choose the feature's direction (see [Survey](#survey-rev-518)). If `false`, the flow is as in rev 5.17 (a live Lead still gets clarifications via `slp_send`): no survey step, no plan-size warning |
@@ -174,6 +175,16 @@ In seven real runs, 59% of task reviews failed, 45% of blocking findings were co
 - **The Peer fixes the rule.** It runs the repro, turns it into a test, writes a table or property test for the whole rule, fixes, and reports per finding. A rule that repeats across tasks gets a shared helper from the Lead.
 - **Re-reviews are scoped from the second review:** earlier findings, the fix diff, and only serious realistic problems elsewhere. After three failed reviews the Lead's notice asks it to review the approach; nothing is capped.
 - **Pre-review.** A task's first green report goes to a fresh-context pre-reviewer (the "Peer review" vendor, `review.pre`'s model) before the Lead sees it. Its findings go to the Peer only and block nothing. If it finds nothing, never answers or disappears, the Lead is told as usual (it is skipped after 30 minutes without an answer). While it runs, the digest marks the task row with `(pre-review)`; its brief lists the spec lines the task verifies. A Peer that answers findings with text only and no report is nudged, then the Lead is told it stopped without reporting. The task's reviewer gets the pre-review's findings in its brief (`## Pre-review findings`, rev 5.30) and checks how the Peer handled each one. Turn it off with `flags.preReview: false`.
+
+## The Lead wakes only for judgment (rev 5.35)
+
+Measured on 2026-12-17, the Lead was a third of a project's Claude cost: it woke for every commit, review and approval, and rewrote its whole plan for each small change.
+
+- **Autopilot (`flags.leadAutopilot`, default on).** After a green commit (or a pre-review with no findings) the plugin starts the task's reviewer. A clean pass of a task whose Peer reported `done` is accepted by the plugin; its non-blocking findings become open items (the digest shows `Open items: N`). A task's first and second failed reviews go straight to its Peer, with a line telling it to fix the rule of each finding or `slp_challenge` one that contradicts the spec. The Lead hears of a review only for a third fail, a finding outside the spec, a `done_with_concerns` report, or a refusal (the notice names the reason). It also hears once when tasks become ready, and once when every task is accepted or dropped (decide the open items, then the final review). A behind task the plugin accepted lands through the merge queue without a "merged" notice; failures still reach the Lead.
+- **`slp_rule touch`.** `touch: [{task, add: [paths]}]` widens a running task's touch set without a plan version; the Peer is told. Refused for a `contract:` path, another feature's path, a path a task that may run alongside holds, and an accepted or dropped task. Green evidence stays valid while the touch set only grows.
+- **`slp_plan` patch.** `base` (the latest version), `changes` (required; the Supervisor sees it), `tasks` (only new or changed ones), `drop`, `sections` (`[{heading, markdown or null}]`). The plugin builds the full plan, so every check runs as before. A full plan that leaves out a path a ruling added gets a `touch_dropped` warning.
+- **`slp_approve_plan note`.** What the Supervisor tells the Lead rides in the approval message.
+- Set `flags.leadAutopilot: false` in `~/.slp/config.json` to go back to the Lead doing each step. Agents created before the reload keep their old prompt.
 
 ## Anti-pattern rules (rev 5.29)
 

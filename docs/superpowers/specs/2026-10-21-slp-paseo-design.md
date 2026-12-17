@@ -1,7 +1,7 @@
 # SLP trên Paseo — Design spec
 
 - Ngày: 2026-10-21 (rev 2: 2026-10-22, gộp kết quả spike; rev 3: 2026-10-22, sửa theo review độc lập; rev 4: 2026-10-22, mỗi feature một Supervisor + nhịp kiểm)
-- Trạng thái: rev 5.34, anh chọn 2026-12-16 ("Sửa prompt": Supervisor chờ Lead bằng cách hết lượt, không poll); rev 5.33 anh chọn 2026-12-16 ("Sửa phía SLP": noti không còn `open`); rev 5.32 anh chọn 2026-12-16 ("Làm rev 5.32")
+- Trạng thái: rev 5.35, anh duyệt spec 2026-12-17 ("Duyệt, lập plan"); đã code, chưa reload (Lead chỉ thức khi cần phán đoán); rev 5.34, anh chọn 2026-12-16 ("Sửa prompt": Supervisor chờ Lead bằng cách hết lượt, không poll); rev 5.33 anh chọn 2026-12-16 ("Sửa phía SLP": noti không còn `open`); rev 5.32 anh chọn 2026-12-16 ("Làm rev 5.32")
 - Paseo đã kiểm: 0.12.0 đang chạy (source v0.10.3 + v0.12.0, CLI, và probe live — xem [`docs/research/spikes-2026-10-21.md`](../../research/spikes-2026-10-21.md))
 - Superpowers đang cài: 6.4.1
 - Nền: báo cáo "Tinh túy Superpowers và SLP" (2026-10-09), spec SLP cũ `~/.agents/skills/slp/docs/spec.md` (không có Supervisor), mining transcript + git 2026-09-21 → 10-20, ghi chú [`docs/research/paseo-capabilities-verified.md`](../../research/paseo-capabilities-verified.md).
@@ -221,6 +221,7 @@
 - **Rev 5.29 (2026-12-14): năm chỗ hở từ bài anti-pattern.** Nguồn: `research_notes/rev529-decisions.md` (bài vhlam.com "10 Anti Pattern kinh điển khi làm việc với Coding Agent", bài SLP 2026-09-27, 12 nguồn ngoài; anh chọn 2026-12-14). Chỉ đổi prompt, không thêm trường hay lần từ chối (§6.12): (1) Peer không nới, xoá hay skip test có sẵn, không sửa code ngoài task chỉ để test xanh; reviewer liệt kê test cũ bị đổi; (2) Lead chỉ tách task vì dependency thật, H# hay giới hạn rollout; code nối cũ và mới phải có task xoá; review cuối báo code nối không task nào xoá; (3) giải pháp anh nêu tên được ghi là "current choice", trừ khi anh nói lý do bắt buộc; (4) Lead được plan từng phần ("planned after H#"), review cuối chỉ khi mọi Example có task; (5) survey ghi phần do bên ngoài repo quyết thành gap có người trả lời.
 - **Rev 5.31 (2026-12-16): bỏ xoay vòng theo cỡ context.** Anh hỏi vì sao xoay vòng mà không để compact: Supervisor bị thay thì tab của anh bị archive, mất chat cũ. Số đo grasp long-content (2026-12-15): Claude Code đã tự compact Lead ở khoảng 300–366K (4 lần), context còn 50–80K, cùng agent cùng tab; tiền nạp lại sau compact của Lead $8.9 ngang tiền khởi động Lead mới (takeover + skill load $9.5); mô phỏng read-vi-images: xoay ở 250K chỉ bớt ~7%. Run này còn lộ lỗi: sau khi Supervisor xoay, `slp_checkpoint` của Lead lỗi "Caller agent … not found" vì parent là Supervisor cũ đã archive, và lời xin chỉ gửi một lần nên Lead không được xin lại. Thay đổi: plugin thôi xin checkpoint theo context (bỏ khoá `rotation`); `slp_checkpoint` chỉ dùng khi anh bảo giao vai (ví dụ sau reload, §7.4); Lead xoay thì parent là Supervisor hiện tại của feature.
 - **Rev 5.32 (2026-12-16): đổi vendor từng vai qua lại.** Anh muốn hôm nay đưa vai sang Codex, sau này đưa lại Claude. Trước đây mỗi vai chỉ có một provider (`slp-<role>`); đổi `extends` khi agent cũ còn sống thì Paseo có lẽ mở lại agent cũ bằng vendor mới (source Paseo tháng 10 dựng client theo `extends` hiện tại, chưa kiểm trên bản đang chạy), và plugin cũng gắn env theo vendor hiện tại của vai. Supervisor sống lâu nên lúc nào đổi cũng có agent đang chạy. Thay đổi: (1) mỗi vai có thể thêm `slp-<role>-claude` và `slp-<role>-codex` bên cạnh `slp-<role>` (đuôi tên phải khớp `extends`), mỗi provider một agent profile; (2) `vendor.<role>` trong `~/.slp/config.json` chọn vendor cho agent **mới** (`null` = `slp-<role>` như cũ); (3) vendor của một agent lấy theo provider của chính nó, lúc tạo, lúc mở session và lúc chờ hết limit, nên agent cũ giữ vendor của nó; (4) review khác vendor kiểm theo vendor đã chọn; (5) Codex đọc `CLAUDE.md` khi thư mục không có `AGENTS.md` (`project_doc_fallback_filenames` trong `CODEX_HOME` của SLP); (6) prompt QA và Lead không còn giả định Claude (ảnh: `view_image` trên Codex). Supervisor do anh tạo trong Paseo: anh chọn profile của provider nào thì chạy vendor đó; `vendor.supervisor` chỉ áp cho Supervisor mà `slp_checkpoint` tạo. `review.task.model` là model của một vendor: đổi vendor reviewer thì đổi cả nó.
+- **Rev 5.35 (2026-12-17): Lead chỉ thức khi cần phán đoán.** Nguồn: `research_notes/rev535-decisions.md`. Claude ở 90% hạn mức tuần, Lead chiếm khoảng 1/3 chi phí trong ngày. Phần lớn lần Lead thức là việc máy móc: "Tx committed" chỉ để mở reviewer (p7: 42 lần), kết quả review (fail khoảng 60%, Lead chủ yếu diễn đạt lại finding), plan viết lại toàn bộ 16–20 lần (1b6: 40KB → 139KB) để thêm vài file vào touchSet. Xem §6.13.
 - Rev 5.16 (2026-12-01, sau lần chạy thật đầu tiên trên repo grasp: feature `p2-fetch-article`, 12/12 task accept, ship local tại `82190ec`; anh chốt qua brainstorm cùng ngày). Thước đo của rev này: giảm việc của anh tới mức thấp nhất, vì đó là mục tiêu của SLP (§1). Bằng chứng từ run P2:
   - Supervisor chỉ chạy được lệnh đọc. Cài gói, merge, chạy thật đều chờ anh, mà trong Paseo anh không mở được terminal.
   - Lead không có mạng: `pnpm add better-sqlite3@12.5.0 --offline` lỗi `ERR_PNPM_NO_OFFLINE_META`. Spec chỉ ghi được "chưa có trong store của máy" và đẩy việc cài gói sang anh; gói sau đó được commit thẳng lên `main`, không qua review.
@@ -1123,6 +1124,30 @@ Nguồn: `research_notes/rev529-decisions.md`. Chỉ là luật prompt: plugin k
 
 Không đổi: cổng brainstorm → spec (nó chốt cái gì và vì sao, không chốt kiến trúc), trường `mechanism` của rev 5.26.
 
+### 6.13 Lead chỉ thức khi cần phán đoán (rev 5.35)
+
+Nguồn: `research_notes/rev535-decisions.md`. Cờ `flags.leadAutopilot` (mặc định bật) bật phần 1. Tắt cờ thì phần 1 quay về như rev 5.34; phần 2 và 3 không có cờ.
+
+**Phần 1. Plugin lo các bước máy móc sau commit.**
+- Commit có verify xanh: plugin tự mở reviewer cho task, như Lead gọi `slp_spawn {role: "peer-review", task}`. Prompt của reviewer là prompt chuẩn của plugin, cộng thêm concern của Peer khi Peer báo `done_with_concerns`. Có pre-review (rev 5.28) thì pre-review chạy trước như cũ, xong mới tới reviewer. Lead không nhận tin "committed" ở bước này. Verify đỏ hoặc Peer báo `blocked` thì Lead nhận tin như cũ.
+- Kết quả review:
+  - **pass**, 0 blocking, 0 outside_spec, Peer báo `done`: plugin tự accept, như `slp_accept` (merge, chạy verify sau merge). Finding non-blocking vào danh sách việc mở của feature (event `open_item`, hiện trong digest). Lead quyết các việc mở theo lô, trước review cuối hoặc ở lần thức kế tiếp (sửa thì thêm task, còn lại `slp_rule`).
+  - **fail lần 1 hoặc 2** trên task, không có outside_spec: plugin gửi finding thẳng cho Peer, kèm câu chuẩn: "Sửa theo rule của từng finding, không chỉ đúng chỗ bị chỉ ra; repro ở `reviews/<task>-<n>/`. Đối chiếu từng finding với spec, D# và ruling: finding trái chúng thì `slp_challenge`, không sửa." Lead không thức.
+  - Còn lại (fail lần 3 trở lên, có outside_spec, Peer báo `done_with_concerns` khi pass, merge lỗi, verify sau merge đỏ): Lead nhận tin như rev 5.34. Luật xem lại cách làm khi fail 3 lần (rev 5.28) giữ nguyên.
+- Sau mỗi lần tự accept, plugin tính lịch (rev 5.27). Có task mới sẵn sàng: Lead nhận **một** tin liệt kê các task đó và viết brief, mở chúng như cũ. Mọi task đã accept hoặc drop: Lead nhận một tin mời mở review cuối, kèm danh sách việc mở.
+- Lead vẫn thức khi: Peer `slp_ask`, `slp_challenge`, Peer cần file ngoài touchSet, tin từ Supervisor, các trường hợp "còn lại" ở trên.
+
+**Phần 2. Plan vá và touchSet qua ruling.**
+- `slp_rule` thêm `touch: [{task, add: [path]}]`. Plugin cộng các path vào touchSet của task (event `touch_added`, có R#), không tạo plan mới, không cần Supervisor duyệt. Peer của task nhận một dòng báo. Plugin từ chối, bảo Lead dùng plan vá, khi: path là `contract:…`; path đè touchSet của feature khác; path đè touchSet của task khác chưa accept mà lịch cho chạy song song; task đã accept hoặc drop.
+- `slp_plan` thêm dạng vá: `{base, changes, tasks, drop, sections}`. `base` phải là version mới nhất. `changes` bắt buộc, ngắn. `tasks` là task mới hoặc sửa, ghi đủ trường. `drop` là id task bỏ. `sections` là `[{heading, markdown | null}]`: thay section có heading đó tới heading cùng cấp kế tiếp, `null` thì xoá, không có thì thêm cuối, heading xuất hiện hai lần thì từ chối. Plugin ghép thành `plan.vN.md` đầy đủ, chạy mọi kiểm như dạng đầy đủ (vẫn dùng được). Supervisor nhận `changes` và diff, vẫn duyệt bằng `slp_approve_plan`.
+- Prompt Lead: plan chỉ ghi trạng thái hiện tại, không có mục "Changes from vN", không chép lời ruling, chỉ nêu R#.
+
+**Phần 3. Tin nhắn Lead–Supervisor.**
+- `slp_approve_plan` thêm `note` không bắt buộc. Plugin gửi Lead một tin "Plan vN approved. <note>". Prompt Supervisor: lời dặn khi duyệt đi vào `note`, không gửi tin riêng.
+- Prompt Lead: không báo Supervisor việc thường lệ (review pass hay fail, accept, Peer đang sửa); watch pack đã có. Lead nhắn Supervisor khi cần quyết định của Supervisor hay của anh, có challenge, đổi phạm vi hay chi phí, review fail lần 3, xong hoặc sắp ship.
+
+Không đổi: review cuối, QA, ship, luật fail 3 lần, thêm hay bỏ task và đổi outcome hay verify vẫn cần plan mới qua Supervisor. Không giới hạn context Lead trong rev này: đo lại sau khi chạy (quyết định 7).
+
 ## 7. Plugin `slp`
 
 Phần server (`index.server.ts`) chạy trên daemon kể cả khi app đóng, và giữ mọi luật, state và thao tác git. Rev 5.9: phần client chỉ gọi RPC "wake" khi app mở, để timer chạy được sau khi reload plugin mà chưa có hook nào (§7.1 Nhịp kiểm); nó không quyết gì. Rev 5.16: phần client thêm việc gập tin router (§7.1 Gập tin router), chỉ đổi cách hiển thị. View trace có spec riêng (§3).
@@ -2011,6 +2036,17 @@ Huskit (Postgres thật, `SLP_SLOT`) là lần kiểm sau.
 Unit test: `plugin/test/prompts.test.ts`, mục "anti-pattern gaps (rev 5.29)": prompt Peer-impl (test có sẵn, code nối), reviewer task và reviewer trước (test cũ bị đổi), review cuối (code nối không task nào xoá), Lead (tách task, plan từng phần, gap ngoài repo chỉ khi bật survey), Supervisor (giải pháp anh nêu tên, plan có phần để sau).
 
 Kiểm live: run thật kế tiếp. Đếm: diff của Peer đổi test có sẵn và reviewer xử lý ra sao; plan có phần "planned after"; code nối còn lại lúc ship.
+
+### 11.16 Kiểm thử rev 5.35
+
+Unit test:
+- Hooks và router: commit xanh thì tự mở reviewer, Lead không nhận tin; pass sạch thì tự accept và tạo `open_item` cho non-blocking; fail lần 1–2 thì tin tới Peer có câu lọc, Lead không nhận; fail lần 3, outside_spec, `done_with_concerns`, merge lỗi thì Lead nhận như cũ; task sẵn sàng thì một tin cho cả đợt; hết task thì tin mời review cuối; `flags.leadAutopilot: false` thì như rev 5.34.
+- `slp_rule touch`: thêm được; từ chối contract, đè feature khác, đè task chạy song song, task đã accept.
+- `slp_plan` dạng vá: ghép đúng section, `base` cũ bị từ chối, heading trùng bị từ chối, kiểm plan chạy trên bản ghép.
+- `slp_approve_plan note`: Lead nhận một tin.
+- Prompt: luật plan chỉ trạng thái hiện tại, Lead không báo việc thường lệ, Supervisor dùng `note`.
+
+Kiểm live: chạy tiếp p7 sau reload. Đo bằng `lead_drill.py`: số lần Lead thức theo loại, $ mỗi task, số bản plan và cỡ plan; so với số đo 17/12 (p7: 65$, 42 lần "committed", 16 bản plan).
 
 ## 12. Paseo: đã kiểm và giả định
 

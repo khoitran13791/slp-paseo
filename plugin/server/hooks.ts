@@ -337,9 +337,11 @@ export async function onAgentClosed(ctx: Ctx, agentId: string): Promise<void> {
 }
 
 /** The router could not deliver to an agent whose status is `closed` or `error`: its runtime did not restart, so it is gone (rev 5.14 review fix, rev 5.15). */
-export function onClosedSendFailed(ctx: Ctx, agentId: string, error: unknown): void {
+export function onClosedSendFailed(ctx: Ctx, agentId: string, error: unknown, texts: readonly string[] = []): void {
   const ident = ctx.identities.byAgent(agentId);
   if (!ident) return;
+  // Rev 5.35 (final review I2): what the Peer never got (a failed review the plugin forwarded) goes to the Lead, not into the void.
+  if (ident.role === "peer-impl" && ident.feature && texts.length) notify(ctx, leadAddress(ident.project, ident.feature), `Not delivered to the Peer of ${ident.task}, which did not reopen:\n${texts.join("\n\n---\n\n").slice(0, 6000)}`);
   try {
     appendPlugin(ctx, ident.project, ident.feature, { kind: "ops", data: { type: "agent_closed", agentId, role: ident.role, task: ident.task, resumable: false, error: String(error).slice(0, 500), summary: `${ident.role}${ident.task ? ` ${ident.task}` : ""} closed or crashed and did not restart on a message` } });
   } catch (e) { ctx.log(`could not record that ${agentId} did not reopen`, e); }

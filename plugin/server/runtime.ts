@@ -48,7 +48,7 @@ export function createRuntime(opts: { notify?: (input: NotificationInput) => Pro
     // activeTurnBehavior: SDK SendMessageOptions (@getpaseo/client 0.12); omitted means the daemon would interrupt, so idle-only messages pass null.
     send: (agentId, text, messageId, behavior) => paseo!.agents.ref(agentId).send(text, { messageId, ...(behavior ? { activeTurnBehavior: behavior } : {}) }),
     onError: (e) => console.error("[slp] could not write router.json; keeping the queue in memory", e),
-    onClosedSendFailed: (agentId, error) => onClosedSendFailed(ctx, agentId, error),
+    onClosedSendFailed: (agentId, error, texts) => onClosedSendFailed(ctx, agentId, error, texts),
   });
   const ctx: Ctx = {
     config, projects, identities, router, stores: new StoreRegistry(home), seen: new SeenIds(join(home, "seen.json"), (e) => console.error("[slp] could not write seen.json; keeping ids in memory", e)),

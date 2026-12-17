@@ -98,17 +98,21 @@ function otherFeatures(ctx: Ctx, project: string, feature: string) {
   })));
 }
 /** Rev 5.35 (Part 2): why a ruling may not widen a task's touch set; null when it may. The answer names the plan patch as the way. */
-export function touchRefusal(st: FeatureState, taskId: string, add: readonly string[], others: ReadonlyArray<{ slug: string; touchSet: string[] }>): string | null {
+export function touchRefusal(st: FeatureState, taskId: string, add: readonly string[], others: ReadonlyArray<{ slug: string; touchSet: string[] }>, home: string, pending: ReadonlyMap<string, readonly string[]> = new Map()): string | null {
   const t = st.tasks.get(taskId);
   if (!t) return `touch: ${taskId} is not a task of plan v${st.plan?.version ?? "?"}`;
   if (t.status === "accepted" || t.status === "dropped") return `touch: ${taskId} is ${t.status}; change it in a plan patch`;
   const contracts = add.filter(isContract);
   if (contracts.length) return `touch: ${contracts.join(", ")} is a shared contract; add it in a plan patch, which the Supervisor approves`;
-  for (const o of others) { const hit = sharedPaths(add, o.touchSet); if (hit.length) return `touch: ${hit.join(", ")} is in feature ${o.slug}'s touch set; use a plan patch`; }
+  // Paths are compared qualified by repo, the way otherFeatures and checkPlan see them (final review I3).
+  const q = (paths: readonly string[], repo: string | undefined) => paths.map((e) => qualify(e, repo ?? home, home));
+  const mine = q(add, t.repo);
+  for (const o of others) { const hit = sharedPaths(mine, o.touchSet); if (hit.length) return `touch: ${hit.join(", ")} is in feature ${o.slug}'s touch set; use a plan patch`; }
   const anc = taskAncestors([...st.tasks.values()]);
   for (const u of st.tasks.values()) {
     if (u.id === taskId || u.status === "accepted" || u.status === "dropped" || anc.get(taskId)?.has(u.id) || anc.get(u.id)?.has(taskId)) continue;
-    const hit = sharedPaths(add, u.touchSet);
+    // Paths given earlier in the same ruling count as held (final review I3).
+    const hit = sharedPaths(mine, q([...u.touchSet, ...(pending.get(u.id) ?? [])], u.repo));
     if (hit.length) return `touch: ${u.id} may run alongside ${taskId} and holds ${hit.join(", ")}; give the path to one task in a plan patch`;
   }
   return null;
@@ -653,7 +657,12 @@ export function decisionTools(ctx: Ctx): ToolDef[] {
         if (a.touch.length) {
           const st = deriveFeature(who.feature!, ctx.stores.feature(who.project, who.feature!).all());
           const others = otherFeatures(ctx, who.project, who.feature!);
-          for (const t of a.touch) { const why = touchRefusal(st, t.task, t.add, others); if (why) throw new ToolError(why); }
+          const pending = new Map<string, string[]>();
+          for (const t of a.touch) {
+            const why = touchRefusal(st, t.task, t.add, others, who.project, pending);
+            if (why) throw new ToolError(why);
+            pending.set(t.task, [...(pending.get(t.task) ?? []), ...t.add]);
+          }
           planVersion = st.plan!.version;
         }
         const id = appendAs(ctx, who, who.feature!, { kind: "ruling", idPrefix: "R", data: { ...a, ...(planVersion !== null ? { planVersion } : {}) } }).id!;

@@ -1585,8 +1585,8 @@ describe("slp_rule touch (rev 5.35 Part 2)", () => {
   });
   it("refuses a path in another feature's touch set (touchRefusal)", () => {
     const st = deriveFeature("f", [{ seq: 1, ts: new Date().toISOString(), feature: "f", kind: "plan", id: null, by_role: "lead", by_agent: null, refs: [], supersedes: null, data: { version: 1, sha256: "s", path: "p", tasks: [{ id: "T1", title: "a", dependsOn: [], verifies: [], touchSet: ["a.ts"], verify: "true" }] } }]);
-    expect(touchRefusal(st, "T1", ["lib/x.ts"], [{ slug: "other", touchSet: ["lib/"] }])).toMatch(/feature other/);
-    expect(touchRefusal(st, "T1", ["lib/x.ts"], [])).toBeNull();
+    expect(touchRefusal(st, "T1", ["lib/x.ts"], [{ slug: "other", touchSet: ["lib/"] }], "demo")).toMatch(/feature other/);
+    expect(touchRefusal(st, "T1", ["lib/x.ts"], [], "demo")).toBeNull();
   });
 });
 
@@ -1633,5 +1633,27 @@ describe("slp_approve_plan note (rev 5.35 Part 3)", () => {
     const msgs = r.paseo.sent.filter((s) => s.agentId === r.lead.agentId && s.text.includes("Plan v2 approved"));
     expect(msgs).toHaveLength(1);
     expect(msgs[0]!.text).toContain("Plan v2 approved. Start T1 and watch D3.");
+  });
+});
+
+describe("slp_rule touch edge cases (rev 5.35 final review)", () => {
+  const planOf = (tasks: unknown[]) => deriveFeature("f", [{ seq: 1, ts: new Date().toISOString(), feature: "f", kind: "plan", id: null, by_role: "lead", by_agent: null, refs: [], supersedes: null, data: { version: 1, sha256: "s", path: "p", tasks } }]);
+  it("compares a joined repo's path with another feature's qualified path", () => {
+    const st = planOf([{ id: "T1", title: "a", dependsOn: [], verifies: [], touchSet: ["a.ts"], verify: "true", repo: "api" }]);
+    expect(touchRefusal(st, "T1", ["src/x.ts"], [{ slug: "other", touchSet: ["api:src/x.ts"] }], "demo")).toMatch(/feature other/);
+  });
+  it("does not refuse the same relative path in a task of another repo", () => {
+    const st = planOf([{ id: "T1", title: "a", dependsOn: [], verifies: [], touchSet: ["a.ts"], verify: "true" }, { id: "T2", title: "b", dependsOn: [], verifies: [], touchSet: ["src/x.ts"], verify: "true", repo: "api" }]);
+    expect(touchRefusal(st, "T1", ["src/x.ts"], [], "demo")).toBeNull();
+  });
+  it("refuses one ruling that gives the same new path to two tasks that may run alongside", async () => {
+    const tasks = [
+      { id: "T1", title: "a", dependsOn: [], verifies: [], touchSet: ["a.ts"], verify: "true" },
+      { id: "T2", title: "b", dependsOn: [], verifies: [], touchSet: ["b.ts"], verify: "true" },
+    ];
+    const r = await withLeadAndPlan(tasks);
+    const res = await r.call(r.lead, "slp_rule", { decision: "d", reason: "r", cost_if_wrong: "c", touch: [{ task: "T1", add: ["n.ts"] }, { task: "T2", add: ["n.ts"] }] });
+    expect(res.isError).toBe(true);
+    expect(res.text).toMatch(/T1.*n\.ts/s);
   });
 });

@@ -14,7 +14,7 @@ export interface RouterDeps {
   send(agentId: string, text: string, messageId: string, behavior: "steer" | "interrupt" | null): Promise<void>;
   now(): Date;
   /** A send to an agent whose status is `closed` or `error` failed: its runtime did not reopen (rev 5.14 review fix, rev 5.15). The router has dropped its messages. */
-  onClosedSendFailed?(agentId: string, error: unknown): void;
+  onClosedSendFailed?(agentId: string, error: unknown, texts: string[]): void;
   /** The queue file could not be written; the queue stays in memory and the next save retries. */
   onError?(error: unknown): void;
 }
@@ -119,7 +119,7 @@ export class Router {
           const ids = new Set(items.map((d) => d.id));
           this.state.queue = this.state.queue.filter((d) => !ids.has(d.id));
           this.save();
-          this.deps.onClosedSendFailed(agentId, error);
+          this.deps.onClosedSendFailed(agentId, error, items.map((d) => d.text));
           continue;
         }
         for (const d of items) { d.attempts += 1; d.lastError = String(error); }

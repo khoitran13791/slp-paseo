@@ -20,3 +20,13 @@ describe("plan patch (rev 5.35 Part 2)", () => {
     expect(mergeTasks([t("T1"), t("T2"), t("T3")], [t("T2", "new"), t("T4")], ["T3"]).map((x) => `${x.id}:${x.title}`)).toEqual(["T1:T1", "T2:new", "T4:T4"]);
   });
 });
+
+describe("plan patch edge cases (rev 5.35 final review)", () => {
+  it("does not end a section at a # line inside a code fence", () => {
+    const fenced = "# Plan\n## T1\n```sh\n# a comment\nrun\n```\n## T2\ntwo\n";
+    expect(applySections(fenced, [{ heading: "## T1", markdown: "## T1\nnew\n" }])).toBe("# Plan\n## T1\nnew\n## T2\ntwo\n");
+  });
+  it("keeps a Lead heading that only starts like the plugin's section", () => {
+    expect(planMarkdownOf("# Plan\n\n## Tasks the plugin runs on startup\nx\n\n## Tasks the plugin runs\n\n```json\n[]\n```\n")).toBe("# Plan\n\n## Tasks the plugin runs on startup\nx");
+  });
+});

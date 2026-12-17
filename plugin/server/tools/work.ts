@@ -23,7 +23,7 @@ import { decidedAloneLines } from "../decidedAlone";
 import { agreedFixesForBrief, countedTaskReviews, outsideSpecBlocker, outsideSpecLines, settledForBrief } from "../outsideSpec";
 import { sectionOf } from "../specSections";
 import { missingProfileError, missingProviderError, normalizeModel, providerString, type Role } from "../roles";
-import { acceptanceBlockers, deriveFeature, evidencePassed, fullSuiteCommand, specBlocker, surveyPending, taskDef, type FeatureState } from "../store/derive";
+import { acceptanceBlockers, deriveFeature, evidencePassed, fullSuiteCommand, specBlocker, surveyPending, taskDef, type FeatureState, type TaskState } from "../store/derive";
 import { defineTool, ToolError } from "./define";
 import { freeSlot, isRunning, sharedPaths, touchedFiles } from "../parallel";
 import { mergeAccepted, needsMergeCheck, queueRunning, runMergeQueue, siblingsMergedSince, withFeatureLock } from "../mergeQueue";
@@ -606,6 +606,11 @@ export async function spawnTaskReview(ctx: Ctx, lead: Identity, feature: string,
   const st = stateOf(ctx, lead.project, feature);
   const task = st.tasks.get(taskId);
   if (!task) throw new ToolError(`unknown task ${taskId}`);
+  // The tool's gates, here too, so the autopilot cannot start a reviewer the Lead could not (final review I6).
+  if (st.halted) throw new ToolError(`${feature} is halted: the human changed the goal`);
+  if (!st.plan?.approved) throw new ToolError("the plan is not approved yet");
+  const held = specBlocker(st);
+  if (held) throw new ToolError(held);
   const repoName = taskRepo(task, lead.project);
   const rj = repoName === lead.project ? undefined : st.repos.get(repoName);
   if (repoName !== lead.project && !rj) throw new ToolError(`${task.id} works in ${repoName}, which has not joined ${feature}`);
@@ -619,19 +624,12 @@ export async function spawnTaskReview(ctx: Ctx, lead: Identity, feature: string,
 }
 
 /** Accept a task and merge it, or queue it behind a merge check (rev 5.35: out of slp_accept so the autopilot accepts the same way). Throws ToolError as the tool did. */
-export async function acceptTask(ctx: Ctx, lead: Identity, taskId: string): Promise<string> {
-  const st = stateOf(ctx, lead.project, lead.feature!);
-  const t = st.tasks.get(taskId);
-  if (!t || !t.lastCommit || !t.branch) throw new ToolError(`${taskId} has no commit`);
-  // First: while its checks run, the queue step moves lastCommit (evidence and review reset) and leaves build files; none of that is the Lead's concern.
-  const inQueue = `${t.id} is already in the merge queue; you will be told when it is merged or goes back to its Peer.`;
-  if (t.queued) return inQueue;
+/** The gates slp_accept checks; run again under the feature lock, since state can change while the call waits for it (final review C1). */
+function acceptGates(ctx: Ctx, lead: Identity, st: FeatureState, t: TaskState & { lastCommit: string }, taskId: string): void {
   if (st.halted) throw new ToolError(`${lead.feature} is halted: the human changed the goal`);
   if (!st.plan?.approved) throw new ToolError(`plan v${st.plan?.version ?? "?"} is waiting for approval; accept after it is approved`);
   const held = specBlocker(st);
   if (held) throw new ToolError(held);
-  if (t.status === "accepted") return `${t.id} is accepted; nothing to accept.`;
-  if (t.status !== "reported") throw new ToolError(`${taskId} is ${t.status}; only a reported task can be accepted`);
   if (ctx.config.flags.evidenceCheck && !t.evidenceOk) throw new ToolError(`${taskId} has no green evidence on ${t.lastCommit.slice(0, 7)}`);
   if (t.reviewFails.length) throw new ToolError(`${taskId} has no clean review on ${t.lastCommit.slice(0, 7)}: ${t.reviewFails.map((f) => `reviewer ${f.agentId} still has a failing review (${f.blocking} blocking)`).join("; ")}. A later pass by another reviewer does not cancel it. Have the Peer fix it and review again, have that reviewer review again, or, if you overrule it, record slp_rule with dismiss_review: ["${taskId}"] and your reason (it shows in the ship package).`);
   if (!t.reviewOk) throw new ToolError(`${taskId} has no clean review on ${t.lastCommit.slice(0, 7)}; spawn a peer-review first (a review counts once the reviewer's turn has ended)`);
@@ -645,6 +643,19 @@ export async function acceptTask(ctx: Ctx, lead: Identity, taskId: string): Prom
     const pending = changedFiles(t.worktree).filter((f) => !isSensitivePath(f) && !isProtectedPath(f, hookDir));
     if (pending.length) throw new ToolError(`${taskId} has uncommitted changes (${pending.slice(0, 5).join(", ")}); accepting would archive them. Wait until the plugin commits the Peer's latest report, or ask the Peer to slp_report.`);
   }
+}
+
+export async function acceptTask(ctx: Ctx, lead: Identity, taskId: string, opts: { recheck?: () => void } = {}): Promise<string> {
+  const st = stateOf(ctx, lead.project, lead.feature!);
+  const t = st.tasks.get(taskId);
+  if (!t || !t.lastCommit || !t.branch) throw new ToolError(`${taskId} has no commit`);
+  // First: while its checks run, the queue step moves lastCommit (evidence and review reset) and leaves build files; none of that is the Lead's concern.
+  const inQueue = `${t.id} is already in the merge queue; you will be told when it is merged or goes back to its Peer.`;
+  if (t.queued) return inQueue;
+  if (t.status === "accepted") return `${t.id} is accepted; nothing to accept.`;
+  if (t.status !== "reported") throw new ToolError(`${taskId} is ${t.status}; only a reported task can be accepted`);
+  acceptGates(ctx, lead, st, t as TaskState & { lastCommit: string }, taskId);
+  opts.recheck?.();
   // Rev 5.21 (spec §6.9): a task of an extra repo merges into the Lead's feat/<slug> worktree there.
   const rj = t.repo && t.repo !== lead.project ? st.repos.get(t.repo) : undefined;
   if (t.repo && t.repo !== lead.project && !rj) throw new ToolError(`${taskId} works in ${t.repo}, which has not joined ${lead.feature}`);
@@ -662,6 +673,8 @@ export async function acceptTask(ctx: Ctx, lead: Identity, taskId: string): Prom
     if (now.status !== "reported") return `${t.id} is ${now.status}; nothing to accept.`;
     // The gates above checked t.lastCommit; a commit recorded while this call waited for the lock was not checked (final review C1).
     if (now.lastCommit !== t.lastCommit) return `${t.id} changed while you accepted it; accept it again.`;
+    acceptGates(ctx, lead, stateOf(ctx, lead.project, feature), now as TaskState & { lastCommit: string }, taskId);
+    opts.recheck?.();
     if (needsMergeCheck(target, now)) {
       const branch = git(target, ["branch", "--show-current"]).stdout.trim();
       const sibs = siblingsMergedSince(target, lead.project, ctx.stores.feature(lead.project, feature).all(), stateOf(ctx, lead.project, feature), now);

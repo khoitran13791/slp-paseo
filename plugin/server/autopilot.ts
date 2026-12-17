@@ -1,8 +1,11 @@
+import { existsSync, readFileSync } from "node:fs";
 import { appendPlugin, leadAddress, notify, refreshDigest, type Ctx } from "./context";
 import type { Identity } from "./identity";
 import { isRunning, sharedPaths, touchedFiles } from "./parallel";
+import { taskRepo } from "./repos";
 import type { SlpEvent } from "./store/events";
 import { deriveFeature, type FeatureState } from "./store/derive";
+import { ToolError } from "./tools/define";
 import { acceptTask, failedReviewCount, RETHINK_AFTER_FAILS, spawnTaskReview } from "./tools/work";
 
 /** Rev 5.35 (Part 1): the plugin takes the routine steps after a commit and a review; the Lead wakes for judgment only. */
@@ -17,6 +20,9 @@ function peerReport(ctx: Ctx, project: string, feature: string, taskId: string):
   return [...events].reverse().find((e) => e.kind === "report" && e.data.task === taskId && e.by_agent === agent);
 }
 
+/** The Peer's report text, stored in a file next to the event (final review I6: the one-line message is not the concern). */
+const reportBody = (report: SlpEvent): string => { const p = report.data.reportPath; return typeof p === "string" && existsSync(p) ? readFileSync(p, "utf8") : ""; };
+
 /**
  * Rev 5.35 (Part 1): after a green commit (or a pre-review that found nothing), the plugin starts the task's reviewer, as the Lead did
  * with slp_spawn. A done_with_concerns report's concern goes to the reviewer. On any error the Lead gets the notice it would have got.
@@ -27,7 +33,7 @@ export async function autoReview(ctx: Ctx, project: string, feature: string, tas
   const report = peerReport(ctx, project, feature, taskId);
   if (!lead || (report && report.data.status === "blocked")) return false;
   const note = report?.data.status === "done_with_concerns"
-    ? `The Peer reported done_with_concerns: ${String(report.data.message ?? "")}. Check that concern as part of the review.`
+    ? `The Peer reported done_with_concerns: ${String(report.data.message ?? "")}. Its report:\n${reportBody(report).slice(0, 2000)}\nCheck that concern as part of the review.`
     : `Review ${taskId}.`;
   try {
     await spawnTaskReview(ctx, lead, feature, taskId, note);
@@ -58,7 +64,10 @@ export async function routeReview(ctx: Ctx, rev: Identity, review: SlpEvent, not
     if (!lead) return false;
     let answer: string;
     try {
-      answer = await acceptTask(ctx, lead, taskId);
+      // Rechecked under the feature lock with the other gates: a report or commit that came while the accept waited voids it (final review C1).
+      answer = await acceptTask(ctx, lead, taskId, { recheck: () => {
+        if (peerReport(ctx, project, feature, taskId)?.data.status !== "done") throw new ToolError(`the Peer's latest report on ${taskId} is not done`);
+      } });
     } catch (error) {
       notify(ctx, leadAddress(project, feature), `${notice}\nThe plugin could not accept ${taskId}: ${error instanceof Error ? error.message : String(error)}`);
       return true;
@@ -78,12 +87,13 @@ export async function routeReview(ctx: Ctx, rev: Identity, review: SlpEvent, not
   return true;
 }
 
-/** Rev 5.35 (Part 1): tasks a Peer could start now: pending or stale, not queued, dependencies accepted or dropped (hypotheses confirmed), no path shared with a running task. The Peer cap is left to the notice. */
-export function readyTasks(st: FeatureState, _project: string): string[] {
+/** Rev 5.35 (Part 1): tasks a Peer could start now: pending or stale, not queued, dependencies accepted (hypotheses confirmed), no path shared with a running task. The Peer cap is left to the notice. */
+export function readyTasks(st: FeatureState, project: string): string[] {
+  // The same dependency and same-repo overlap rules as slp_spawn, so a notice never names a task the spawn refuses (final review I5).
   const running = [...st.tasks.values()].filter(isRunning);
   return [...st.tasks.values()].filter((t) => (t.status === "pending" || t.status === "stale") && !t.queued
-    && t.dependsOn.every((d) => st.tasks.has(d) ? st.tasks.get(d)!.status === "accepted" || st.tasks.get(d)!.status === "dropped" : st.premises.get(d)?.kind !== "hypothesis" || st.premises.get(d)!.status === "confirmed")
-    && !running.some((u) => sharedPaths(touchedFiles(t), touchedFiles(u)).length)).map((t) => t.id);
+    && t.dependsOn.every((d) => st.tasks.has(d) ? st.tasks.get(d)!.status === "accepted" : st.premises.get(d)?.kind !== "hypothesis" || st.premises.get(d)!.status === "confirmed")
+    && !running.some((u) => taskRepo(u, project) === taskRepo(t, project) && sharedPaths(touchedFiles(t), touchedFiles(u)).length)).map((t) => t.id);
 }
 
 /** Rev 5.35 (Part 1): what the Lead must do next after the plugin accepted a task: start newly ready tasks, or the final review. One message, never the same twice. */

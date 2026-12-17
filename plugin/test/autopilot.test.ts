@@ -2,6 +2,7 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { onTurnEnded, onTurnStarted } from "../server/hooks";
+import { afterAccepted } from "../server/autopilot";
 import { deriveFeature } from "../server/store/derive";
 import { REAL, withLeadAndPlan } from "./helpers";
 
@@ -103,4 +104,23 @@ describe("Lead autopilot (rev 5.35 Part 1)", () => {
     expect(r.reviewer()).toBeNull();
   });
 
+  it("after an auto-accept, tells the Lead once which tasks are ready", async () => {
+    const r = await reported();
+    await r.review({ verdict: "pass", blocking: 0, findings: [] });
+    expect(r.toLead().filter((t) => t.includes("Ready to start: T2"))).toHaveLength(1);
+    await afterAccepted(r.ctx, "demo", "cache");
+    await r.ctx.router.flush();
+    expect(r.toLead().filter((t) => t.includes("Ready to start"))).toHaveLength(1);
+  });
+  it("after the last task, asks the Lead for the final review with the open items", async () => {
+    const r = await reported("done", { flags: { leadAutopilot: true, finalReview: true } });
+    r.ctx.stores.feature("demo", "cache").append({ feature: "cache", kind: "ruling", by_role: "lead", by_agent: r.lead.agentId, idPrefix: "R", data: { decision: "drop T2", reason: "r", cost_if_wrong: "c", drop: ["T2"] } }, new Date());
+    await r.review({ verdict: "pass", blocking: 0, findings: [{ severity: "non_blocking", file: "src.ts", issue: "rename x" }] });
+    const msg = r.toLead().find((t) => t.includes("All tasks are accepted or dropped"))!;
+    expect(msg).toContain("rename x");
+    expect(msg).toContain("final: true");
+    await afterAccepted(r.ctx, "demo", "cache");
+    await r.ctx.router.flush();
+    expect(r.toLead().filter((t) => t.includes("All tasks are accepted or dropped"))).toHaveLength(1);
+  });
 });

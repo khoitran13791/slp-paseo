@@ -3,6 +3,7 @@ import { appendAs, appendPlugin, leadAddress, notify, refreshDigest, type Ctx } 
 import { commitExclusions, runSetup, verifyMerge } from "./evidence";
 import { changedFiles, commitAll, commitTrailer, git, headOf, isAncestor, mergeNoHooks, startMerge } from "./git";
 import type { Identity } from "./identity";
+import { afterAccepted } from "./autopilot";
 import { isRunning } from "./parallel";
 import { taskRepo } from "./repos";
 import { deriveFeature, taskDef, type FeatureState, type TaskState } from "./store/derive";
@@ -198,5 +199,10 @@ async function step(ctx: Ctx, project: string, feature: string, st: FeatureState
     notify(ctx, lead, `${t.id} passed its merge check but did not merge into ${branch} (${merged.conflicts.join(", ")}); tell the human, this is a plugin bug.`);
     return;
   }
+  // Rev 5.35 (Part 1): a task the plugin accepted lands without waking the Lead; it hears what to start next instead.
+  const evs = ctx.stores.feature(project, feature).all();
+  // The plugin records auto_accept after acceptTask queued the task, so it follows this round's merge_queued; a later accept by the Lead queues again.
+  const queuedAt = [...evs].reverse().find((e) => e.kind === "merge_queued" && e.data.task === t.id)?.seq ?? 0;
+  if (ctx.config.flags.leadAutopilot && evs.some((e) => e.kind === "ops" && e.data.type === "auto_accept" && e.data.task === t.id && e.seq > queuedAt)) { await afterAccepted(ctx, project, feature); return; }
   notify(ctx, lead, `${t.id} merged into ${branch} (${merged.hash.slice(0, 7)}) after its verify and ${siblings.length} sibling verify${siblings.length === 1 ? "" : "s"} passed on the merged code.`);
 }

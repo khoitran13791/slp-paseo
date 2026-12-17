@@ -1,7 +1,8 @@
 import { appendPlugin, leadAddress, notify, refreshDigest, type Ctx } from "./context";
 import type { Identity } from "./identity";
+import { isRunning, sharedPaths, touchedFiles } from "./parallel";
 import type { SlpEvent } from "./store/events";
-import { deriveFeature } from "./store/derive";
+import { deriveFeature, type FeatureState } from "./store/derive";
 import { acceptTask, failedReviewCount, RETHINK_AFTER_FAILS, spawnTaskReview } from "./tools/work";
 
 /** Rev 5.35 (Part 1): the plugin takes the routine steps after a commit and a review; the Lead wakes for judgment only. */
@@ -77,5 +78,33 @@ export async function routeReview(ctx: Ctx, rev: Identity, review: SlpEvent, not
   return true;
 }
 
-/** Defined in Task 7 (ready tasks and the final review); a no-op until then. */
-export async function afterAccepted(_ctx: Ctx, _project: string, _feature: string): Promise<void> {}
+/** Rev 5.35 (Part 1): tasks a Peer could start now: pending or stale, not queued, dependencies accepted or dropped (hypotheses confirmed), no path shared with a running task. The Peer cap is left to the notice. */
+export function readyTasks(st: FeatureState, _project: string): string[] {
+  const running = [...st.tasks.values()].filter(isRunning);
+  return [...st.tasks.values()].filter((t) => (t.status === "pending" || t.status === "stale") && !t.queued
+    && t.dependsOn.every((d) => st.tasks.has(d) ? st.tasks.get(d)!.status === "accepted" || st.tasks.get(d)!.status === "dropped" : st.premises.get(d)?.kind !== "hypothesis" || st.premises.get(d)!.status === "confirmed")
+    && !running.some((u) => sharedPaths(touchedFiles(t), touchedFiles(u)).length)).map((t) => t.id);
+}
+
+/** Rev 5.35 (Part 1): what the Lead must do next after the plugin accepted a task: start newly ready tasks, or the final review. One message, never the same twice. */
+export async function afterAccepted(ctx: Ctx, project: string, feature: string): Promise<void> {
+  const events = ctx.stores.feature(project, feature).all();
+  const st = deriveFeature(feature, events);
+  const tasks = [...st.tasks.values()];
+  const since = st.plan?.seq ?? 0;
+  if (tasks.length && tasks.every((t) => t.status === "accepted" || t.status === "dropped")) {
+    if (events.some((e) => e.kind === "ops" && e.data.type === "ready_notified" && e.data.final === true && e.seq > since)) return;
+    const items = events.filter((e) => e.kind === "ops" && e.data.type === "open_item").map((e) => { const f = e.data.finding as { file?: string; line?: number; issue?: string }; return `- ${String(e.data.task)}: ${f.file ?? ""}${f.line ? `:${f.line}` : ""} ${f.issue ?? ""}`; });
+    const next = ctx.config.flags.finalReview ? 'then spawn the final review (slp_spawn {role: "peer-review", final: true}).' : "then tell the Supervisor the feature is ready for QA.";
+    notify(ctx, leadAddress(project, feature), `All tasks are accepted or dropped.${items.length ? `\nOpen items from reviews:\n${items.join("\n")}\nDecide them (a fix task in a plan patch, or slp_rule),` : ""} ${next}`);
+    appendPlugin(ctx, project, feature, { kind: "ops", data: { type: "ready_notified", tasks: [], final: true, summary: "all tasks done; final step asked of the Lead" } });
+    return;
+  }
+  const ready = readyTasks(st, project);
+  const last = [...events].reverse().find((e) => e.kind === "ops" && e.data.type === "ready_notified" && e.seq > since);
+  const seen = new Set((last?.data.tasks as string[] | undefined) ?? []);
+  if (!ready.some((id) => !seen.has(id))) return;
+  const cap = ctx.config.limits.peersPerFeature;
+  notify(ctx, leadAddress(project, feature), `Ready to start: ${ready.join(", ")} (up to ${cap} Peer-impl${cap === 1 ? "" : "s"} at once). Write each brief and slp_spawn them.`);
+  appendPlugin(ctx, project, feature, { kind: "ops", data: { type: "ready_notified", tasks: ready, summary: `ready: ${ready.join(", ")}` } });
+}

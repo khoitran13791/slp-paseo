@@ -711,3 +711,34 @@ describe("final review fixes (rev 5.27)", () => {
     expect((await said(r, r.lead.agentId!)).some((x) => x.includes("Its Peer is gone: spawn a takeover Peer for T2"))).toBe(true);
   });
 });
+
+describe("the merge queue under the Lead autopilot (rev 5.35 Part 1)", () => {
+  const AUTO = { flags: { leadAutopilot: true } };
+  const toLead = (r: R) => r.paseo.sent.filter((s) => s.agentId === r.lead.agentId).map((s) => s.text);
+  it("lands a behind task the plugin accepted without a merged notice, and tells the Lead what became ready", async () => {
+    const r = await withLeadAndPlan([t("T1", [], ["a.ts"]), t("T2", [], ["b.ts"]), t("T3", ["T2"], ["c.ts"])].map((x) => ({ ...x })), undefined, AUTO);
+    await spawnPeer(r, "T1"); await spawnPeer(r, "T2");
+    await deliver(r, "T1", { "a.ts": "a\n" }); // reviewed clean: accepted and merged by the plugin
+    await deliver(r, "T2", { "b.ts": "b\n" }); // behind T1: queued by the plugin's accept
+    await runMergeQueue(r.ctx, "demo", "cache");
+    while (queueRunning("demo", "cache")) await new Promise((res) => setTimeout(res, 20));
+    expect(r.events().some((e) => e.kind === "merge_queued" && e.data.task === "T2")).toBe(true);
+    expect(deriveFeature("cache", r.events()).tasks.get("T2")!.status).toBe("accepted");
+    await r.ctx.router.flush();
+    expect(toLead(r).some((x) => x.includes("T2 merged into"))).toBe(false);
+    expect(toLead(r).filter((x) => x.includes("Ready to start: T3"))).toHaveLength(1);
+  });
+  it("still tells the Lead when the queue sends the task back to its Peer", async () => {
+    const r = await withLeadAndPlan([
+      { id: "T1", title: "a", dependsOn: [], verifies: [], touchSet: ["a.ts"], verify: "test -f a.ts && ! test -f b.ts" },
+      { id: "T2", title: "b", dependsOn: [], verifies: [], touchSet: ["b.ts"], verify: "test -f b.ts" },
+    ], undefined, AUTO);
+    await spawnPeer(r, "T1"); await spawnPeer(r, "T2");
+    await deliver(r, "T1", { "a.ts": "a\n" });
+    await deliver(r, "T2", { "b.ts": "b\n" });
+    await runMergeQueue(r.ctx, "demo", "cache");
+    while (queueRunning("demo", "cache")) await new Promise((res) => setTimeout(res, 20));
+    await r.ctx.router.flush();
+    expect(toLead(r).some((x) => /T2: after merging feat\/cache, .* failed .*it went back to its Peer/.test(x))).toBe(true);
+  });
+});

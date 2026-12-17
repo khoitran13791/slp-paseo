@@ -3,7 +3,7 @@ import { join } from "node:path";
 import type { SlpConfig } from "./config";
 import { changedFiles, commitAll, filesOutside, git, headOf, hookFile, hooksDir, isProtectedPath, isSensitivePath, nestedRepos, NoChangesError, trackedChanges, unsafeGitDrivers } from "./git";
 import type { RunFn, SandboxResult } from "./sandbox";
-import { evidencePassed, fullSuiteCommand, taskDef, type TaskState } from "./store/derive";
+import { defCovers, evidencePassed, fullSuiteCommand, taskDef, type TaskState } from "./store/derive";
 import type { EventStore, SlpEvent } from "./store/events";
 
 export interface PipelineDeps { store: EventStore; config: SlpConfig; run: RunFn; now(): Date }
@@ -26,8 +26,9 @@ export function verifyFailReason(d: Record<string, unknown>, timeoutSeconds: num
 
 /** Latest task evidence for `commit` under this task definition; null when there is none for it yet. */
 function evidenceOkFor(store: EventStore, commit: string, task: TaskState): boolean | null {
-  const def = JSON.stringify(taskDef(task));
-  const ev = [...store.all()].reverse().find((e) => e.kind === "evidence" && e.data.scope === "task" && e.data.commit === commit && (e.data.def === undefined || JSON.stringify(e.data.def) === def));
+  const def = taskDef(task);
+  // Rev 5.35 (Part 2): evidence from before a ruling widened the touch set still counts.
+  const ev = [...store.all()].reverse().find((e) => e.kind === "evidence" && e.data.scope === "task" && e.data.commit === commit && (e.data.def === undefined || defCovers(e.data.def as ReturnType<typeof taskDef>, def)));
   return ev ? evidencePassed(ev.data) : null;
 }
 

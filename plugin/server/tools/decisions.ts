@@ -7,8 +7,8 @@ import { DesignInput, designCheck, designFlags, designProblem, renderDesign, sto
 import { changedFiles, headOf } from "../git";
 import type { Identity } from "../identity";
 import type { ToolDef } from "../mcp/server";
-import { checkPlan, contractsOf } from "../planCheck";
-import { schedule, scheduleText } from "../parallel";
+import { checkPlan, contractsOf, isContract } from "../planCheck";
+import { schedule, scheduleText, sharedPaths, taskAncestors } from "../parallel";
 import { findHumanQuote, messageUsed, versionsIn } from "../quote";
 import { concernsNote, gapStatusLines, gapSummaries, GapStatus, mergeGapStatuses, optionSummaries, renderSurvey, SurveyInput, surveyProblem, uiNote } from "../survey";
 import { exampleIds, sectionOf, subsectionOf } from "../specSections";
@@ -95,6 +95,22 @@ function otherFeatures(ctx: Ctx, project: string, feature: string) {
     slug: p === project ? slug : `${p}/${slug}`,
     touchSet: [...deriveFeature(slug, ctx.stores.feature(p, slug).all()).tasks.values()].filter((t) => t.status !== "accepted" && t.status !== "dropped").flatMap((t) => t.touchSet.filter((e) => p === project || !e.startsWith("contract:")).map((e) => qualify(e, t.repo ?? p, project))),
   })));
+}
+/** Rev 5.35 (Part 2): why a ruling may not widen a task's touch set; null when it may. The answer names the plan patch as the way. */
+export function touchRefusal(st: FeatureState, taskId: string, add: readonly string[], others: ReadonlyArray<{ slug: string; touchSet: string[] }>): string | null {
+  const t = st.tasks.get(taskId);
+  if (!t) return `touch: ${taskId} is not a task of plan v${st.plan?.version ?? "?"}`;
+  if (t.status === "accepted" || t.status === "dropped") return `touch: ${taskId} is ${t.status}; change it in a plan patch`;
+  const contracts = add.filter(isContract);
+  if (contracts.length) return `touch: ${contracts.join(", ")} is a shared contract; add it in a plan patch, which the Supervisor approves`;
+  for (const o of others) { const hit = sharedPaths(add, o.touchSet); if (hit.length) return `touch: ${hit.join(", ")} is in feature ${o.slug}'s touch set; use a plan patch`; }
+  const anc = taskAncestors([...st.tasks.values()]);
+  for (const u of st.tasks.values()) {
+    if (u.id === taskId || u.status === "accepted" || u.status === "dropped" || anc.get(taskId)?.has(u.id) || anc.get(u.id)?.has(taskId)) continue;
+    const hit = sharedPaths(add, u.touchSet);
+    if (hit.length) return `touch: ${u.id} may run alongside ${taskId} and holds ${hit.join(", ")}; give the path to one task in a plan patch`;
+  }
+  return null;
 }
 /** The plan's tasks with touch entries qualified the same way, for checkPlan only; the plan keeps the Lead's entries. */
 const qualified = (tasks: readonly PlanTask[], home: string): PlanTask[] => tasks.map((t) => ({ ...t, touchSet: t.touchSet.map((e) => qualify(e, t.repo ?? home, home)) }));
@@ -582,9 +598,9 @@ export function decisionTools(ctx: Ctx): ToolDef[] {
       },
     }),
     defineTool({
-      name: "slp_rule", description: 'Record a plan-level ruling R# (and optionally drop tasks). dismiss_review: tasks whose failing reviews on their current commit you overrule, or "final" for the failing final review of the feature head; the ruling shows in the ship package. settle: decide every finding outside the spec of one review (a task id or "final"): fix, later or drop; the Supervisor answers with slp_settle.',
+      name: "slp_rule", description: 'Record a plan-level ruling R# (and optionally drop tasks). dismiss_review: tasks whose failing reviews on their current commit you overrule, or "final" for the failing final review of the feature head; the ruling shows in the ship package. settle: decide every finding outside the spec of one review (a task id or "final"): fix, later or drop; the Supervisor answers with slp_settle. touch (rev 5.35): widen tasks\' touch sets with no new plan version; refused for contracts, another feature\'s paths, paths of a task that may run alongside, accepted or dropped tasks.',
       roles: ["lead"],
-      input: z.object({ decision: z.string().min(1), reason: z.string().min(1), cost_if_wrong: z.string().min(1), drop: z.array(z.string()).default([]), dismiss_review: z.array(z.string()).default([]), about: z.string().optional(), settle: z.object({ review: z.string().min(1), findings: z.array(z.object({ finding: z.string().min(1), do: z.enum(["fix", "later", "drop"]), why: z.string().min(1) })).min(1) }).optional() }),
+      input: z.object({ decision: z.string().min(1), reason: z.string().min(1), cost_if_wrong: z.string().min(1), drop: z.array(z.string()).default([]), dismiss_review: z.array(z.string()).default([]), touch: z.array(z.object({ task: z.string(), add: z.array(z.string().min(1)).min(1) })).default([]), about: z.string().optional(), settle: z.object({ review: z.string().min(1), findings: z.array(z.object({ finding: z.string().min(1), do: z.enum(["fix", "later", "drop"]), why: z.string().min(1) })).min(1) }).optional() }),
       run(who, a) {
         // Input check of dismiss_review (rev 5.14 review fix), not a gate: a typo must not print a dismissal of nothing in the ship package.
         if (a.dismiss_review.length) {
@@ -612,7 +628,17 @@ export function decisionTools(ctx: Ctx): ToolDef[] {
           if (!open.length) throw new ToolError(`settle: ${review} has no counted review with findings outside the spec on its current commit`);
           if (a.settle.findings.length !== open.length) throw new ToolError(`settle: ${review} has ${open.length} finding${open.length > 1 ? "s" : ""} outside the spec; decide each one (you listed ${a.settle.findings.length})`);
         }
-        const id = appendAs(ctx, who, who.feature!, { kind: "ruling", idPrefix: "R", data: a }).id!;
+        let planVersion: number | null = null;
+        if (a.touch.length) {
+          const st = deriveFeature(who.feature!, ctx.stores.feature(who.project, who.feature!).all());
+          const others = otherFeatures(ctx, who.project, who.feature!);
+          for (const t of a.touch) { const why = touchRefusal(st, t.task, t.add, others); if (why) throw new ToolError(why); }
+          planVersion = st.plan!.version;
+        }
+        const id = appendAs(ctx, who, who.feature!, { kind: "ruling", idPrefix: "R", data: { ...a, ...(planVersion !== null ? { planVersion } : {}) } }).id!;
+        // Rev 5.35 (Part 2): the Peer of each widened task learns its new paths; the digest shows them.
+        for (const t of a.touch) notify(ctx, { role: "peer-impl", project: who.project, feature: who.feature!, task: t.task }, `${t.task} touch set + ${t.add.join(", ")} (${id}).`);
+        if (a.touch.length) refreshDigest(ctx, who.project, who.feature!);
         if (a.settle) notify(ctx, supervisorAddress(who.project, who.feature!), settleRequest(id, { reason: a.reason, cost_if_wrong: a.cost_if_wrong, settle: a.settle }, open));
         return `Recorded ${id}.${a.settle ? ` The Supervisor answers with slp_settle; ${a.settle.review === FINAL ? "QA" : "slp_accept"} waits for its answer.` : ""}`;
       },

@@ -88,6 +88,11 @@ const TASK_KINDS = new Set(["assign", "report", "commit", "evidence", "review", 
 
 /** What a task promises; accepted work goes stale when a later plan changes it, and evidence counts only for the definition it ran under. */
 export const taskDef = (t: PlanTask) => ({ verify: t.verify, touchSet: [...t.touchSet].sort(), dependsOn: [...t.dependsOn].sort(), verifies: [...t.verifies].sort(), ...(t.repo ? { repo: t.repo } : {}) });
+/** Rev 5.35 (Part 2): evidence that ran under a smaller touch set still counts once a ruling widened it; any other change of the definition voids it. */
+export function defCovers(ran: ReturnType<typeof taskDef>, now: ReturnType<typeof taskDef>): boolean {
+  const { touchSet: a, ...restA } = ran; const { touchSet: b, ...restB } = now;
+  return JSON.stringify(restA) === JSON.stringify(restB) && (a ?? []).every((p) => b.includes(p));
+}
 
 /**
  * Green evidence: exit 0, no timeout, the run left the commit's tracked files and HEAD as they were, and (with `def`) it ran under that
@@ -148,6 +153,7 @@ export function chosenDirection(st: FeatureState): (DesignDirection & { round: n
 export function deriveFeature(slug: string, events: readonly SlpEvent[]): FeatureState {
   const st: FeatureState = { slug, brief: null, spec: null, plan: null, survey: null, surveys: new Map(), surveySkipped: null, chosen: null, planGaps: null, premises: new Map(), tasks: new Map(), challenges: new Map(), halted: false, waitingOnHuman: [], lastWatch: null, approvedVerify: null, approvedExamples: null, approvedSetup: null, baseBranch: null, baseWarning: null, pushedNotShipped: null, leadKickoff: null, repos: new Map(), repoVerify: new Map(), approvedRepos: null, approvedSpec: null, designs: new Map(), design: null, designChosen: null, designSkipped: null };
   let planTasks: PlanTask[] = [];
+  const touchAdds = new Map<string, string[]>(); // rev 5.35 (Part 2): task → paths added by rulings since the latest plan event
   const specPremises = new Map<string, string[]>(); // spec sha256 → Lead premises that version relies on
   const dropped = new Set<string>();
   /** The latest spec version is approved: by the human's quoted word, or by the Supervisor's spec_approved (rev 5.24). */
@@ -171,6 +177,7 @@ export function deriveFeature(slug: string, events: readonly SlpEvent[]): Featur
         st[e.kind] = { version: Number(e.data.version), sha256: String(e.data.sha256), path: String(e.data.path), seq: e.seq, ts: e.ts, approved: false, ...(e.kind === "spec" && Array.isArray(e.data.verify) ? { verify: e.data.verify as string[] } : {}), ...(e.kind === "spec" && typeof e.data.setup === "string" ? { setup: e.data.setup } : {}), ...(e.kind === "spec" && Array.isArray(e.data.examples) ? { examples: e.data.examples as string[] } : {}), ...(e.kind === "spec" && Array.isArray(e.data.repos) ? { repos: e.data.repos as SpecRepo[] } : {}) };
         if (e.kind === "plan") {
           planTasks = (e.data.tasks as PlanTask[] | undefined) ?? [];
+          touchAdds.clear();
           const g = e.data.gaps as { survey?: unknown; statuses?: unknown } | undefined;
           st.planGaps = g && Array.isArray(g.statuses) ? { survey: Number(g.survey), statuses: g.statuses as GapStatus[] } : null;
         }
@@ -245,6 +252,7 @@ export function deriveFeature(slug: string, events: readonly SlpEvent[]): Featur
       }
       case "ruling":
         for (const t of (e.data.drop as string[] | undefined) ?? []) dropped.add(t);
+        for (const t of (e.data.touch as Array<{ task: string; add: string[] }> | undefined) ?? []) touchAdds.set(t.task, [...new Set([...(touchAdds.get(t.task) ?? []), ...t.add])]);
         break;
       case "watch_result":
         st.lastWatch = { tick: Number(e.data.tick), ts: e.ts, verdicts: (e.data.verdicts as WatchResult["verdicts"] | undefined) ?? [] };
@@ -266,6 +274,8 @@ export function deriveFeature(slug: string, events: readonly SlpEvent[]): Featur
   }
 
   if (st.survey) st.surveySkipped = null; // skipped only while no survey exists (spec §5.3)
+  // Rev 5.35 (Part 2): a ruling's touch paths belong to the plan version it was recorded on; the next plan event clears them.
+  planTasks = planTasks.map((pt) => touchAdds.has(pt.id) ? { ...pt, touchSet: [...new Set([...pt.touchSet, ...touchAdds.get(pt.id)!])] } : pt);
   const byId = new Map(planTasks.map((t) => [t.id, t]));
   const closureOf = (id: string, seen = new Set<string>()): string[] => {
     const t = byId.get(id);
@@ -305,7 +315,7 @@ export function deriveFeature(slug: string, events: readonly SlpEvent[]): Featur
         }
       } else if (e.kind === "evidence") {
         // Latest evidence for this commit under this definition, the same rule as evidenceOkFor: evidence from another definition is skipped, not counted as red.
-        if (e.data.scope === "task" && e.data.commit === ts.lastCommit && (e.data.def === undefined || JSON.stringify(e.data.def) === JSON.stringify(taskDef(pt)))) ts.evidenceOk = evidencePassed(e.data);
+        if (e.data.scope === "task" && e.data.commit === ts.lastCommit && (e.data.def === undefined || defCovers(e.data.def as ReturnType<typeof taskDef>, taskDef(pt)))) ts.evidenceOk = evidencePassed(e.data);
       } else if (e.kind === "review") {
         if (e.data.commit === ts.lastCommit) { reviews.set(String(e.by_agent), { commit: String(e.data.commit), ok: e.data.verdict === "pass" && Number(e.data.blocking ?? 1) === 0, blocking: Number(e.data.blocking ?? 0) }); ts.reviewOk = false; }
       } else if (e.kind === "ops") {

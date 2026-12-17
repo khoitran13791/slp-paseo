@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { SlpEvent } from "../server/store/events";
-import { acceptanceBlockers, chosenDirection, deriveFeature, specBlocker, specWait, surveyPending, uiOf, type PlanTask } from "../server/store/derive";
+import { acceptanceBlockers, chosenDirection, defCovers, deriveFeature, specBlocker, specWait, surveyPending, uiOf, type PlanTask } from "../server/store/derive";
 
 let seq = 0;
 function ev(kind: SlpEvent["kind"], data: Record<string, unknown> = {}, extra: Partial<SlpEvent> = {}): SlpEvent {
@@ -392,5 +392,35 @@ describe("slots and the merge queue (rev 5.27)", () => {
     expect(deriveFeature("f", events).tasks.get("T1")!).toMatchObject({ lastCommit: "m1", mergeCommit: "m1", mergePending: true, status: "assigned" });
     events.push(ev(6, "release", { task: "T1", outcome: "returned", reason: "r" }, "lead"), ev(7, "assign", { task: "T1", agentId: "p2", worktree: "/w2", branch: "b2", base: "c5", attempt: 2, slot: 3 }, "lead"));
     expect(deriveFeature("f", events).tasks.get("T1")!).toMatchObject({ slot: 3, mergeCommit: null, mergePending: false, queued: false });
+  });
+});
+
+describe("touch additions by ruling (rev 5.35 Part 2)", () => {
+  const planEvent = (seq: number, tasks: unknown[], version = 1) => ({ seq, kind: "plan", by_role: "lead", ts: new Date().toISOString(), data: { version, sha256: `p${version}`, path: `/p${version}`, tasks } });
+  it("adds a ruling's touch paths to the task until the next plan version", () => {
+    const ev = [
+      planEvent(1, [{ id: "T1", title: "a", dependsOn: [], verifies: [], touchSet: ["src.ts"], verify: "true" }]),
+      { seq: 2, kind: "ruling", id: "R1", by_role: "lead", data: { decision: "d", reason: "r", cost_if_wrong: "c", touch: [{ task: "T1", add: ["tests/helpers/x.ts"] }], planVersion: 1 } },
+    ];
+    expect(deriveFeature("f", ev as never).tasks.get("T1")!.touchSet).toEqual(["src.ts", "tests/helpers/x.ts"]);
+    const next = [...ev, planEvent(3, [{ id: "T1", title: "a", dependsOn: [], verifies: [], touchSet: ["src.ts"], verify: "true" }], 2)];
+    expect(deriveFeature("f", next as never).tasks.get("T1")!.touchSet).toEqual(["src.ts"]);
+  });
+  it("keeps green evidence when only the touch set grew", () => {
+    const a = { verify: "true", touchSet: ["a.ts"], dependsOn: [], verifies: [] };
+    expect(defCovers(a, { ...a, touchSet: ["a.ts", "b.ts"] })).toBe(true);
+    expect(defCovers({ ...a, touchSet: ["a.ts", "b.ts"] }, a)).toBe(false);
+    expect(defCovers(a, { ...a, verify: "false" })).toBe(false);
+  });
+  it("counts evidence that ran before the touch set grew", () => {
+    const t1 = { id: "T1", title: "a", dependsOn: [], verifies: [], touchSet: ["a.ts"], verify: "true" };
+    const ev = [
+      planEvent(1, [t1]),
+      { seq: 2, kind: "assign", by_role: "lead", data: { task: "T1", agentId: "p1", worktree: "/w", branch: "b", base: "c0", attempt: 1 } },
+      { seq: 3, kind: "commit", by_role: "plugin", data: { task: "T1", hash: "c1" } },
+      { seq: 4, kind: "evidence", by_role: "plugin", data: { task: "T1", scope: "task", commit: "c1", exitCode: 0, def: { verify: "true", touchSet: ["a.ts"], dependsOn: [], verifies: [] } } },
+      { seq: 5, kind: "ruling", id: "R1", by_role: "lead", data: { decision: "d", reason: "r", cost_if_wrong: "c", touch: [{ task: "T1", add: ["b.ts"] }], planVersion: 1 } },
+    ];
+    expect(deriveFeature("f", ev as never).tasks.get("T1")!.evidenceOk).toBe(true);
   });
 });

@@ -6,10 +6,10 @@ import type { Identity } from "../server/identity";
 import { contractQueues, holderOf } from "../server/planCheck";
 import { chosenDirection, chosenOption, deriveFeature, taskDef } from "../server/store/derive";
 import { EVENT_KINDS } from "../server/store/events";
-import { decisionTools } from "../server/tools/decisions";
+import { decisionTools, touchRefusal } from "../server/tools/decisions";
 import { decidedAloneLines, LINE_A } from "../server/decidedAlone";
 import { trustRepo } from "../server/git";
-import { bound, EXAMPLES, humanSays, initRepo, makeCtx, pictureAt, specArgs, surveyArgs } from "./helpers";
+import { bound, dropAll, EXAMPLES, humanSays, initRepo, makeCtx, pictureAt, specArgs, surveyArgs, withLeadAndPlan } from "./helpers";
 
 function world() {
   const w = makeCtx();
@@ -1543,5 +1543,49 @@ describe("survey gaps, concerns and the plan (rev 5.26)", () => {
     expect(taskDef(t2)).not.toHaveProperty("mechanism");
     expect(readFileSync(String(planEvents(w).at(-1)!.data.path), "utf8")).toContain('"mechanism": "reuses the week-draft pattern');
     expect((await w.call(w.lead, "slp_plan", { markdown: "# P", tasks: [TASKS[0], { ...TASKS[1], mechanism: "" }] })).text).toMatch(/Invalid arguments/);
+  });
+});
+
+describe("slp_rule touch (rev 5.35 Part 2)", () => {
+  it("widens a task's touch set with no new plan version and tells its Peer", async () => {
+    const r = await withLeadAndPlan();
+    await r.call(r.lead, "slp_spawn", { role: "peer-impl", task: "T1", prompt: "x" });
+    const res = await r.call(r.lead, "slp_rule", { decision: "T1 may add tests/a.test.ts", reason: "split", cost_if_wrong: "low", touch: [{ task: "T1", add: ["tests/a.test.ts"] }] });
+    expect(res.isError).toBeFalsy();
+    const st = deriveFeature("cache", r.events());
+    expect(st.plan!.version).toBe(1);
+    expect(st.tasks.get("T1")!.touchSet).toContain("tests/a.test.ts");
+    expect(r.events().find((e) => e.kind === "ruling")!.data.planVersion).toBe(1);
+    await r.ctx.router.flush();
+    const peer = r.paseo.created[1]!.id;
+    expect(r.paseo.sent.some((s) => s.agentId === peer && s.text.includes("T1 touch set + tests/a.test.ts"))).toBe(true);
+  });
+  it("refuses a contract, an unknown task and a dropped task", async () => {
+    const r = await withLeadAndPlan();
+    const rule = (touch: unknown) => r.call(r.lead, "slp_rule", { decision: "d", reason: "r", cost_if_wrong: "c", touch });
+    expect((await rule([{ task: "T1", add: ["contract:api"] }])).text).toMatch(/contract/);
+    expect((await rule([{ task: "T9", add: ["x.ts"] }])).text).toMatch(/not a task/);
+    dropAll(r);
+    expect((await rule([{ task: "T1", add: ["x.ts"] }])).text).toMatch(/dropped/);
+  });
+  it("refuses a path a task that may run alongside already holds", async () => {
+    const tasks = [
+      { id: "T1", title: "a", dependsOn: [], verifies: [], touchSet: ["a.ts"], verify: "true" },
+      { id: "T2", title: "b", dependsOn: [], verifies: [], touchSet: ["b.ts"], verify: "true" },
+    ];
+    const r = await withLeadAndPlan(tasks);
+    const res = await r.call(r.lead, "slp_rule", { decision: "d", reason: "r", cost_if_wrong: "c", touch: [{ task: "T1", add: ["b.ts"] }] });
+    expect(res.isError).toBe(true);
+    expect(res.text).toMatch(/T2.*b\.ts.*plan patch/s);
+  });
+  it("lets a task take a path of a task it depends on", async () => {
+    const r = await withLeadAndPlan(); // T2 depends on T1
+    const res = await r.call(r.lead, "slp_rule", { decision: "d", reason: "r", cost_if_wrong: "c", touch: [{ task: "T2", add: ["src.ts"] }] });
+    expect(res.isError).toBeFalsy();
+  });
+  it("refuses a path in another feature's touch set (touchRefusal)", () => {
+    const st = deriveFeature("f", [{ seq: 1, ts: new Date().toISOString(), feature: "f", kind: "plan", id: null, by_role: "lead", by_agent: null, refs: [], supersedes: null, data: { version: 1, sha256: "s", path: "p", tasks: [{ id: "T1", title: "a", dependsOn: [], verifies: [], touchSet: ["a.ts"], verify: "true" }] } }]);
+    expect(touchRefusal(st, "T1", ["lib/x.ts"], [{ slug: "other", touchSet: ["lib/"] }])).toMatch(/feature other/);
+    expect(touchRefusal(st, "T1", ["lib/x.ts"], [])).toBeNull();
   });
 });

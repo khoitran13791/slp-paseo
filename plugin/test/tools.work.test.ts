@@ -496,8 +496,8 @@ describe("report → review → accept", () => {
     expect((await r.call(rev, "slp_review", { commit: "deadbeef", verdict: "pass", findings: [] })).isError).toBe(true);
     await r.call(rev, "slp_review", { commit, verdict: "pass", findings: [{ severity: "non_blocking", file: "src.ts", line: 1, issue: "name", command: "cat src.ts" }] });
     expect((await r.call(r.lead, "slp_accept", { task: "T1" })).text).toMatch(/turn has ended/);
-    expect(finalizeReview(r.ctx, rev)).toBe(true);
-    expect(finalizeReview(r.ctx, rev)).toBe(false);
+    expect(await finalizeReview(r.ctx, rev)).toBe(true);
+    expect(await finalizeReview(r.ctx, rev)).toBe(false);
     await r.ctx.router.flush();
     expect(r.paseo.sent.some((s) => s.agentId === r.lead.agentId && s.text.includes("Review of T1"))).toBe(true);
     const acc = await r.call(r.lead, "slp_accept", { task: "T1" });
@@ -516,7 +516,7 @@ describe("report → review → accept", () => {
   it("does not accept while a newer spec waits for an approval, and accepts once the Supervisor approved it as amended (rev 5.24)", async () => {
     const r = await withReviewer();
     await r.call(r.rev, "slp_review", { commit: r.commit, verdict: "pass", findings: [] });
-    finalizeReview(r.ctx, r.rev);
+    await finalizeReview(r.ctx, r.rev);
     await r.call(r.lead, "slp_spec", specArgs("# Spec v2\n## Decisions added by the Lead\nNone."));
     expect((await r.call(r.lead, "slp_accept", { task: "T1" })).text).toMatch(/the spec is not approved yet: v2 waits for the Supervisor/);
     expect((await r.call(r.sup, "slp_approve_spec", { feature: "cache", version: 2, changes: "wording of the summary" })).isError).toBeFalsy();
@@ -544,10 +544,10 @@ describe("report → review → accept", () => {
     await r.call(r.lead, "slp_spawn", { role: "peer-review", task: "T1", prompt: "review" });
     const rev = r.ctx.identities.byAgent(r.paseo.created[2]!.id)!;
     await r.call(rev, "slp_review", { commit, verdict: "fail", findings: [{ severity: "blocking", spec: "C1", file: "src.ts", issue: "wrong", ...REAL }] });
-    finalizeReview(r.ctx, rev);
+    await finalizeReview(r.ctx, rev);
     expect((await r.call(r.lead, "slp_accept", { task: "T1" })).text).toMatch(/no clean review/);
     await r.call(rev, "slp_review", { commit, verdict: "pass", findings: [] });
-    finalizeReview(r.ctx, rev);
+    await finalizeReview(r.ctx, rev);
     writeFileSync(join(r.peer.worktree!, "late.ts"), "x");
     expect((await r.call(r.lead, "slp_accept", { task: "T1" })).text).toMatch(/uncommitted changes \(late\.ts\)/);
     sh(r.peer.worktree!, "git", ["add", "late.ts"]); sh(r.peer.worktree!, "git", ["-c", "core.hooksPath=/dev/null", "commit", "-qm", "after review"]);
@@ -562,11 +562,11 @@ describe("report → review → accept", () => {
     await r.call(r.lead, "slp_spawn", { role: "peer-review", task: "T1", prompt: "a" });
     const a = r.ctx.identities.byAgent(r.paseo.created.at(-1)!.id)!;
     await r.call(a, "slp_review", { commit, verdict: "fail", findings: [{ severity: "blocking", spec: "C1", file: "src.ts", issue: "wrong", ...REAL }] });
-    finalizeReview(r.ctx, a);
+    await finalizeReview(r.ctx, a);
     await r.call(r.lead, "slp_spawn", { role: "peer-review", task: "T1", prompt: "b" });
     const b = r.ctx.identities.byAgent(r.paseo.created.at(-1)!.id)!;
     await r.call(b, "slp_review", { commit, verdict: "pass", findings: [] });
-    finalizeReview(r.ctx, b);
+    await finalizeReview(r.ctx, b);
     const refused = await r.call(r.lead, "slp_accept", { task: "T1" });
     expect(refused).toMatchObject({ isError: true, text: expect.stringMatching(new RegExp(`reviewer ${a.agentId} still has a failing review \\(1 blocking\\)[\\s\\S]*slp_rule with dismiss_review`)) });
     // Review fix 5: a typo or a task without a failing review is an input error that names the valid choice.
@@ -606,7 +606,7 @@ describe("report → review → accept", () => {
   it("shows the Lead each blocking finding's trigger, rule, repro and instances (rev 5.28)", async () => {
     const r = await withReviewer();
     await r.call(r.rev, "slp_review", { commit: r.commit, verdict: "fail", findings: [{ severity: "blocking", spec: "C3", file: "src.ts", line: 1, issue: "[high] old revision", ...REAL, instances: ["src.ts:1"] }] });
-    finalizeReview(r.ctx, r.rev);
+    await finalizeReview(r.ctx, r.rev);
     await r.ctx.router.flush();
     const told = r.paseo.sent.find((s) => s.agentId === r.lead.agentId && s.text.includes("Review of T1"))!.text;
     expect(told).toContain("- [blocking C3 normal] src.ts:1 [high] old revision\n  rule: every save writes src.ts\n  repro: test -f src.ts\n  instances: src.ts:1");
@@ -618,10 +618,10 @@ describe("report → review → accept", () => {
       await r.call(r.lead, "slp_spawn", { role: "peer-review", task: "T1", prompt: "again" });
       const rev = r.ctx.identities.byAgent(r.paseo.created.at(-1)!.id)!;
       await r.call(rev, "slp_review", { commit: r.commit, verdict: "fail", findings: [{ severity: "blocking", spec: "C1", file: "src.ts", issue: "[high] wrong", ...REAL }] });
-      finalizeReview(r.ctx, rev);
+      await finalizeReview(r.ctx, rev);
     };
     await r.call(r.rev, "slp_review", { commit: r.commit, verdict: "fail", findings: [{ severity: "blocking", spec: "C1", file: "src.ts", issue: "[high] wrong", ...REAL }] });
-    finalizeReview(r.ctx, r.rev);
+    await finalizeReview(r.ctx, r.rev);
     await failOnce();
     await r.ctx.router.flush();
     expect(r.paseo.sent.some((s) => /failed \d reviews/.test(s.text))).toBe(false);
@@ -634,7 +634,7 @@ describe("report → review → accept", () => {
   async function withOutsideFinding() {
     const r = await withReviewer();
     await r.call(r.rev, "slp_review", { commit: r.commit, verdict: "pass", findings: [{ severity: "outside_spec", file: "src.ts", line: 1, issue: "[critical] two tabs overwrite" }] });
-    finalizeReview(r.ctx, r.rev);
+    await finalizeReview(r.ctx, r.rev);
     const told = async (role: string, re: RegExp) => { await r.ctx.router.flush(); return [...r.paseo.sent.map((s) => s.text), ...r.ctx.router.pending().filter((p) => p.to.role === role).map((p) => p.text)].some((t) => re.test(t)); };
     const settle = (findings: unknown[], review = "T1") => r.call(r.lead, "slp_rule", { decision: "later: one owner per shop today", reason: "no pilot is waiting", cost_if_wrong: "one owner loses an edit", settle: { review, findings } });
     return { ...r, told, settle };
@@ -829,7 +829,7 @@ describe("review models and the final review (rev 5.19)", () => {
     const rev = r.ctx.identities.byAgent(r.paseo.created.at(-1)!.id)!;
     await r.call(rev, "slp_review", { commit: head, verdict: "fail", findings: [{ severity: "blocking", spec: "C1", file: "src.ts", line: 3, issue: "T1 and T2 disagree on the key", ...REAL }] });
     expect(await pkg()).toMatchObject({ isError: true, text: expect.stringMatching(/no clean final review/) }); // counted only after the turn-end check
-    expect(finalizeReview(r.ctx, rev)).toBe(true);
+    expect(await finalizeReview(r.ctx, rev)).toBe(true);
     await r.ctx.router.flush();
     expect(r.paseo.sent.find((s) => s.agentId === r.lead.agentId && s.text.startsWith("[SLP") && s.text.includes("Final review"))?.text).toMatch(/fail, 1 blocking[\s\S]*dismiss_review: \["final"\]/);
     expect(await pkg()).toMatchObject({ isError: true, text: expect.stringMatching(new RegExp(`reviewer ${rev.agentId} still has a failing final review \\(1 blocking\\)`)) });

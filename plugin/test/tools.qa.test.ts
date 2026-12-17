@@ -36,7 +36,7 @@ describe("slp_qa (rev 5.17)", () => {
     await r.call(r.lead, "slp_spawn", { role: "peer-review", final: true, prompt: "x" });
     const rev = qaIdent(r);
     await r.call(rev, "slp_review", { commit: rev.reviewCommit, verdict: "pass", findings: [] });
-    finalizeReview(r.ctx, rev);
+    await finalizeReview(r.ctx, rev);
     expect((await r.call(r.sup, "slp_qa", { feature: "cache" })).isError).toBeFalsy();
   });
   it("refuses while tasks are open, then starts a background QA in Bypass in a worktree at the feature head, with a brief from the spec", async () => {

@@ -145,7 +145,7 @@ async function reviewPass(r: R, task: string) {
   const rev = r.ctx.identities.byAgent(r.paseo.created.at(-1)!.id)!;
   const commit = deriveFeature("cache", r.events()).tasks.get(task)!.lastCommit!;
   await r.call(rev, "slp_review", { commit, verdict: "pass", findings: [] });
-  finalizeReview(r.ctx, rev);
+  await finalizeReview(r.ctx, rev);
   return { rev, commit };
 }
 const lastCheck = (r: R, task: string) => r.events().filter((e) => e.kind === "merge_check" && e.data.task === task).at(-1)?.data;

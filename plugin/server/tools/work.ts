@@ -5,6 +5,7 @@ import { dirname, join, resolve } from "node:path";
 import { z } from "zod";
 import { agentWorktrees, repoEvidenceBlockers, repoOrder, sameHeads, setupFor, taskRepo, verifyFor, worktreePath, type AgentWorktree } from "../repos";
 import { appendAs, appendPlugin, claimContracts, humanMessagesFor, leadAddress, notify, refreshDigest, releaseContracts, repoOf, requireFeature, routeFrom, supervisorAddress, syncHumanMessages, type CreateOptions, type Ctx } from "../context";
+import { autopilotOn, routeReview } from "../autopilot";
 import { processReport, runSetup, verifyFeature, type PipelineDeps, type ReportOutcome } from "../evidence";
 import { addWorktree, type BaseBranch, changedFiles, deleteBranch, diffStat, git, hasRemote, headOf, hooksDir, isProtectedPath, isSensitivePath, mergeNoHooks, pushNoHooks, removeWorktree, resolveBaseBranch, startMerge, unsafeGitDrivers } from "../git";
 import type { Identity } from "../identity";
@@ -413,7 +414,7 @@ export async function spawnPrereview(ctx: Ctx, peer: Identity, commit: string, r
 }
 
 /** After a reviewer's turn ends with a clean worktree (T20): count its latest review and pass it to the Lead. Never earlier (review Codex 2026-10-22). */
-export function finalizeReview(ctx: Ctx, rev: Identity): boolean {
+export async function finalizeReview(ctx: Ctx, rev: Identity): Promise<boolean> {
   const events = ctx.stores.feature(rev.project, rev.feature!).all();
   const review = [...events].reverse().find((e) => e.kind === "review" && e.by_agent === rev.agentId && e.data.commit === rev.reviewCommit);
   if (!review || events.some((e) => e.kind === "ops" && e.data.type === "review_checked" && e.data.reviewSeq === review.seq)) return false;
@@ -438,7 +439,10 @@ export function finalizeReview(ctx: Ctx, rev: Identity): boolean {
   const fails = !final && !clean ? failedReviewCount(ctx.stores.feature(rev.project, rev.feature!).all(), rev.task!) : 0;
   // Rev 5.28 (Part 3): the Claude Code team's rethink-after-three; 1b4 T3's answer was the repo's own pattern, found at its fourth review.
   const rethink = fails >= RETHINK_AFTER_FAILS ? `\n${rev.task} has failed ${fails} reviews. Before another fix, review the approach: give the Peer a mechanism (a new plan version), split the task, or record a ruling. Nothing is refused; another fix round is allowed too.` : "";
-  notify(ctx, leadAddress(rev.project, rev.feature!), `${final ? "Final review" : `Review of ${rev.task}`} @${String(review.data.commit).slice(0, 7)}: ${String(review.data.verdict)}, ${blocking} blocking, ${outside} outside the spec, ${findings.length - blocking - outside} non-blocking.\n${findings.map((f) => `- [${label(f)}] ${f.file}${f.line ? `:${f.line}` : ""} ${f.issue}${f.command ? ` (ran: ${f.command})` : ""}${detail(f)}`).join("\n")}${settleFirst}${next}${rethink}`);
+  const text = `${final ? "Final review" : `Review of ${rev.task}`} @${String(review.data.commit).slice(0, 7)}: ${String(review.data.verdict)}, ${blocking} blocking, ${outside} outside the spec, ${findings.length - blocking - outside} non-blocking.\n${findings.map((f) => `- [${label(f)}] ${f.file}${f.line ? `:${f.line}` : ""} ${f.issue}${f.command ? ` (ran: ${f.command})` : ""}${detail(f)}`).join("\n")}${settleFirst}${next}${rethink}`;
+  // Rev 5.35 (Part 1): a clean pass is accepted and an early fail goes to the Peer without waking the Lead.
+  if (!final && autopilotOn(ctx) && await routeReview(ctx, rev, review, text)) { refreshDigest(ctx, rev.project, rev.feature!); return true; }
+  notify(ctx, leadAddress(rev.project, rev.feature!), text);
   refreshDigest(ctx, rev.project, rev.feature!);
   return true;
 }

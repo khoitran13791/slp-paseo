@@ -1,3 +1,4 @@
+import { autopilotOn, autoReview } from "./autopilot";
 import { appendPlugin, leadAddress, notify, type Ctx } from "./context";
 import type { Identity } from "./identity";
 import type { Address } from "./router";
@@ -62,7 +63,9 @@ export async function endPrereview(ctx: Ctx, pre: Identity, answer: SlpEvent | n
     notify(ctx, peer, `A fresh-context pre-review of ${c7} found ${findings.length} problem${findings.length === 1 ? "" : "s"} before the Lead sees your work:\n${lines}\nFix each one the way you fix review findings, or say in your report why you leave it. Then slp_report again; your report lists, per finding, what you fixed (with its test) or why you left it.`);
   } else if (task && live && !findings.length && task.lastCommit === pre.reviewCommit) {
     const notice = typeof start?.data.notice === "string" ? start.data.notice : `${pre.task} committed ${c7}.`;
-    notify(ctx, leadAddress(pre.project, feature), `${notice}\nPre-review: ${skipped ? `skipped (${skipped})` : "no findings"}.`);
+    const full = `${notice}\nPre-review: ${skipped ? `skipped (${skipped})` : "no findings"}.`;
+    // Rev 5.35 (Part 1): with nothing to fix, the plugin starts the task's reviewer instead of waking the Lead.
+    if (!(autopilotOn(ctx) && await autoReview(ctx, pre.project, feature, pre.task!, full))) notify(ctx, leadAddress(pre.project, feature), full);
   }
   await retireAgent(ctx, pre, identRepo(ctx, pre)).catch((error) => ctx.log(`could not retire pre-reviewer ${pre.agentId}`, error));
 }

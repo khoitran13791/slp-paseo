@@ -314,7 +314,7 @@ describe("tasks in an extra repo (rev 5.21)", () => {
     expect(rev.repo).toBe("api");
     expect(headOf(rev.worktree!)).toBe(commit);
     await r.call(rev, "slp_review", { commit, verdict: "pass", findings: [] });
-    finalizeReview(r.ctx, rev);
+    await finalizeReview(r.ctx, rev);
     const acc = await r.call(r.lead, "slp_accept", { task: "T2" });
     expect(acc.isError, acc.text).toBeFalsy();
     expect(sh(r.apiWt, "git", ["log", "-1", "--format=%s"])).toBe("Merge T2: api side");
@@ -374,7 +374,7 @@ describe("the final review across repos (rev 5.21)", () => {
     const r = await started();
     const rev = r.ctx.identities.byAgent(r.paseo.created.at(-1)!.id)!;
     await r.call(rev, "slp_review", { commit: rev.reviewCommit, verdict: "pass", findings: [] });
-    finalizeReview(r.ctx, rev);
+    await finalizeReview(r.ctx, rev);
     const st = () => deriveFeature("cache", r.events());
     expect(finalReviewMissing(r.events(), headOf(r.lead.worktree!), headsOf(r.ctx, "demo", st()))).toBeNull();
     const oldApiWt = String(r.events().find((e) => e.kind === "ops" && e.data.type === "agent_worktree")!.data.worktree);
@@ -388,7 +388,7 @@ describe("the final review across repos (rev 5.21)", () => {
     const r = await started();
     const rev = r.ctx.identities.byAgent(r.paseo.created.at(-1)!.id)!;
     await r.call(rev, "slp_review", { commit: rev.reviewCommit, verdict: "pass", findings: [{ severity: "outside_spec", file: "src.ts", issue: "[high] api retries forever" }] });
-    finalizeReview(r.ctx, rev);
+    await finalizeReview(r.ctx, rev);
     const settle = () => r.call(r.lead, "slp_rule", { decision: "later", reason: "r", cost_if_wrong: "c", settle: { review: "final", findings: [{ finding: "api retries forever", do: "later", why: "w" }] } });
     expect((await settle()).text).toMatch(/^Recorded R\d+\. The Supervisor answers with slp_settle; QA waits for its answer\.$/);
     commitIn(r.apiWt, "late.ts");

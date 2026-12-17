@@ -1,4 +1,5 @@
 import { existsSync, readFileSync } from "node:fs";
+import { autopilotOn, autoReview } from "./autopilot";
 import { appendPlugin, featuresTouching, leadAddress, notify, supervisorAddress, syncHumanMessages, type Ctx } from "./context";
 import { afterPrereviewTurn, answerOf, endStalePrereviews, endPrereview, holdForPrereview, prereviewNote } from "./prereview";
 import { OwnCommitsError, processChallengeEvidence, verifyFailReason } from "./evidence";
@@ -119,8 +120,11 @@ async function afterPeerImplTurn(ctx: Ctx, ident: Identity, calledTool: boolean)
     // Rev 5.28 (Part 4): a first green report goes to a pre-reviewer; the Lead hears of it when the pre-review ends.
     const held = out.evidenceOk !== false && await holdForPrereview(ctx, ident, out.commit, report, notice);
     if (!held) {
+      // Rev 5.35 (Part 1): a green commit goes to a reviewer the plugin starts; the Lead hears of the review's outcome only when it needs judgment.
+      if (out.evidenceOk === true && autopilotOn(ctx) && await autoReview(ctx, ident.project, feature, ident.task!, notice)) { /* handled */ } else {
       const st = deriveFeature(feature, ctx.stores.feature(ident.project, feature).all()).tasks.get(ident.task!);
       notify(ctx, leadAddress(ident.project, feature), `${notice}${st ? prereviewNote(ctx.stores.feature(ident.project, feature).all(), st.id, st.attempt) : ""}`);
+      }
     }
     if (out.evidenceOk === false) notify(ctx, addressOf(ident), `Verify failed on ${out.commit.slice(0, 7)} (${reason}):\n${String(ev?.data.stderrTail ?? "").slice(-1500)}\nFix it and slp_report again.`);
     told();
@@ -196,7 +200,7 @@ async function afterReviewTurn(ctx: Ctx, ident: Identity, calledTool: boolean): 
     notify(ctx, leadAddress(ident.project, ident.feature!), `The reviewer of ${ident.task} changed tracked files; its review is invalid and it was stopped. Spawn a new reviewer.`);
     return;
   }
-  if (finalizeReview(ctx, ident)) ctx.router.dropKey(nudgeKey(ident.agentId!)); // the review counts, and reaches the Lead, only now
+  if (await finalizeReview(ctx, ident)) ctx.router.dropKey(nudgeKey(ident.agentId!)); // the review counts, and reaches the Lead, only now
   // A reviewer reviews one commit; once its review counted, a later turn (a question from the human or the Lead) needs no tool (T21 B-7).
   const counted = ctx.stores.feature(ident.project, ident.feature!).all().some((e) => e.kind === "ops" && e.data.type === "review_checked" && e.data.agentId === ident.agentId);
   if (!calledTool && !counted) await nudgeOrEscalate(ctx, ident);

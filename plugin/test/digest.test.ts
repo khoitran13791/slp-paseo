@@ -153,3 +153,13 @@ describe("renderDigest", () => {
     expect(digest([brief(), round(true), brief({ design: { round: 1, direction: 1 } })])).toContain("\nUI: not stated; chosen round 1 / direction 1 (Calm cards), handed in by the human; design folder /h/f/design\n");
   });
 });
+
+describe("open items in the digest (rev 5.35 Part 1)", () => {
+  it("counts open items from passed reviews until the final review is checked", () => {
+    const st = deriveFeature("f", [ev("plan", { version: 1, sha256: "s", path: "p", tasks: [task("T1")] })]);
+    const items = [ev("ops", { type: "open_item", task: "T1", finding: { issue: "a" } }), ev("ops", { type: "open_item", task: "T1", finding: { issue: "b" } })];
+    expect(renderDigest(st, items, new Date())).toContain("Open items: 2 (from passed reviews; decide before the final review)");
+    expect(renderDigest(st, [...items, ev("ops", { type: "review_checked", task: "final" })], new Date())).not.toContain("Open items");
+    expect(renderDigest(st, [], new Date())).not.toContain("Open items");
+  });
+});

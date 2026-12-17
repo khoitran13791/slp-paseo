@@ -72,6 +72,10 @@ export function renderDigest(st: FeatureState, ops: readonly SlpEvent[], now: Da
   // Rev 5.28 (Part 4): a task whose pre-review is still running shows it.
   const preOpen = (t: { id: string; attempt: number }) => ops.some((o) => o.data.type === "prereview_start" && o.data.task === t.id && o.data.attempt === t.attempt && typeof o.data.agentId === "string" && !ops.some((c) => c.data.type === "prereview_checked" && c.data.agentId === o.data.agentId));
   const rows = tasks.map((t) => `- ${one(t.id)} ${t.status}${t.status === "reported" && t.reportStatus && t.reportStatus !== "done" ? ` (${one(t.reportStatus)})` : ""}${t.lastCommit ? ` @${t.lastCommit.slice(0, 7)}` : ""}${t.evidenceOk ? " ✓verify" : ""}${t.reviewOk ? " ✓review" : ""}${preOpen(t) ? " (pre-review)" : ""} — ${one(t.title)}`);
+  // Rev 5.35 (Part 1): non-blocking findings of reviews the plugin accepted wait for the Lead's decision until the final review.
+  const finalAt = Math.max(0, ...ops.filter((o) => o.data.type === "review_checked" && o.data.task === "final").map((o) => o.seq));
+  const openItems = ops.filter((o) => o.data.type === "open_item" && o.seq > finalAt).length;
+  if (openItems) lines.push(`Open items: ${openItems} (from passed reviews; decide before the final review)`);
   if (rows.length) {
     lines.push("Tasks:");
     const room = Math.max(3, 30 - lines.length); // never squeeze the task list out

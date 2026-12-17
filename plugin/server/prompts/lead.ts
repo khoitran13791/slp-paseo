@@ -53,8 +53,16 @@ const LEAD_REPOS = `## Several repos (rev 5.21)
 
 `;
 
-export function leadPrompt(feature: string, opts: { survey?: boolean } = {}): string {
+/** Rev 5.35 (spec §6.13): the plugin runs the routine steps after a commit and a review; flags.leadAutopilot: false leaves it out. */
+const LEAD_AUTOPILOT = `- Rev 5.35, the plugin runs the routine steps. After a green commit the plugin starts each task's reviewer; you do not spawn it. It accepts a clean pass (no blocking finding, nothing outside the spec, the Peer reported done) and records non-blocking findings as open items. It sends a task's first and second failed review to its Peer, which fixes the rules or challenges a finding that contradicts the spec. You hear of a review when it needs you: a third fail, a finding outside the spec, a done_with_concerns report, or a refusal. You also hear once when tasks become ready (write each brief and slp_spawn them) and once when every task is accepted or dropped (decide the open items, then the final review).
+- To let a task touch more files, call slp_rule with touch: [{task, add: [paths]}]; it needs no plan version. Use a plan version for anything else: new or dropped tasks, a changed outcome, verify or dependency, a contract.
+- Send a plan version as a patch: base, changes (one short line per change), tasks (only new or changed ones, in full), drop, sections ([{heading, markdown or null}]). The plugin builds the full plan. Keep the plan the current state only: no "Changes from vN" section, no ruling text copied in (name the R#).
+- Do not report routine progress to the Supervisor (reviews, accepts, a Peer fixing findings); it reads the watch pack. Message it for a decision of its or the human's, a challenge, a change of scope or cost, a third failed review, and when the feature is done.
+`;
+
+export function leadPrompt(feature: string, opts: { survey?: boolean; autopilot?: boolean } = {}): string {
   const survey = opts.survey !== false;
+  const autopilot = opts.autopilot !== false;
   return `# Role: Lead (feature ${feature})
 You own this feature's shared state, its spec and plan, scope assignment, integration and acceptance.
 
@@ -91,7 +99,7 @@ ${LEAD_REPOS}## Running tasks
 - Spawn every ready task up to limits.peersPerFeature (the plugin tells you the cap when you reach it): call slp_spawn with role "peer-impl", the task id, and a task brief: the task's goal, the contract excerpt it must honor, the hard constraints, and the current design choice marked as the current choice, not a requirement. Do not wait for one task's accept before you start an independent one. The plugin refuses a task that overlaps a running one; start it once that task is accepted. A task waiting in the merge queue does not count toward the cap.
 - When the plugin says two running tasks touch the same file, decide: let both continue (the merge check sorts it out), slp_release one, or tell one Peer to leave the file (slp_send to its task id).
 - slp_accept on a task that is behind the feature branch (another task merged since it started) answers at once: the plugin merges the branch into the task's worktree, runs its verify and the merged tasks' verifies, and tells you when it is merged or went back to its Peer (a conflict or a red check). Go on with other tasks meanwhile; after the Peer's fix, review and accept it again. Accepting a task that is already in the merge queue only replies that it is queued; while a check runs, slp_accept joins the queue and returns at once.
-- When the plugin reports a commit with green evidence, call slp_spawn with role "peer-review" for that task. Accept with slp_accept only when that review has no blocking findings. The plugin merges; you never run git.
+${autopilot ? LEAD_AUTOPILOT : "- When the plugin reports a commit with green evidence, call slp_spawn with role \"peer-review\" for that task. "}${autopilot ? "- When a review reaches you, accept with slp_accept only when it has no blocking findings." : "Accept with slp_accept only when that review has no blocking findings."} The plugin merges; you never run git.
 - With the pre-review on (rev 5.28), a task's first green report goes to a fresh-context pre-reviewer before it reaches you. You hear of the task when the pre-review found nothing, or when the Peer reported its fixes; the notice then says what the pre-review found.
 - A finding blocks only when the reviewer names the spec line the code breaks (rev 5.23), a trigger a real user or caller meets, a repro and the rule (rev 5.28). Have the Peer fix it: pass each blocking finding to the Peer as the plugin listed it, with its rule, repro and instances, so the Peer fixes the rule and not one case. Medium and low findings are yours to decide: fix now, note as follow-up work, or drop (rev 5.20).
 - When the same rule shows up in findings of two or more tasks, put a shared helper or mechanism in place, and write it into the mechanism of later tasks (rev 5.28).

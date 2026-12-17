@@ -747,3 +747,24 @@ describe("anti-pattern gaps (rev 5.29)", () => {
     expect(leadPrompt("f", { survey: false })).not.toContain("Rev 5.29, outside the repo");
   });
 });
+
+describe("rev 5.35 prompts", () => {
+  it("Lead: autopilot, touch by ruling, plan patches, current-state plans, no routine reports", () => {
+    const p = leadPrompt("f");
+    expect(p).toMatch(/the plugin starts each task's reviewer/);
+    expect(p).toMatch(/accepts a clean pass/);
+    expect(p).toMatch(/slp_rule with touch/);
+    expect(p).toMatch(/patch: base, changes/);
+    expect(p).toMatch(/current state only/);
+    expect(p).toMatch(/Do not report routine progress to the Supervisor/);
+    expect(p).not.toContain('call slp_spawn with role "peer-review" for that task');
+  });
+  it("Lead with the autopilot off keeps the rev 5.34 review step", () => {
+    const p = promptFor(ident("lead"), { leadAutopilot: false });
+    expect(p).toContain('call slp_spawn with role "peer-review" for that task');
+    expect(p).not.toMatch(/the plugin starts each task's reviewer/);
+  });
+  it("Supervisor: the approval note carries what it tells the Lead", () => {
+    expect(supervisorPrompt("demo", "f")).toMatch(/slp_approve_plan with note/);
+  });
+});

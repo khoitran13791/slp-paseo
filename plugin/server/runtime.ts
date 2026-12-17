@@ -106,7 +106,7 @@ export function createRuntime(opts: { notify?: (input: NotificationInput) => Pro
       await refreshSetup(); // throws the config error for an SLP agent, never for a non-SLP one
       return transformCreate(req, {
         identities, config, projects, setup: () => ctx.setup(), mcpUrl: () => `http://127.0.0.1:${config.mcp.port}/mcp`,
-        promptFor: (ident) => promptFor(ident, { task: ident.feature && ident.task ? deriveFeature(ident.feature, ctx.stores.feature(ident.project, ident.feature).all()).tasks.get(ident.task) ?? null : null, survey: config.flags.survey, repo: projects.get(ident.project)?.repo }),
+        promptFor: (ident) => promptFor(ident, { task: ident.feature && ident.task ? deriveFeature(ident.feature, ctx.stores.feature(ident.project, ident.feature).all()).tasks.get(ident.task) ?? null : null, survey: config.flags.survey, leadAutopilot: config.flags.leadAutopilot, repo: projects.get(ident.project)?.repo }),
         toolNames: (role) => tools.filter((t) => t.roles.includes(role) && t.preapprove !== false).map((t) => t.name),
         claudePluginDir, codexHome, projectDir: (project) => ctx.stores.projectDir(project),
       });

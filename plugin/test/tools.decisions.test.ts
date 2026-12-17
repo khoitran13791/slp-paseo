@@ -9,7 +9,7 @@ import { EVENT_KINDS } from "../server/store/events";
 import { decisionTools, touchRefusal } from "../server/tools/decisions";
 import { decidedAloneLines, LINE_A } from "../server/decidedAlone";
 import { trustRepo } from "../server/git";
-import { bound, dropAll, EXAMPLES, humanSays, initRepo, makeCtx, pictureAt, specArgs, surveyArgs, withLeadAndPlan } from "./helpers";
+import { bound, dropAll, TASKS as PLAN_TASKS, EXAMPLES, humanSays, initRepo, makeCtx, pictureAt, specArgs, surveyArgs, withLeadAndPlan } from "./helpers";
 
 function world() {
   const w = makeCtx();
@@ -1587,5 +1587,38 @@ describe("slp_rule touch (rev 5.35 Part 2)", () => {
     const st = deriveFeature("f", [{ seq: 1, ts: new Date().toISOString(), feature: "f", kind: "plan", id: null, by_role: "lead", by_agent: null, refs: [], supersedes: null, data: { version: 1, sha256: "s", path: "p", tasks: [{ id: "T1", title: "a", dependsOn: [], verifies: [], touchSet: ["a.ts"], verify: "true" }] } }]);
     expect(touchRefusal(st, "T1", ["lib/x.ts"], [{ slug: "other", touchSet: ["lib/"] }])).toMatch(/feature other/);
     expect(touchRefusal(st, "T1", ["lib/x.ts"], [])).toBeNull();
+  });
+});
+
+describe("slp_plan patch (rev 5.35 Part 2)", () => {
+  it("builds the next version from the latest one and sends the Supervisor the changes", async () => {
+    const r = await withLeadAndPlan();
+    const res = await r.call(r.lead, "slp_plan", { base: 1, changes: "T2 verify tightened", tasks: [{ ...PLAN_TASKS[1], verify: "test -f src.ts" }], sections: [{ heading: "## Notes", markdown: "## Notes\nT2 checks src.ts\n" }] });
+    expect(res.isError).toBeFalsy();
+    const st = deriveFeature("cache", r.events());
+    expect(st.plan!.version).toBe(2);
+    expect(st.tasks.get("T2")!.verify).toBe("test -f src.ts");
+    expect(st.tasks.get("T1")!.touchSet).toEqual(["src.ts"]);
+    const file = readFileSync(st.plan!.path, "utf8");
+    expect(file).toContain("# Plan\n## Notes\nT2 checks src.ts");
+    expect(file.match(/## Tasks the plugin runs/g)).toHaveLength(1);
+    expect(r.events().filter((e) => e.kind === "plan").at(-1)!.data.changes).toBe("T2 verify tightened");
+    await r.ctx.router.flush();
+    expect(r.paseo.sent.some((s) => s.agentId === "sup-1" && s.text.includes("Changes: T2 verify tightened"))).toBe(true);
+  });
+  it("refuses a stale base and a patch without changes", async () => {
+    const r = await withLeadAndPlan();
+    expect((await r.call(r.lead, "slp_plan", { base: 0, changes: "x", tasks: [] })).text).toMatch(/base 0 is not the latest plan \(v1\)/);
+    expect((await r.call(r.lead, "slp_plan", { base: 1, tasks: [] })).isError).toBe(true);
+    expect((await r.call(r.lead, "slp_plan", { tasks: PLAN_TASKS })).isError).toBe(true);
+  });
+  it("carries a ruling's touch paths into the patch and warns when a full plan drops them", async () => {
+    const r = await withLeadAndPlan();
+    await r.call(r.lead, "slp_rule", { decision: "d", reason: "r", cost_if_wrong: "c", touch: [{ task: "T1", add: ["t.ts"] }] });
+    await r.call(r.lead, "slp_plan", { base: 1, changes: "notes", sections: [{ heading: "## N", markdown: "## N\nx\n" }] });
+    expect(deriveFeature("cache", r.events()).tasks.get("T1")!.touchSet).toContain("t.ts");
+    await r.call(r.lead, "slp_rule", { decision: "d", reason: "r", cost_if_wrong: "c", touch: [{ task: "T1", add: ["u.ts"] }] });
+    const full = await r.call(r.lead, "slp_plan", { markdown: "# Plan", tasks: PLAN_TASKS });
+    expect(full.text).toMatch(/touch_dropped: T1 no longer has u\.ts \(added by a ruling\)/);
   });
 });

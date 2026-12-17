@@ -1622,3 +1622,16 @@ describe("slp_plan patch (rev 5.35 Part 2)", () => {
     expect(full.text).toMatch(/touch_dropped: T1 no longer has u\.ts \(added by a ruling\)/);
   });
 });
+
+describe("slp_approve_plan note (rev 5.35 Part 3)", () => {
+  it("sends the Supervisor's approval note in the approval message", async () => {
+    const r = await withLeadAndPlan();
+    await r.call(r.lead, "slp_plan", { base: 1, changes: "notes", sections: [{ heading: "## N", markdown: "## N\nx\n" }] });
+    const sha = deriveFeature("cache", r.events()).plan!.sha256;
+    expect((await r.call(r.sup, "slp_approve_plan", { feature: "cache", sha256: sha, note: "Start T1 and watch D3." })).isError).toBeFalsy();
+    await r.ctx.router.flush();
+    const msgs = r.paseo.sent.filter((s) => s.agentId === r.lead.agentId && s.text.includes("Plan v2 approved"));
+    expect(msgs).toHaveLength(1);
+    expect(msgs[0]!.text).toContain("Plan v2 approved. Start T1 and watch D3.");
+  });
+});

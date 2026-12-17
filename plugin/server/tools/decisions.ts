@@ -601,9 +601,9 @@ export function decisionTools(ctx: Ctx): ToolDef[] {
       },
     }),
     defineTool({
-      name: "slp_approve_plan", description: "Approve the latest plan of your feature by its sha256. The plugin then queues your feature for the shared contracts it touches.",
+      name: "slp_approve_plan", description: "Approve the latest plan of your feature by its sha256. The plugin then queues your feature for the shared contracts it touches. note (rev 5.35): what you tell the Lead with the approval; it goes in the same message.",
       roles: ["supervisor"],
-      input: z.object({ feature: SLUG.optional(), sha256: z.string() }),
+      input: z.object({ feature: SLUG.optional(), sha256: z.string(), note: z.string().min(1).optional() }),
       run(who, a) {
         const feature = requireFeature(who, a.feature);
         const st = deriveFeature(feature, ctx.stores.feature(who.project, feature).all());
@@ -614,7 +614,7 @@ export function decisionTools(ctx: Ctx): ToolDef[] {
         if (errors.length) throw new ToolError(`plan no longer passes checks:\n${errors.map((i) => `- ${i.message}`).join("\n")}`);
         appendAs(ctx, who, feature, { kind: "plan_approved", data: { sha256: a.sha256 } });
         claimContracts(ctx, who.project, feature, contractsOf(tasks));
-        routeFrom(ctx, who, leadAddress(who.project, feature), `Plan v${st.plan.version} approved. Start with the first task.`);
+        routeFrom(ctx, who, leadAddress(who.project, feature), `Plan v${st.plan.version} approved. ${a.note ?? "Start with the first task."}`);
         return `Approved plan v${st.plan.version}.`;
       },
     }),

@@ -597,6 +597,81 @@ async function shipRepos(ctx: Ctx, who: Identity, feature: string, a: { quote: s
   return `Shipped ${feature}:\n${items.map((i) => `- ${i.repo}: ${!i.changed ? "no changes, nothing pushed" : prs[i.repo] ? prs[i.repo] : i.push ? `pushed ${i.branch} @ ${i.head.slice(0, 7)}${declined.has(i.repo) ? `; no PR, as the human decided (${prErrors[i.repo]}): the human opens it by hand` : prErrors[i.repo] ? `; no PR (${prErrors[i.repo]}): the human opens it by hand` : ""}` : `${i.branch} @ ${i.head.slice(0, 7)} stays in ${i.path} (local mode): after the human's approval the Supervisor merges it into the base there`}`).join("\n")}`;
 }
 
+/** A reviewer for a task's latest commit (rev 5.35: out of slp_spawn so the autopilot spawns it the same way). Throws ToolError as the tool did. */
+export async function spawnTaskReview(ctx: Ctx, lead: Identity, feature: string, taskId: string, note: string): Promise<string> {
+  const st = stateOf(ctx, lead.project, feature);
+  const task = st.tasks.get(taskId);
+  if (!task) throw new ToolError(`unknown task ${taskId}`);
+  const repoName = taskRepo(task, lead.project);
+  const rj = repoName === lead.project ? undefined : st.repos.get(repoName);
+  if (repoName !== lead.project && !rj) throw new ToolError(`${task.id} works in ${repoName}, which has not joined ${feature}`);
+  if (!task.lastCommit || !task.branch) throw new ToolError(`${task.id} has no commit to review`);
+  if (ctx.config.flags.evidenceCheck && !task.evidenceOk) throw new ToolError(`${task.id} has no green evidence on ${task.lastCommit.slice(0, 7)}`);
+  const branch = `slp/${feature}/review-${task.id}-${task.lastCommit.slice(0, 7)}-${randomUUID().slice(0, 8)}`;
+  // Rev 5.19: review.task sets a lighter model or thinking for a task's reviewer; the final review keeps the profile's.
+  const light = ctx.config.review.task;
+  const { agentId } = await createAgent(ctx, "peer-review", { project: lead.project, feature, task: task.id, placement: { kind: "worktree", branch, base: task.lastCommit }, reviewCommit: task.lastCommit, parent: lead.agentId, title: `[Review ${task.id}] ${feature}`, prompt: reviewBrief(feature, task, task.lastCommit, note, earlierReviews(ctx.stores.feature(lead.project, feature).all(), task.id, task.lastCommit), settledForBrief(ctx.stores.feature(lead.project, feature).all(), task.id), agreedFixesForBrief(ctx.stores.feature(lead.project, feature).all(), task.id), task.mergeCommit, prereviewsFor(ctx.stores.feature(lead.project, feature).all(), task.id)), setup: setupFor(st, lead.project, repoName), repo: rj ? repoName : null, env: { SLP_SLOT: String(task.slot ?? 0) }, ...(light.model ? { model: light.model } : {}), ...(light.thinkingOptionId ? { thinking: light.thinkingOptionId } : {}) });
+  return `Reviewer ${agentId} started on ${task.lastCommit.slice(0, 7)}.`;
+}
+
+/** Accept a task and merge it, or queue it behind a merge check (rev 5.35: out of slp_accept so the autopilot accepts the same way). Throws ToolError as the tool did. */
+export async function acceptTask(ctx: Ctx, lead: Identity, taskId: string): Promise<string> {
+  const st = stateOf(ctx, lead.project, lead.feature!);
+  const t = st.tasks.get(taskId);
+  if (!t || !t.lastCommit || !t.branch) throw new ToolError(`${taskId} has no commit`);
+  // First: while its checks run, the queue step moves lastCommit (evidence and review reset) and leaves build files; none of that is the Lead's concern.
+  const inQueue = `${t.id} is already in the merge queue; you will be told when it is merged or goes back to its Peer.`;
+  if (t.queued) return inQueue;
+  if (st.halted) throw new ToolError(`${lead.feature} is halted: the human changed the goal`);
+  if (!st.plan?.approved) throw new ToolError(`plan v${st.plan?.version ?? "?"} is waiting for approval; accept after it is approved`);
+  const held = specBlocker(st);
+  if (held) throw new ToolError(held);
+  if (t.status === "accepted") return `${t.id} is accepted; nothing to accept.`;
+  if (t.status !== "reported") throw new ToolError(`${taskId} is ${t.status}; only a reported task can be accepted`);
+  if (ctx.config.flags.evidenceCheck && !t.evidenceOk) throw new ToolError(`${taskId} has no green evidence on ${t.lastCommit.slice(0, 7)}`);
+  if (t.reviewFails.length) throw new ToolError(`${taskId} has no clean review on ${t.lastCommit.slice(0, 7)}: ${t.reviewFails.map((f) => `reviewer ${f.agentId} still has a failing review (${f.blocking} blocking)`).join("; ")}. A later pass by another reviewer does not cancel it. Have the Peer fix it and review again, have that reviewer review again, or, if you overrule it, record slp_rule with dismiss_review: ["${taskId}"] and your reason (it shows in the ship package).`);
+  if (!t.reviewOk) throw new ToolError(`${taskId} has no clean review on ${t.lastCommit.slice(0, 7)}; spawn a peer-review first (a review counts once the reviewer's turn has ended)`);
+  // Rev 5.23: findings outside the spec do not fail a review, but the Lead and the Supervisor settle them before the merge.
+  const events = ctx.stores.feature(lead.project, lead.feature!).all();
+  const outside = outsideSpecBlocker(events, t.id, countedTaskReviews(events, t.id, t.lastCommit), t.lastCommit);
+  if (outside) throw new ToolError(outside);
+  if ([...st.challenges.values()].some((c) => c.open && c.target === taskId)) throw new ToolError(`${taskId} has an open challenge`);
+  if (t.worktree && existsSync(t.worktree)) {
+    const hookDir = hooksDir(t.worktree);
+    const pending = changedFiles(t.worktree).filter((f) => !isSensitivePath(f) && !isProtectedPath(f, hookDir));
+    if (pending.length) throw new ToolError(`${taskId} has uncommitted changes (${pending.slice(0, 5).join(", ")}); accepting would archive them. Wait until the plugin commits the Peer's latest report, or ask the Peer to slp_report.`);
+  }
+  // Rev 5.21 (spec §6.9): a task of an extra repo merges into the Lead's feat/<slug> worktree there.
+  const rj = t.repo && t.repo !== lead.project ? st.repos.get(t.repo) : undefined;
+  if (t.repo && t.repo !== lead.project && !rj) throw new ToolError(`${taskId} works in ${t.repo}, which has not joined ${lead.feature}`);
+  const target = rj ? rj.worktree : lead.worktree!;
+  const feature = lead.feature!;
+  // A merge check holds the feature lock for minutes: do not make the Lead's tool call wait for it. The running loop picks the task up (or the tick does).
+  if (queueRunning(lead.project, feature)) {
+    appendAs(ctx, lead, feature, { kind: "merge_queued", data: { task: t.id, commit: t.lastCommit, featHead: headOf(target) } });
+    return `${t.id} joined the merge queue behind a running merge check; you will be told when it is merged or goes back to its Peer. Go on with other work.`;
+  }
+  // Rev 5.27 (spec Part 3): under the feature lock, so two accepts in one turn cannot both take the fast path.
+  return withFeatureLock(lead.project, feature, async () => {
+    const now = stateOf(ctx, lead.project, feature).tasks.get(t.id)!;
+    if (now.queued) return inQueue;
+    if (now.status !== "reported") return `${t.id} is ${now.status}; nothing to accept.`;
+    // The gates above checked t.lastCommit; a commit recorded while this call waited for the lock was not checked (final review C1).
+    if (now.lastCommit !== t.lastCommit) return `${t.id} changed while you accepted it; accept it again.`;
+    if (needsMergeCheck(target, now)) {
+      const branch = git(target, ["branch", "--show-current"]).stdout.trim();
+      const sibs = siblingsMergedSince(target, lead.project, ctx.stores.feature(lead.project, feature).all(), stateOf(ctx, lead.project, feature), now);
+      appendAs(ctx, lead, feature, { kind: "merge_queued", data: { task: t.id, commit: now.lastCommit, featHead: headOf(target) } });
+      void Promise.resolve().then(() => runMergeQueue(ctx, lead.project, feature)).catch((e) => ctx.log("merge queue failed", e));
+      const why = now.mergePending ? "its last merge check failed" : sibs.length ? `merged since it started: ${sibs.map((s) => s.id).join(", ")}` : "the feature branch moved since it started";
+      return `${t.id} is behind ${branch} (${why}). The plugin merges ${branch} into its worktree and runs its verify and the merged tasks' verifies there; you will be told when it is merged or goes back to its Peer. Go on with other work.`;
+    }
+    const merged = await mergeAccepted(ctx, lead.project, feature, now, target, lead);
+    if (!merged.ok) throw new ToolError(`merge conflict in: ${merged.conflicts.join(", ")}. Plan a resolve task (slp_spawn with merge_base for conflicts with the base branch).`);
+    return `${t.id} accepted and merged (${merged.hash.slice(0, 7)}).`;
+  });
+}
+
 export function workTools(ctx: Ctx): ToolDef[] {
   return [
     defineTool({
@@ -726,13 +801,7 @@ export function workTools(ctx: Ctx): ToolDef[] {
           }
           return `Peer-impl ${agentId} started on ${task.id} in ${ident.worktree}.`;
         }
-        if (!task.lastCommit || !task.branch) throw new ToolError(`${task.id} has no commit to review`);
-        if (ctx.config.flags.evidenceCheck && !task.evidenceOk) throw new ToolError(`${task.id} has no green evidence on ${task.lastCommit.slice(0, 7)}`);
-        const branch = `slp/${feature}/review-${task.id}-${task.lastCommit.slice(0, 7)}-${randomUUID().slice(0, 8)}`;
-        // Rev 5.19: review.task sets a lighter model or thinking for a task's reviewer; the final review keeps the profile's.
-        const light = ctx.config.review.task;
-        const { agentId } = await createAgent(ctx, "peer-review", { project: who.project, feature, task: task.id, placement: { kind: "worktree", branch, base: task.lastCommit }, reviewCommit: task.lastCommit, parent: who.agentId, title: `[Review ${task.id}] ${feature}`, prompt: reviewBrief(feature, task, task.lastCommit, a.prompt, earlierReviews(ctx.stores.feature(who.project, feature).all(), task.id, task.lastCommit), settledForBrief(ctx.stores.feature(who.project, feature).all(), task.id), agreedFixesForBrief(ctx.stores.feature(who.project, feature).all(), task.id), task.mergeCommit, prereviewsFor(ctx.stores.feature(who.project, feature).all(), task.id)), setup: setupFor(st, who.project, repoName), repo: rj ? repoName : null, env: { SLP_SLOT: String(task.slot ?? 0) }, ...(light.model ? { model: light.model } : {}), ...(light.thinkingOptionId ? { thinking: light.thinkingOptionId } : {}) });
-        return `Reviewer ${agentId} started on ${task.lastCommit.slice(0, 7)}.`;
+        return spawnTaskReview(ctx, who, feature, task.id, a.prompt);
       }),
     }),
     defineTool({
@@ -810,62 +879,7 @@ export function workTools(ctx: Ctx): ToolDef[] {
       name: "slp_accept", description: "Accept a task: requires green evidence and a clean review on its latest commit. The plugin merges it into the feature branch.",
       roles: ["lead"],
       input: z.object({ task: z.string() }),
-      async run(who, a) {
-        const st = stateOf(ctx, who.project, who.feature!);
-        const t = st.tasks.get(a.task);
-        if (!t || !t.lastCommit || !t.branch) throw new ToolError(`${a.task} has no commit`);
-        // First: while its checks run, the queue step moves lastCommit (evidence and review reset) and leaves build files; none of that is the Lead's concern.
-        const inQueue = `${t.id} is already in the merge queue; you will be told when it is merged or goes back to its Peer.`;
-        if (t.queued) return inQueue;
-        if (st.halted) throw new ToolError(`${who.feature} is halted: the human changed the goal`);
-        if (!st.plan?.approved) throw new ToolError(`plan v${st.plan?.version ?? "?"} is waiting for approval; accept after it is approved`);
-        const held = specBlocker(st);
-        if (held) throw new ToolError(held);
-        if (t.status === "accepted") return `${t.id} is accepted; nothing to accept.`;
-        if (t.status !== "reported") throw new ToolError(`${a.task} is ${t.status}; only a reported task can be accepted`);
-        if (ctx.config.flags.evidenceCheck && !t.evidenceOk) throw new ToolError(`${a.task} has no green evidence on ${t.lastCommit.slice(0, 7)}`);
-        if (t.reviewFails.length) throw new ToolError(`${a.task} has no clean review on ${t.lastCommit.slice(0, 7)}: ${t.reviewFails.map((f) => `reviewer ${f.agentId} still has a failing review (${f.blocking} blocking)`).join("; ")}. A later pass by another reviewer does not cancel it. Have the Peer fix it and review again, have that reviewer review again, or, if you overrule it, record slp_rule with dismiss_review: ["${a.task}"] and your reason (it shows in the ship package).`);
-        if (!t.reviewOk) throw new ToolError(`${a.task} has no clean review on ${t.lastCommit.slice(0, 7)}; spawn a peer-review first (a review counts once the reviewer's turn has ended)`);
-        // Rev 5.23: findings outside the spec do not fail a review, but the Lead and the Supervisor settle them before the merge.
-        const events = ctx.stores.feature(who.project, who.feature!).all();
-        const outside = outsideSpecBlocker(events, t.id, countedTaskReviews(events, t.id, t.lastCommit), t.lastCommit);
-        if (outside) throw new ToolError(outside);
-        if ([...st.challenges.values()].some((c) => c.open && c.target === a.task)) throw new ToolError(`${a.task} has an open challenge`);
-        if (t.worktree && existsSync(t.worktree)) {
-          const hookDir = hooksDir(t.worktree);
-          const pending = changedFiles(t.worktree).filter((f) => !isSensitivePath(f) && !isProtectedPath(f, hookDir));
-          if (pending.length) throw new ToolError(`${a.task} has uncommitted changes (${pending.slice(0, 5).join(", ")}); accepting would archive them. Wait until the plugin commits the Peer's latest report, or ask the Peer to slp_report.`);
-        }
-        // Rev 5.21 (spec §6.9): a task of an extra repo merges into the Lead's feat/<slug> worktree there.
-        const rj = t.repo && t.repo !== who.project ? st.repos.get(t.repo) : undefined;
-        if (t.repo && t.repo !== who.project && !rj) throw new ToolError(`${a.task} works in ${t.repo}, which has not joined ${who.feature}`);
-        const target = rj ? rj.worktree : who.worktree!;
-        const feature = who.feature!;
-        // A merge check holds the feature lock for minutes: do not make the Lead's tool call wait for it. The running loop picks the task up (or the tick does).
-        if (queueRunning(who.project, feature)) {
-          appendAs(ctx, who, feature, { kind: "merge_queued", data: { task: t.id, commit: t.lastCommit, featHead: headOf(target) } });
-          return `${t.id} joined the merge queue behind a running merge check; you will be told when it is merged or goes back to its Peer. Go on with other work.`;
-        }
-        // Rev 5.27 (spec Part 3): under the feature lock, so two accepts in one turn cannot both take the fast path.
-        return withFeatureLock(who.project, feature, async () => {
-          const now = stateOf(ctx, who.project, feature).tasks.get(t.id)!;
-          if (now.queued) return inQueue;
-          if (now.status !== "reported") return `${t.id} is ${now.status}; nothing to accept.`;
-          // The gates above checked t.lastCommit; a commit recorded while this call waited for the lock was not checked (final review C1).
-          if (now.lastCommit !== t.lastCommit) return `${t.id} changed while you accepted it; accept it again.`;
-          if (needsMergeCheck(target, now)) {
-            const branch = git(target, ["branch", "--show-current"]).stdout.trim();
-            const sibs = siblingsMergedSince(target, who.project, ctx.stores.feature(who.project, feature).all(), stateOf(ctx, who.project, feature), now);
-            appendAs(ctx, who, feature, { kind: "merge_queued", data: { task: t.id, commit: now.lastCommit, featHead: headOf(target) } });
-            void Promise.resolve().then(() => runMergeQueue(ctx, who.project, feature)).catch((e) => ctx.log("merge queue failed", e));
-            const why = now.mergePending ? "its last merge check failed" : sibs.length ? `merged since it started: ${sibs.map((s) => s.id).join(", ")}` : "the feature branch moved since it started";
-            return `${t.id} is behind ${branch} (${why}). The plugin merges ${branch} into its worktree and runs its verify and the merged tasks' verifies there; you will be told when it is merged or goes back to its Peer. Go on with other work.`;
-          }
-          const merged = await mergeAccepted(ctx, who.project, feature, now, target, who);
-          if (!merged.ok) throw new ToolError(`merge conflict in: ${merged.conflicts.join(", ")}. Plan a resolve task (slp_spawn with merge_base for conflicts with the base branch).`);
-          return `${t.id} accepted and merged (${merged.hash.slice(0, 7)}).`;
-        });
-      },
+      async run(who, a) { return acceptTask(ctx, who, a.task); },
     }),
     defineTool({
       name: "slp_release", description: "Return a task without accepting it (stops its Peers).",

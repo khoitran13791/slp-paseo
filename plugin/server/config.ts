@@ -31,6 +31,8 @@ export const SlpConfigSchema = z.object({
     // Rev 5.27: Peer-impls running at once in one feature; 1 restores the one-at-a-time rule.
     peersPerFeature: z.number().int().positive().default(2),
     qaRounds: z.number().int().positive().default(2),
+    // Rev 5.36: the largest spec, in bytes, per brief track. Specs of real runs: 25–83 KB; a 3-task feature had 32 KB.
+    specBytes: z.object({ small: z.number().int().positive().default(12000), normal: z.number().int().positive().default(50000) }).prefault({}),
     // Askii check 2026-12-05: slp_ship_package waits this long for the full suites, then answers "still running" (a tool call ends after about 60 s).
     shipWaitSeconds: z.number().positive().default(40),
   }).prefault({}),

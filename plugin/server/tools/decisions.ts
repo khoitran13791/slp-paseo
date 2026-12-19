@@ -248,6 +248,9 @@ function resolveSpecLevel(ctx: Ctx, who: Identity, feature: string, events: read
   return `${ids} ${a.outcome}.${note}${a.outcome === "accepted" ? ` When the Lead's next spec version only carries your amendments, approve it with slp_approve_spec {version, changes, amendments: [${same.map((x) => `"${x.id}"`).join(", ")}]}.` : ""}${asked ? ` ${asked} stays open: it is your question to the human, and only their answer closes it.` : ""} The ship package lists this under "Decided without you".`;
 }
 
+/** Rev 5.36: the most tasks a small-track plan may have. */
+export const SMALL_MAX_TASKS = 3;
+
 export function decisionTools(ctx: Ctx): ToolDef[] {
   const markCall = (who: Identity) => { if (who.agentId) ctx.toolCalls.set(who.agentId, Date.now()); };
   return [
@@ -281,7 +284,9 @@ export function decisionTools(ctx: Ctx): ToolDef[] {
         request: z.string().min(1).optional(), goal: z.string().min(1).optional(), survey_skipped: z.string().min(1).optional(),
         chosen: z.object({ survey: z.number().int().positive(), option: z.string().min(1) }).optional(),
         design: z.object({ round: z.number().int().positive(), direction: z.number().int().positive() }).optional(), design_skipped: z.string().min(1).optional(),
-        repos: z.array(z.string().min(1)).default([]) }),
+        repos: z.array(z.string().min(1)).default([]),
+        // Rev 5.36: "small" for a small, local request: no survey, no final review, 3 tasks and limits.specBytes.small at most. Kept until a brief names another.
+        track: z.enum(["small", "normal"]).optional() }),
       async run(who, a) {
         await syncHumanMessages(ctx, who); // a reply the human already sent belongs before this version
         if (who.feature && a.feature && a.feature !== who.feature) throw new ToolError(`you belong to feature ${who.feature}; another idea needs its own Supervisor`);
@@ -307,7 +312,7 @@ export function decisionTools(ctx: Ctx): ToolDef[] {
         const ids = addPremises(ctx, who, feature, fresh, undefined, "brief");
         const listed = [...kept, ...ids];
         const dropped = known.filter((p) => p.status === "proposed" && p.fromBrief && !listed.includes(p.id)).map((p) => p.id);
-        appendAs(ctx, who, feature, { kind: "brief", data: { ...doc, title: a.title, premises: listed, ...(a.request ? { request: a.request } : {}), ...(a.goal ? { goal: a.goal } : {}), ...(skipped ? { survey_skipped: skipped } : {}), ...(a.chosen ? { chosen: a.chosen } : {}), ...(a.design ? { design: a.design } : {}), ...(designSkip ? { design_skipped: designSkip } : {}), ...(checked.length ? { repos: [...new Set(checked.map((c) => c.name).filter((n) => n !== who.project))] } : {}) } });
+        appendAs(ctx, who, feature, { kind: "brief", data: { ...doc, title: a.title, premises: listed, ...(a.request ? { request: a.request } : {}), ...(a.goal ? { goal: a.goal } : {}), ...(skipped ? { survey_skipped: skipped } : {}), ...(a.chosen ? { chosen: a.chosen } : {}), ...(a.design ? { design: a.design } : {}), ...(designSkip ? { design_skipped: designSkip } : {}), ...(a.track ? { track: a.track } : {}), ...(checked.length ? { repos: [...new Set(checked.map((c) => c.name).filter((n) => n !== who.project))] } : {}) } });
         const joined = checked.map((c) => joinRepo(ctx, who.project, feature, c.input).join).filter((j): j is NonNullable<typeof j> => j !== null);
         const repoLine = joined.length ? ` Repos: ${[...new Map(joined.map((j) => [j.repo, j])).values()].map((j) => `${j.repo} → ${j.worktree}`).join("; ")}.` : "";
         const after = deriveFeature(feature, ctx.stores.feature(who.project, feature).all());
@@ -404,6 +409,9 @@ export function decisionTools(ctx: Ctx): ToolDef[] {
         const before = deriveFeature(feature, ctx.stores.feature(who.project, feature).all());
         if (before.halted) throw new ToolError(haltedMessage(feature));
         const last = before.approvedSpec; // rev 5.24: a version after an approved one may be the Supervisor's to approve
+        // Rev 5.36: specs grew to 83 KB (p7) and turned every detail into a line a reviewer could block on.
+        const bytes = Buffer.byteLength(a.markdown, "utf8"); const budget = ctx.config.limits.specBytes[before.track];
+        if (bytes > budget) throw new ToolError(`the spec is ${bytes} bytes; the ${before.track} track allows ${budget} (limits.specBytes, rev 5.36). A spec holds the current contract only: what the user gets, the contracts, Examples, Verify and decisions in force. Cut history, rationale, superseded text and repeats (the events keep them)${before.track === "small" ? ', or ask the Supervisor to move the feature to the normal track (slp_brief track: "normal")' : ""}.`);
         if (!/^##\s+Decisions added by the Lead\b/m.test(a.markdown)) throw new ToolError('the spec needs a "## Decisions added by the Lead" section listing every decision that is not in the brainstorm record (write "None." if there are none)');
         // Rev 5.21 (spec §6.9): check the extra repos before anything is written.
         const regs = a.repos.map((r) => checkRepo(ctx, who.project, feature, r.repo));
@@ -570,6 +578,8 @@ export function decisionTools(ctx: Ctx): ToolDef[] {
         // Tasks accepted under an unchanged definition: they do not count against the size estimate (rev 5.18) nor as running "before" a visible task (rev 5.25).
         const done = new Set(tasks.filter((t) => { const old = st.tasks.get(t.id); return old?.status === "accepted" && JSON.stringify(taskDef(old)) === JSON.stringify(taskDef(t)); }).map((t) => t.id));
         const issues = checkPlan(qualified(tasks, who.project), { premises: st.premises, accepted: done, others: otherFeatures(ctx, who.project, feature), repos: { home: who.project, allowed: st.approvedRepos ?? [] }, modelsAllowed: ctx.config.models.allowed, heldBy: heldByOthers(ctx, who.project, feature), feature, waits: waitsOfOthers(ctx, who.project, feature), ...(pick ? { sizeEstimate: { tasks: pick.size.tasks, option: `v${st.chosen!.survey}/${pick.id}`, accepted: done } } : {}), ...(open.length ? { gaps: { survey: survey!.version, open, statuses } } : {}) });
+        // Rev 5.36: a small-track feature stays small; more work moves it to the normal track first.
+        if (st.track === "small" && tasks.length > SMALL_MAX_TASKS) issues.push({ severity: "error", code: "small_track_size", message: `a small-track feature has ${SMALL_MAX_TASKS} tasks at most (rev 5.36); this plan has ${tasks.length}. Cut the plan, or ask the Supervisor to move the feature to the normal track (slp_brief track: "normal")` } as (typeof issues)[number]);
         const errors = issues.filter((i) => i.severity === "error");
         issues.push(...lost);
         if (errors.length) throw new ToolError(`plan rejected:\n${errors.map((i) => `- ${i.code}: ${i.message}`).join("\n")}`);

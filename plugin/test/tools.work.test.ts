@@ -612,12 +612,12 @@ describe("report → review → accept", () => {
     expect(told).toContain("- [blocking C3 normal] src.ts:1 [high] old revision\n  rule: every save writes src.ts\n  repro: test -f src.ts\n  instances: src.ts:1");
     expect(told).not.toMatch(/failed \d reviews/);
   });
-  it("after the third failed review of a task, tells the Lead to review the approach, and refuses nothing (rev 5.28 Part 3)", async () => {
+  it("after the third failed review of a task, tells the Lead there is no fourth and refuses a fourth reviewer (rev 5.28 Part 3, rev 5.36)", async () => {
     const r = await withReviewer();
-    const failOnce = async () => {
+    const failOnce = async (issue = "[high] wrong") => {
       await r.call(r.lead, "slp_spawn", { role: "peer-review", task: "T1", prompt: "again" });
       const rev = r.ctx.identities.byAgent(r.paseo.created.at(-1)!.id)!;
-      await r.call(rev, "slp_review", { commit: r.commit, verdict: "fail", findings: [{ severity: "blocking", spec: "C1", file: "src.ts", issue: "[high] wrong", ...REAL }] });
+      expect((await r.call(rev, "slp_review", { commit: r.commit, verdict: "fail", findings: [{ severity: "blocking", spec: "C1", file: "src.ts", issue, ...REAL }] })).isError).toBeFalsy();
       await finalizeReview(r.ctx, rev);
     };
     await r.call(r.rev, "slp_review", { commit: r.commit, verdict: "fail", findings: [{ severity: "blocking", spec: "C1", file: "src.ts", issue: "[high] wrong", ...REAL }] });
@@ -625,11 +625,38 @@ describe("report → review → accept", () => {
     await failOnce();
     await r.ctx.router.flush();
     expect(r.paseo.sent.some((s) => /failed \d reviews/.test(s.text))).toBe(false);
-    await failOnce();
+    await failOnce("still open (0123456 src.ts:1) [high] wrong");
     await r.ctx.router.flush();
     const last = r.paseo.sent.filter((s) => s.agentId === r.lead.agentId && s.text.includes("Review of T1")).at(-1)!.text;
-    expect(last).toContain("T1 has failed 3 reviews. Before another fix, review the approach: give the Peer a mechanism (a new plan version), split the task, or record a ruling. Nothing is refused; another fix round is allowed too.");
+    expect(last).toContain('T1 has failed 3 reviews, the most a task gets (rev 5.36): there is no fourth review. Accept this commit with slp_rule dismiss_review: ["T1"], your reason and who fixes the open findings when, or take it to the Supervisor (split the task, drop it, change the spec).');
     expect(failedReviewCount(r.events(), "T1")).toBe(3);
+    // Rev 5.36: no fourth reviewer, from the Lead or the autopilot.
+    const fourth = await r.call(r.lead, "slp_spawn", { role: "peer-review", task: "T1", prompt: "four" });
+    expect(fourth).toMatchObject({ isError: true, text: expect.stringMatching(/T1 has failed 3 reviews, the most a task gets[\s\S]*dismiss_review/) });
+    expect((await r.call(r.lead, "slp_rule", { decision: "accept T1; the open finding goes to the backlog", reason: "three reviews", cost_if_wrong: "a bug ships", dismiss_review: ["T1"] })).isError).toBeFalsy();
+    expect((await r.call(r.lead, "slp_accept", { task: "T1" })).isError).toBeFalsy();
+  });
+  it("from a task's third review, blocks only still-open and critical findings (rev 5.36; p7 T10 failed 9 reviews, 13 of 15 blocking findings new)", async () => {
+    const r = await withReviewer();
+    const fail = { severity: "blocking", spec: "C1", file: "src.ts", issue: "[high] wrong", ...REAL };
+    await r.call(r.rev, "slp_review", { commit: r.commit, verdict: "fail", findings: [fail] });
+    await finalizeReview(r.ctx, r.rev);
+    await r.call(r.lead, "slp_spawn", { role: "peer-review", task: "T1", prompt: "two" });
+    const second = r.ctx.identities.byAgent(r.paseo.created.at(-1)!.id)!;
+    // The second review may still block on a new high finding.
+    expect((await r.call(second, "slp_review", { commit: r.commit, verdict: "fail", findings: [{ ...fail, issue: "[high] a new race" }] })).isError).toBeFalsy();
+    await finalizeReview(r.ctx, second);
+    await r.call(r.lead, "slp_spawn", { role: "peer-review", task: "T1", prompt: "three" });
+    const third = r.ctx.identities.byAgent(r.paseo.created.at(-1)!.id)!;
+    const refused = await r.call(third, "slp_review", { commit: r.commit, verdict: "fail", findings: [{ ...fail, issue: "[high] another new race" }] });
+    expect(refused).toMatchObject({ isError: true, text: expect.stringMatching(/review 3 of T1[\s\S]*finding 1 is new and not critical[\s\S]*"non_blocking"/) });
+    expect(r.events().filter((e) => e.kind === "review")).toHaveLength(2);
+    const ok = await r.call(third, "slp_review", { commit: r.commit, verdict: "fail", findings: [
+      { ...fail, issue: "still open (0123456 src.ts:1) [high] wrong" },
+      { ...fail, issue: "[critical] the save deletes the user's notes" },
+      { severity: "non_blocking", file: "src.ts", issue: "[high] another new race" },
+    ] });
+    expect(ok.isError).toBeFalsy();
   });
   async function withOutsideFinding() {
     const r = await withReviewer();
@@ -768,6 +795,14 @@ describe("report → review → accept", () => {
     const withExploit = await r.call(r.rev, "slp_review", { commit: r.commit, verdict: "fail", findings: [{ ...contrived, exploit: "any signed-in user posts a forged id and reads another user's notes" }] });
     expect(withExploit.isError).toBeFalsy();
   });
+  it("blocks on an uncommon trigger only with a loss (rev 5.36)", async () => {
+    const r = await withReviewer();
+    const uncommon = { severity: "blocking", spec: "C1", file: "src.ts", issue: "[high] a slow save overwrites a newer reload", ...REAL, trigger: "uncommon" };
+    expect((await r.call(r.rev, "slp_review", { commit: r.commit, verdict: "fail", findings: [uncommon] })).text).toMatch(/has trigger "uncommon" and no loss/);
+    expect(r.events().some((e) => e.kind === "review")).toBe(false);
+    const withLoss = await r.call(r.rev, "slp_review", { commit: r.commit, verdict: "fail", findings: [{ ...uncommon, loss: "the saved review row keeps the older labels; the newer ones are gone" }] });
+    expect(withLoss.isError).toBeFalsy();
+  });
   it("needs nothing new on outside_spec and non_blocking findings (rev 5.28)", async () => {
     const r = await withReviewer();
     const out = await r.call(r.rev, "slp_review", { commit: r.commit, verdict: "pass", findings: [{ severity: "outside_spec", file: "src.ts", issue: "[high] two tabs" }, { severity: "non_blocking", file: "src.ts", issue: "[low] name" }] });
@@ -846,6 +881,39 @@ describe("review models and the final review (rev 5.19)", () => {
     const again = r.paseo.created.at(-1)!;
     expect(again.prompt).toContain(`git diff ${head}..${next}`);
     expect(again.prompt).toMatch(/## Earlier final reviews[^\n]*\n- [0-9a-f]{7} src\.ts:3: T1 and T2 disagree on the key/);
+  });
+  it("a small-track feature goes to QA and ship with no final review (rev 5.36)", async () => {
+    const r = await withLeadAndPlan(undefined, undefined, FINAL_ON);
+    expect((await r.call(r.sup, "slp_brief", { title: "C", markdown: "# B", premises: [], track: "small" })).isError).toBeFalsy();
+    dropAll(r);
+    expect((await r.call(r.lead, "slp_spawn", { role: "peer-review", final: true, prompt: "x" })).text).toMatch(/small-track feature has no final review/);
+    expect((await r.call(r.sup, "slp_ship_package", { feature: "cache", summary: "s" })).isError).toBeFalsy();
+  });
+  it("allows two failed final reviews at most; the second blocks only still-open or critical findings (rev 5.36; p7 and 1b6 final reviews spawned 9 tasks)", async () => {
+    const r = await withLeadAndPlan(undefined, undefined, FINAL_ON);
+    dropAll(r);
+    const reviewer = async () => { await r.call(r.lead, "slp_spawn", { role: "peer-review", final: true, prompt: "x" }); return r.ctx.identities.byAgent(r.paseo.created.at(-1)!.id)!; };
+    const finding = (issue: string) => ({ severity: "blocking", spec: "C1", file: "src.ts", line: 3, issue, ...REAL });
+    const fix = () => sh(r.lead.worktree!, "git", ["-c", "core.hooksPath=/dev/null", "commit", "-q", "--allow-empty", "-m", "fix"]);
+    const first = await reviewer();
+    // The first final review may block on a new high finding.
+    expect((await r.call(first, "slp_review", { commit: headOf(r.lead.worktree!), verdict: "fail", findings: [finding("[high] T1 and T2 disagree on the key")] })).isError).toBeFalsy();
+    await finalizeReview(r.ctx, first);
+    fix();
+    const second = await reviewer();
+    const head = headOf(r.lead.worktree!);
+    expect(second.agentId).not.toBe(first.agentId);
+    expect(r.paseo.created.at(-1)!.prompt).toContain("Hard limit (final review 2, the last)");
+    expect(await r.call(second, "slp_review", { commit: head, verdict: "fail", findings: [finding("[high] a new problem")] })).toMatchObject({ isError: true, text: expect.stringMatching(/review 2 of final[\s\S]*finding 1 is new and not critical/) });
+    expect((await r.call(second, "slp_review", { commit: head, verdict: "fail", findings: [finding("still open (0123456 src.ts:3) [high] T1 and T2 disagree on the key"), { severity: "non_blocking", file: "src.ts", issue: "[high] a new problem" }] })).isError).toBeFalsy();
+    await finalizeReview(r.ctx, second);
+    await r.ctx.router.flush();
+    const told = r.paseo.sent.filter((s) => s.agentId === r.lead.agentId && s.text.includes("Final review")).at(-1)!.text;
+    expect(told).toContain("The final review has failed 2 times, the most a feature gets (rev 5.36): there is no third.");
+    expect(await r.call(r.lead, "slp_spawn", { role: "peer-review", final: true, prompt: "three" })).toMatchObject({ isError: true, text: expect.stringMatching(/The final review has failed 2 times, the most a feature gets/) });
+    // The human's call, recorded as a ruling, lets the feature go on to QA and ship.
+    expect((await r.call(r.lead, "slp_rule", { decision: "ship with the open finding", reason: "the human chose to ship", cost_if_wrong: "a stale key", dismiss_review: ["final"] })).isError).toBeFalsy();
+    expect((await r.call(r.sup, "slp_ship_package", { feature: "cache", summary: "s" })).isError).toBeFalsy();
   });
 });
 

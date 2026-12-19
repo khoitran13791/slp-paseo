@@ -6,6 +6,7 @@ import { taskRepo } from "./repos";
 import type { SlpEvent } from "./store/events";
 import { deriveFeature, type FeatureState } from "./store/derive";
 import { ToolError } from "./tools/define";
+import { finalReviewWanted } from "./finalReview";
 import { acceptTask, failedReviewCount, RETHINK_AFTER_FAILS, spawnTaskReview } from "./tools/work";
 
 /** Rev 5.35 (Part 1): the plugin takes the routine steps after a commit and a review; the Lead wakes for judgment only. */
@@ -105,7 +106,7 @@ export async function afterAccepted(ctx: Ctx, project: string, feature: string):
   if (tasks.length && tasks.every((t) => t.status === "accepted" || t.status === "dropped")) {
     if (events.some((e) => e.kind === "ops" && e.data.type === "ready_notified" && e.data.final === true && e.seq > since)) return;
     const items = events.filter((e) => e.kind === "ops" && e.data.type === "open_item").map((e) => { const f = e.data.finding as { file?: string; line?: number; issue?: string }; return `- ${String(e.data.task)}: ${f.file ?? ""}${f.line ? `:${f.line}` : ""} ${f.issue ?? ""}`; });
-    const next = ctx.config.flags.finalReview ? 'then spawn the final review (slp_spawn {role: "peer-review", final: true}).' : "then tell the Supervisor the feature is ready for QA.";
+    const next = finalReviewWanted(ctx.config.flags.finalReview, st) ? 'then spawn the final review (slp_spawn {role: "peer-review", final: true}).' : "then tell the Supervisor the feature is ready for QA.";
     notify(ctx, leadAddress(project, feature), `All tasks are accepted or dropped.${items.length ? `\nOpen items from reviews:\n${items.join("\n")}\nDecide them (a fix task in a plan patch, or slp_rule),` : ""} ${next}`);
     appendPlugin(ctx, project, feature, { kind: "ops", data: { type: "ready_notified", tasks: [], final: true, summary: "all tasks done; final step asked of the Lead" } });
     return;

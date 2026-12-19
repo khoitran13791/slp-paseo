@@ -82,6 +82,8 @@ export interface FeatureState {
   designChosen: { round: number; direction: number } | null;
   /** Rev 5.25: why the human skipped the design step (latest brief with design_skipped), like surveySkipped; null when not skipped. */
   designSkipped: string | null;
+  /** Rev 5.36: the brief's track (latest brief that names one); "small" skips the survey and the final review, caps the plan at 3 tasks and the spec at limits.specBytes.small. */
+  track: "small" | "normal";
 }
 
 const TASK_KINDS = new Set(["assign", "report", "commit", "evidence", "review", "release", "ops", "merge_queued", "merge_check"]);
@@ -151,7 +153,7 @@ export function chosenDirection(st: FeatureState): (DesignDirection & { round: n
 }
 
 export function deriveFeature(slug: string, events: readonly SlpEvent[]): FeatureState {
-  const st: FeatureState = { slug, brief: null, spec: null, plan: null, survey: null, surveys: new Map(), surveySkipped: null, chosen: null, planGaps: null, premises: new Map(), tasks: new Map(), challenges: new Map(), halted: false, waitingOnHuman: [], lastWatch: null, approvedVerify: null, approvedExamples: null, approvedSetup: null, baseBranch: null, baseWarning: null, pushedNotShipped: null, leadKickoff: null, repos: new Map(), repoVerify: new Map(), approvedRepos: null, approvedSpec: null, designs: new Map(), design: null, designChosen: null, designSkipped: null };
+  const st: FeatureState = { slug, brief: null, spec: null, plan: null, survey: null, surveys: new Map(), surveySkipped: null, track: "normal", chosen: null, planGaps: null, premises: new Map(), tasks: new Map(), challenges: new Map(), halted: false, waitingOnHuman: [], lastWatch: null, approvedVerify: null, approvedExamples: null, approvedSetup: null, baseBranch: null, baseWarning: null, pushedNotShipped: null, leadKickoff: null, repos: new Map(), repoVerify: new Map(), approvedRepos: null, approvedSpec: null, designs: new Map(), design: null, designChosen: null, designSkipped: null };
   let planTasks: PlanTask[] = [];
   const touchAdds = new Map<string, string[]>(); // rev 5.35 (Part 2): task → paths added by rulings since the latest plan event
   const specPremises = new Map<string, string[]>(); // spec sha256 → Lead premises that version relies on
@@ -196,6 +198,7 @@ export function deriveFeature(slug: string, events: readonly SlpEvent[]): Featur
           const pick = e.data.design as { round?: unknown; direction?: unknown } | undefined;
           if (pick && Number.isInteger(pick.round) && Number.isInteger(pick.direction)) st.designChosen = { round: Number(pick.round), direction: Number(pick.direction) };
           if (typeof e.data.design_skipped === "string") st.designSkipped = e.data.design_skipped;
+          if (e.data.track === "small" || e.data.track === "normal") st.track = e.data.track;
         }
         break;
       case "design": {
@@ -273,6 +276,7 @@ export function deriveFeature(slug: string, events: readonly SlpEvent[]): Featur
     }
   }
 
+  if (st.track === "small" && !st.survey && st.surveySkipped === null) st.surveySkipped = "small track"; // rev 5.36
   if (st.survey) st.surveySkipped = null; // skipped only while no survey exists (spec §5.3)
   // Rev 5.35 (Part 2): a ruling's touch paths belong to the plan version it was recorded on; the next plan event clears them.
   planTasks = planTasks.map((pt) => touchAdds.has(pt.id) ? { ...pt, touchSet: [...new Set([...pt.touchSet, ...touchAdds.get(pt.id)!])] } : pt);

@@ -39,6 +39,8 @@ export function renderDigest(st: FeatureState, ops: readonly SlpEvent[], now: Da
   // Rev 5.18 (spec §5.4): a rotated Supervisor reads the chosen version with slp_state {doc: "survey", version}.
   if (st.survey) lines.push(`Survey: v${st.survey.version} (latest)${st.chosen ? `, chosen v${st.chosen.survey}/${one(st.chosen.option)}` : ""}`);
   else if (st.surveySkipped !== null) lines.push("Survey: skipped");
+  // Rev 5.36: the short way for a small request.
+  if (st.track === "small") lines.push("Track: small (no survey, no final review, 3 tasks at most, spec within limits.specBytes.small)");
   // Rev 5.25: what a person sees of the change, where the design step stands, and the design folder (its work/ subfolder is the Lead's scratch space).
   const ui = uiOf(st);
   if (ui || st.design) {

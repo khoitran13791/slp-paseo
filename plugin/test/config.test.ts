@@ -39,7 +39,7 @@ describe("parseSlpConfig", () => {
     const c = parseSlpConfig({});
     expect(c.flags).toEqual({ ask: true, evidenceCheck: true, touchSetGuard: true, crossVendorReview: true, supervisorPlanApproval: true, autoResume: true, watch: true, qa: true, survey: true, finalReview: true, preReview: true, leadAutopilot: true });
     expect(c.review).toEqual({ task: { model: null, thinkingOptionId: null }, pre: { model: null, thinkingOptionId: null } });
-    expect(c.limits).toEqual({ resumeMaxAttempts: 6, challengeAnswerMinutes: 30, noReportNudges: 1, verifyTimeoutSeconds: 900, maxCommitFiles: 500, humanReminderMinutes: 30, maxWriters: 2, peersPerFeature: 2, qaRounds: 2, shipWaitSeconds: 40 });
+    expect(c.limits).toEqual({ resumeMaxAttempts: 6, challengeAnswerMinutes: 30, noReportNudges: 1, verifyTimeoutSeconds: 900, maxCommitFiles: 500, humanReminderMinutes: 30, maxWriters: 2, peersPerFeature: 2, qaRounds: 2, specBytes: { small: 12000, normal: 50000 }, shipWaitSeconds: 40 });
     expect(c.sandbox.runner).toEqual([]);
     expect("rotation" in c).toBe(false); // rev 5.31: no rotation by context size; the host compacts
     expect(c.vendor).toEqual({ supervisor: null, lead: null, "peer-impl": null, "peer-review": null, qa: null }); // rev 5.32: base providers

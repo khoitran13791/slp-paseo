@@ -6,6 +6,9 @@ import type { SlpEvent } from "./store/events";
 /** Rev 5.19 (spec §6.7): the task a final reviewer carries. Plan task ids are T#, so it never names a task of the plan. */
 export const FINAL = "final";
 
+/** Rev 5.36: the final review runs when the flag is on and the brief's track is not "small". */
+export const finalReviewWanted = (on: boolean, st: FeatureState): boolean => on && st.track !== "small";
+
 /** What must hold before the final review of the whole feature (and before QA, which adds its own checks). */
 export function finalReviewBlockers(st: FeatureState): string[] {
   const out: string[] = [];

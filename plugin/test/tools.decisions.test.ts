@@ -1657,3 +1657,39 @@ describe("slp_rule touch edge cases (rev 5.35 final review)", () => {
     expect(res.text).toMatch(/T1.*n\.ts/s);
   });
 });
+
+describe("small track and spec size (rev 5.36)", () => {
+  const base = { feature: "cache", title: "C", markdown: "# B", premises: [] };
+  const FOUR = ["T1", "T2", "T3", "T4"].map((id) => ({ id, title: id, dependsOn: [], verifies: [], touchSet: [`${id}.ts`], verify: "true" }));
+  it("records the track on the brief; a small track needs no survey", async () => {
+    const w = world();
+    await w.call(w.sup, "slp_brief", base);
+    expect(deriveFeature("cache", w.events()).track).toBe("normal");
+    expect((await w.call(w.sup, "slp_brief", { ...base, track: "small" })).isError).toBeFalsy();
+    const st = deriveFeature("cache", w.events());
+    expect(st.track).toBe("small");
+    expect(st.surveySkipped).toBe("small track");
+    // A later brief without track keeps it; another track replaces it.
+    await w.call(w.sup, "slp_brief", base);
+    expect(deriveFeature("cache", w.events()).track).toBe("small");
+    await w.call(w.sup, "slp_brief", { ...base, track: "normal" });
+    expect(deriveFeature("cache", w.events()).track).toBe("normal");
+  });
+  it("refuses a spec over the track's size budget (limits.specBytes)", async () => {
+    const w = world();
+    await w.call(w.sup, "slp_brief", { ...base, track: "small" });
+    const pad = (n: number) => `# Spec\n## Decisions added by the Lead\nNone.\n${"x".repeat(n)}\n`;
+    expect(await w.call(w.lead, "slp_spec", specArgs(pad(13000)))).toMatchObject({ isError: true, text: expect.stringMatching(/the spec is 1\d{4} bytes; the small track allows 12000 \(limits\.specBytes, rev 5\.36\)[\s\S]*current contract only/) });
+    expect(w.events().some((e) => e.kind === "spec")).toBe(false);
+    expect((await w.call(w.lead, "slp_spec", specArgs(pad(9000)))).isError).toBeFalsy();
+    await w.call(w.sup, "slp_brief", { ...base, track: "normal" });
+    expect((await w.call(w.lead, "slp_spec", specArgs(pad(13000)))).isError).toBeFalsy();
+    expect(await w.call(w.lead, "slp_spec", specArgs(pad(51000)))).toMatchObject({ isError: true, text: expect.stringMatching(/the normal track allows 50000/) });
+  });
+  it("refuses a small-track plan with more than three tasks", async () => {
+    const r = await withLeadAndPlan();
+    expect((await r.call(r.sup, "slp_brief", { title: "C", markdown: "# B", premises: [], track: "small" })).isError).toBeFalsy();
+    expect(await r.call(r.lead, "slp_plan", { markdown: "# Plan", tasks: FOUR })).toMatchObject({ isError: true, text: expect.stringMatching(/a small-track feature has 3 tasks at most \(rev 5\.36\)[\s\S]*track: "normal"/) });
+    expect((await r.call(r.lead, "slp_plan", { markdown: "# Plan", tasks: FOUR.slice(0, 3) })).isError).toBeFalsy();
+  });
+});

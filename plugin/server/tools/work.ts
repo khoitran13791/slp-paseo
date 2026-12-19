@@ -12,7 +12,7 @@ import type { Identity } from "../identity";
 import { stopProcessesIn } from "../reap";
 import type { ToolDef } from "../mcp/server";
 import { contractQueues, contractsOf, holderOf, isContract } from "../planCheck";
-import { FINAL, finalReviewBlockers, finalReviewMissing, renderFinalReview } from "../finalReview";
+import { FINAL, finalReviewBlockers, finalReviewMissing, finalReviewWanted, renderFinalReview } from "../finalReview";
 import { storeReproFiles } from "../repro";
 import { firstScreenNote, firstScreenTask, storeTaskPictures } from "../design";
 import { finalReviewBrief, leadKickoff, prereviewBrief, reviewBrief, surveyKickoff, taskBrief, type EarlierReview, type PreReview } from "../prompts";
@@ -137,13 +137,18 @@ export function pipelineDeps(ctx: Ctx, project: string, feature: string, slot: n
   const env = { SLP_SLOT: String(slot ?? 0) };
   return { store: ctx.stores.feature(project, feature), config: ctx.config, run: (runner, worktree, command, timeout) => ctx.run(runner, worktree, command, timeout, env), now: () => ctx.now() };
 }
-/** Rev 5.28 (Part 1, Part 2): what a blocking finding lacks besides spec, or null. A contrived trigger blocks only with an exploit. */
-export function blockingProblem(f: { trigger?: string; repro?: string; rule?: string; exploit?: string }): string | null {
+/** Rev 5.28 (Part 1, Part 2): what a blocking finding lacks besides spec, or null. A contrived trigger blocks only with an exploit.
+ *  Rev 5.36: an uncommon trigger blocks only with a loss: in grasp p7 and huskit 1b6, 57% and 75% of blocking findings were uncommon (slow network, second tab), and fixing one race made the next. */
+export function blockingProblem(f: { trigger?: string; repro?: string; rule?: string; exploit?: string; loss?: string }): string | null {
   const missing = [!f.trigger && "trigger", !f.repro && "repro", !f.rule && "rule"].filter((m): m is string => typeof m === "string");
   if (missing.length) return `lacks ${missing.join(", ")}`;
   if (f.trigger === "contrived" && !f.exploit) return 'has trigger "contrived" and no exploit';
+  if (f.trigger === "uncommon" && !f.loss) return 'has trigger "uncommon" and no loss';
   return null;
 }
+/** Rev 5.36: from a task's third review, a blocking finding must be still open or critical. p7 T10 failed 9 reviews and T7 8; 13 of T10's 15 blocking findings were new, most in the code the last fix added. */
+export const HARD_LIMIT_AFTER_FAILS = 2;
+export const stillOpenOrCritical = (issue: string): boolean => /^\s*still open\b/i.test(issue) || /^\s*\[critical\]/i.test(issue);
 /** Failed reviews of `task` on commits before `commit`, with their blocking findings, so a re-review checks them first. */
 export function earlierReviews(events: readonly SlpEvent[], task: string, commit: string): EarlierReview[] {
   return events.filter((e) => e.kind === "review").map((e) => e.data as { task?: string; commit?: string; verdict?: string; findings?: Array<{ severity?: string; file?: string; line?: number; issue?: string }> })
@@ -385,6 +390,11 @@ export async function retireTaskAgents(ctx: Ctx, project: string, feature: strin
 
 /** Rev 5.28 (Part 3): after this many counted failed reviews of a task, the Lead's notice asks it to review the approach. Not a cap. */
 export const RETHINK_AFTER_FAILS = 3;
+/** Rev 5.36: at most two failed final reviews per feature; only failed ones count, so a final review after a QA fix still runs. */
+export const FINAL_MAX_FAILS = 2;
+export const maxFinalText = (fails: number): string => `The final review has failed ${fails} times, the most a feature gets (rev 5.36): there is no third. Take it to the Supervisor: the human decides to ship with the open findings (slp_rule dismiss_review: ["final"] on the reviewed head, quoting them) or to stop. Do not commit more fixes first: a new head would need a new final review.`;
+/** Rev 5.36: what the Lead hears, and the refusal of a fourth reviewer, once a task has failed RETHINK_AFTER_FAILS reviews. */
+export const maxReviewsText = (task: string, fails: number): string => `${task} has failed ${fails} reviews, the most a task gets (rev 5.36): there is no fourth review. Accept this commit with slp_rule dismiss_review: ["${task}"], your reason and who fixes the open findings when, or take it to the Supervisor (split the task, drop it, change the spec).`;
 /** Failed reviews of a task the plugin counted (review_checked), on any commit. */
 export function failedReviewCount(events: readonly SlpEvent[], task: string): number {
   const checked = new Set(events.filter((e) => e.kind === "ops" && e.data.type === "review_checked" && e.data.task === task).map((e) => e.data.reviewSeq));
@@ -425,10 +435,13 @@ export async function finalizeReview(ctx: Ctx, rev: Identity): Promise<boolean> 
   const final = rev.task === FINAL;
   const clean = review.data.verdict === "pass" && blocking === 0;
   const settleFirst = outside ? `\nFindings outside the spec do not block. Decide each one (fix, later or drop) in one slp_rule with settle: {review: "${rev.task}", findings: [...]}; the Supervisor answers with slp_settle, and ${final ? "QA" : "slp_accept"} waits for it.` : "";
+  // Rev 5.36: counted after review_checked above, so this review is included.
+  const finalFails = final && !clean ? failedReviewCount(ctx.stores.feature(rev.project, rev.feature!).all(), FINAL) : 0;
   // Rev 5.19: a final review ends in a step of the Lead's that no task review has.
   const next = !final ? "" : clean
     ? `\n${outside ? "Once that is settled, tell" : "Tell"} the Supervisor the feature is ready for QA (slp_send to "supervisor").`
-    : "\nFix it with new tasks (a new plan version), accept them, then run the final review again; or overrule it with slp_rule dismiss_review: [\"final\"] and your reason (it shows in the ship package).";
+    : finalFails >= FINAL_MAX_FAILS ? `\n${maxFinalText(finalFails)}`
+    : "\nFix it with new tasks (a new plan version), accept them, then run the final review again; or overrule it with slp_rule dismiss_review: [\"final\"] and your reason (it shows in the ship package). Rev 5.36: the next final review is the last.";
   const label = (f: { severity: string; spec?: string; trigger?: string }) => (f.severity === "blocking" && f.spec ? `blocking ${f.spec}${f.trigger ? ` ${f.trigger}` : ""}` : f.severity);
   // Rev 5.28 (Part 2): the Lead passes these to the Peer as they are, so the fix covers the rule and not only the case.
   const detail = (f: (typeof findings)[number]) => f.severity !== "blocking" ? "" : [
@@ -438,7 +451,8 @@ export async function finalizeReview(ctx: Ctx, rev: Identity): Promise<boolean> 
   ].join("");
   const fails = !final && !clean ? failedReviewCount(ctx.stores.feature(rev.project, rev.feature!).all(), rev.task!) : 0;
   // Rev 5.28 (Part 3): the Claude Code team's rethink-after-three; 1b4 T3's answer was the repo's own pattern, found at its fourth review.
-  const rethink = fails >= RETHINK_AFTER_FAILS ? `\n${rev.task} has failed ${fails} reviews. Before another fix, review the approach: give the Peer a mechanism (a new plan version), split the task, or record a ruling. Nothing is refused; another fix round is allowed too.` : "";
+  // Rev 5.36: three reviews is the most a task gets (the human, 2026-12-19, after p7 T10 failed 9 and T7 8).
+  const rethink = fails >= RETHINK_AFTER_FAILS ? `\n${maxReviewsText(rev.task!, fails)}` : "";
   const text = `${final ? "Final review" : `Review of ${rev.task}`} @${String(review.data.commit).slice(0, 7)}: ${String(review.data.verdict)}, ${blocking} blocking, ${outside} outside the spec, ${findings.length - blocking - outside} non-blocking.\n${findings.map((f) => `- [${label(f)}] ${f.file}${f.line ? `:${f.line}` : ""} ${f.issue}${f.command ? ` (ran: ${f.command})` : ""}${detail(f)}`).join("\n")}${settleFirst}${next}${rethink}`;
   // Rev 5.35 (Part 1): a clean pass is accepted and an early fail goes to the Peer without waking the Lead.
   if (!final && autopilotOn(ctx) && await routeReview(ctx, rev, review, text)) { refreshDigest(ctx, rev.project, rev.feature!); return true; }
@@ -483,6 +497,8 @@ function serial<T>(key: string, fn: () => Promise<T>): Promise<T> {
  */
 async function spawnFinalReview(ctx: Ctx, who: Identity, feature: string, st: FeatureState, leadBrief: string): Promise<string> {
   const blockers = finalReviewBlockers(st);
+  const finalFails = failedReviewCount(ctx.stores.feature(who.project, feature).all(), FINAL);
+  if (finalFails >= FINAL_MAX_FAILS) throw new ToolError(maxFinalText(finalFails));
   if (blockers.length) throw new ToolError(`not ready for the final review:\n${blockers.map((b) => `- ${b}`).join("\n")}`);
   if (!who.worktree) throw new ToolError("you have no worktree to review");
   const head = headOf(who.worktree);
@@ -502,7 +518,7 @@ async function spawnFinalReview(ctx: Ctx, who: Identity, feature: string, st: Fe
   // The worktrees just made go again if anything before the reviewer starts throws (a failing merge-base included).
   try { prompt = finalReviewBrief({
     feature, commit: head, mergeBase, previous: previous ? String(previous.data.commit) : null, specPath: st.spec!.path, planPath: st.plan!.path,
-    tasks: [...st.tasks.values()].map((t) => ({ id: t.id, title: t.title, status: t.status })), verify: st.approvedVerify ?? [], leadBrief, earlier: earlierReviews(events, FINAL, head), settled: settledForBrief(events, FINAL), agreedFixes: agreedFixesForBrief(events, FINAL),
+    tasks: [...st.tasks.values()].map((t) => ({ id: t.id, title: t.title, status: t.status })), verify: st.approvedVerify ?? [], leadBrief, last: finalFails === FINAL_MAX_FAILS - 1, earlier: earlierReviews(events, FINAL, head), settled: settledForBrief(events, FINAL), agreedFixes: agreedFixesForBrief(events, FINAL),
     repos: extras.map((x) => { const rj = st.repos.get(x.repo)!; return { repo: x.repo, worktree: x.worktree, commit: x.commit, mergeBase: git(rj.path, ["merge-base", x.commit, rj.baseBranch]).stdout.trim(), verify: st.repoVerify.get(x.repo)?.verify ?? [] }; }),
   }); } catch (error) { removeRepoWorktrees(ctx, extras); throw error; }
   const branch = `slp/${feature}/review-final-${head.slice(0, 7)}-${randomUUID().slice(0, 8)}`;
@@ -615,6 +631,9 @@ export async function spawnTaskReview(ctx: Ctx, lead: Identity, feature: string,
   const rj = repoName === lead.project ? undefined : st.repos.get(repoName);
   if (repoName !== lead.project && !rj) throw new ToolError(`${task.id} works in ${repoName}, which has not joined ${feature}`);
   if (!task.lastCommit || !task.branch) throw new ToolError(`${task.id} has no commit to review`);
+  // Rev 5.36: no fourth review of a task; a review of a merge resolution is not another round on the task's work.
+  const fails = failedReviewCount(ctx.stores.feature(lead.project, feature).all(), task.id);
+  if (fails >= RETHINK_AFTER_FAILS && !task.mergeCommit) throw new ToolError(maxReviewsText(task.id, fails));
   if (ctx.config.flags.evidenceCheck && !task.evidenceOk) throw new ToolError(`${task.id} has no green evidence on ${task.lastCommit.slice(0, 7)}`);
   const branch = `slp/${feature}/review-${task.id}-${task.lastCommit.slice(0, 7)}-${randomUUID().slice(0, 8)}`;
   // Rev 5.19: review.task sets a lighter model or thinking for a task's reviewer; the final review keeps the profile's.
@@ -749,6 +768,7 @@ export function workTools(ctx: Ctx): ToolDef[] {
           if (a.role !== "peer-review") throw new ToolError('final is for role "peer-review": the final review of the whole feature');
           if (a.task) throw new ToolError("a final review covers the whole feature; drop task");
           if (!ctx.config.flags.finalReview) return "The final review is off (flags.finalReview is false in ~/.slp/config.json): tell the Supervisor the feature is ready for QA.";
+          if (st.track === "small") return "A small-track feature has no final review (rev 5.36): tell the Supervisor the feature is ready for QA.";
           return spawnFinalReview(ctx, who, feature, st, a.prompt);
         }
         const task = st.tasks.get(a.task ?? "");
@@ -854,7 +874,7 @@ export function workTools(ctx: Ctx): ToolDef[] {
         severity: z.enum(["blocking", "outside_spec", "non_blocking"]), spec: z.string().min(1).optional(), file: z.string(), line: z.number().int().optional(), issue: z.string(), command: z.string().optional(),
         // Rev 5.28 (Part 1, Part 2): the evidence a blocking finding carries.
         trigger: z.enum(["normal", "uncommon", "contrived"]).optional(), repro: z.string().min(1).optional(), repro_files: z.array(z.string()).default([]),
-        exploit: z.string().min(1).optional(), rule: z.string().min(1).optional(), instances: z.array(z.string()).default([]),
+        exploit: z.string().min(1).optional(), loss: z.string().min(1).optional(), rule: z.string().min(1).optional(), instances: z.array(z.string()).default([]),
       })).default([]) }),
       run(who, a) {
         if (who.pre) throw new ToolError("you are a pre-reviewer: send slp_prereview {commit, findings}");
@@ -865,8 +885,11 @@ export function workTools(ctx: Ctx): ToolDef[] {
         // Rev 5.28 (Part 1): 45% of blocking findings in seven real runs were contrived, Leads overruled reviews on 15 tasks, and the verify command caught none.
         for (const [i, f] of a.findings.entries()) {
           const problem = f.severity === "blocking" ? blockingProblem(f) : null;
-          if (problem) throw new ToolError(`finding ${i + 1} is "blocking" but ${problem}. A blocking finding needs trigger ("normal" or "uncommon"; "contrived" only with exploit: who attacks, with what access a real attacker has, and what is lost), repro (a command that shows the problem on this commit) and rule (one sentence naming the rule the code breaks). Add them, or file it as "outside_spec"`);
+          if (problem) throw new ToolError(`finding ${i + 1} is "blocking" but ${problem}. A blocking finding needs trigger ("normal"; "uncommon" only with loss: which stored data is lost or corrupted, and how; "contrived" only with exploit: who attacks, with what access a real attacker has, and what is lost), repro (a command that shows the problem on this commit) and rule (one sentence naming the rule the code breaks). Add them, or file it as "outside_spec"`);
         }
+        const fails = failedReviewCount(ctx.stores.feature(who.project, who.feature!).all(), who.task!);
+        const fresh = fails >= (who.task === FINAL ? FINAL_MAX_FAILS - 1 : HARD_LIMIT_AFTER_FAILS) ? a.findings.findIndex((f) => f.severity === "blocking" && !stillOpenOrCritical(f.issue)) : -1;
+        if (fresh >= 0) throw new ToolError(`this is review ${fails + 1} of ${who.task}: from a task's third review only a finding that is still open or critical blocks (rev 5.36). finding ${fresh + 1} is new and not critical: file it as "non_blocking" and keep its level in the issue; it becomes an open item the Lead and the Supervisor decide before the final review. A finding that is still open starts its issue with "still open (<commit> <file:line>)"`);
         const blocking = a.findings.filter((f) => f.severity === "blocking").length;
         const outside = a.findings.filter((f) => f.severity === "outside_spec").length;
         if (a.verdict === "fail" && blocking === 0) throw new ToolError('verdict "fail" needs at least one blocking finding (one that names the spec line it breaks). Findings outside the spec do not fail a review: file them as "outside_spec" and send verdict "pass"; the Lead and the Supervisor settle them');
@@ -950,7 +973,7 @@ export function workTools(ctx: Ctx): ToolDef[] {
         const heads = headsOf(ctx, who.project, approved);
         // Rev 5.19 (spec §6.7): a clean final review of exactly this head, checked before QA's and before the suite runs.
         let finalSection = "";
-        if (ctx.config.flags.finalReview) {
+        if (finalReviewWanted(ctx.config.flags.finalReview, approved)) {
           const head = headOf(lead.worktree);
           const all = ctx.stores.feature(who.project, feature).all();
           const missing = finalReviewMissing(all, head, heads);

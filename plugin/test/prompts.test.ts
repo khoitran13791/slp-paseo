@@ -254,6 +254,7 @@ describe("rev 5.20: reviews block critical and high only, and the fourth review 
       expect(p).toContain("The plugin refuses a blocking finding without spec, trigger, repro or rule (rev 5.28)");
       expect(p).toContain('"contrived" (input the UI or API does not produce in normal use');
       expect(p).toContain("A contrived finding blocks only with exploit");
+      expect(p).toContain("An uncommon finding blocks only with loss");
       expect(p).toContain("pass its absolute path in repro_files");
       expect(p).toContain("search the diff and the code it calls for every place that breaks the same rule, and list them in instances as file:line");
       expect(p).toContain('"non_blocking": medium and low. The Lead decides them.');
@@ -278,6 +279,9 @@ describe("rev 5.20: reviews block critical and high only, and the fourth review 
     expect(b).toContain("2. The fix: git diff aaaaaaa1..eeeeeee1. Read all of it");
     expect(b).toContain('3. Code this fix did not change: a finding there blocks only with trigger "normal" or "uncommon" and only for lost or corrupted data, a security hole, a crash or the main flow broken.');
     expect(reviewBrief("f", task, "eeeeeee1", "x", [fail("aaaaaaa1"), fail("bbbbbbb1")])).toContain("git diff bbbbbbb1..eeeeeee1");
+    // Rev 5.36: from the third review, only still-open and critical findings block.
+    expect(b).not.toContain("Hard limit");
+    expect(reviewBrief("f", task, "eeeeeee1", "x", [fail("aaaaaaa1"), fail("bbbbbbb1")])).toContain("Hard limit (review 3 on): a finding blocks only when it is still open or critical.");
     expect(peerReviewPrompt("f", "T3", "eeeeeee1")).toContain('From the second review of a task the brief has a "## Scope" section: keep to it.');
   });
   it("scopes a review after a merge fix to the resolution and what followed it (rev 5.27)", () => {
@@ -307,7 +311,12 @@ describe("rev 5.20: reviews block critical and high only, and the fourth review 
     expect(lead).toContain("Medium and low findings are yours to decide: fix now, note as follow-up work, or drop");
     expect(lead).toContain("slp_settle");
     expect(lead).toContain("pass each blocking finding to the Peer as the plugin listed it, with its rule, repro and instances");
-    expect(lead).toContain("When a task has failed three reviews, the plugin's notice says so");
+    expect(lead).toContain("Three reviews is the most a task gets (rev 5.36): after a third failed review the plugin refuses a fourth reviewer.");
+    expect(lead).toContain("Rev 5.36: a feature gets two failed final reviews at most");
+    expect(lead).toContain("Rev 5.36: slp_spec refuses a spec over its track's budget");
+    expect(supervisorPrompt("demo", "f")).toContain('Rev 5.36, small track: when the request is small and local');
+    expect(supervisorPrompt("demo", "f")).toContain("when the Lead reports that the final review failed twice (the most a feature gets), ask the human");
+    expect(lead).toContain("From a task's third review, only findings still open and critical ones block");
     expect(lead).toContain("When the same rule shows up in findings of two or more tasks, put a shared helper or mechanism in place");
   });
   it("a Peer fixes the rule behind a finding in order; the Supervisor explains a manual step before asking for it (p4 T8)", () => {
@@ -719,6 +728,9 @@ describe("anti-pattern gaps (rev 5.29)", () => {
     expect(r).toMatch(/Rev 5\.29: list every existing test the change edits, skips or deletes, and every mock it adds to one/);
     expect(r).toMatch(/repro: the old test run against this commit/);
     expect(preReviewPrompt("f", "T3", "abc")).toMatch(/an existing test deleted, skipped or loosened, or code outside the task changed only so a test passes/);
+    // Rev 5.36: the two pr-review-toolkit aspects SLP had no reviewer for (silent failures, test gaps), in the review that blocks nothing.
+    expect(preReviewPrompt("f", "T3", "abc")).toContain("an error swallowed or hidden:");
+    expect(preReviewPrompt("f", "T3", "abc")).toContain("an important case with no test:");
   });
   it("the Lead splits only where the system needs it and plans the removal of bridging code", () => {
     const p = leadPrompt("f");

@@ -71,3 +71,24 @@ Chưa tốt:
 - Giá niêm yết của model Codex (con số Codex là khoảng ước), tier Claude Max và khoảng dư thật.
 - Thời gian đọc và suy nghĩ thật của bạn ngoài chat; thời gian bạn bỏ ra xây SLP (khoảng $935 tiền Claude cho riêng repo slp-paseo).
 - Rev 5.35 mới có vài giờ dữ liệu; 5.36 chưa chạy.
+
+## 7. Nguyên nhân gốc (bổ sung 2026-12-20)
+
+Bốn nguyên nhân, xếp theo mức ảnh hưởng. Số liệu lấy từ 13 feature thật.
+
+1. **Không ai giữ ngân sách.** Không agent nào thấy hay chịu trách nhiệm về tổng tiền, giờ hay số task. Quyết định nào xét riêng cũng hợp lý ("sửa luôn vì rẻ"), nhưng cộng lại thì phình:
+   - Số task tăng 64% trong lúc chạy: plan v1 có 115 task, cuối cùng 189 task (p7 10 → 22, read-vi-images 11 → 20, long-content 17 → 28).
+   - Spec phình trong lúc chạy: long-content 48 → 90KB, 1b4 33 → 66KB, p7 36 → 83KB.
+   - Có 180 ruling. Supervisor p7 tự nhận đã "đánh giá từng lỗi là đáng sửa vì chi phí nhỏ, mà không nhìn tổng chi phí tích lũy".
+2. **Review tạo ra việc nhiều hơn tạo ra giá trị.** Reviewer được dặn tìm hết lỗi và đo theo spec. 57% số review fail. Review và sửa sau review chiếm 69% thời gian của một task. Lead phải bác reviewer hoặc dời việc trong 75 ruling. Vậy mà bug giới hạn 1000 dòng ở 1b4 vẫn lọt.
+3. **Chia việc cho nhiều agent nên phải trả phí chuyển giao ngữ cảnh.** Agent nào cũng đọc lại spec, plan và code; Lead làm trung gian.
+   - Điều phối chiếm 77% tiền Claude, riêng Lead 49%. Viết code chỉ chiếm 26% thời gian một task.
+   - Lợi ích chính của nhiều agent là chạy song song, nhưng không thành: Peer song song không tăng số task xong mỗi giờ, vì task dính nhau và review phải xếp hàng.
+4. **Cách làm cũ đã mạnh, còn lợi ích SLP hứa thì chưa thành.**
+   - Công người: số tin nhắn mỗi 1.000 dòng 5,4 (SLP) so với 4,6 (trước SLP).
+   - Chạy không cần người: có 89 giờ SLP kẹt chỉ người gỡ được.
+   - Chất lượng: có bug lọt, QA gần như không bao giờ fail.
+
+   Không có lợi ích nào bù cho chi phí điều phối.
+
+Gốc của gốc: SLP lớn lên bằng cách **thêm** một luật hay một cổng cho mỗi lỗi gặp phải, gần như không bỏ gì (36 rev, 389 commit trong 2 tháng). Prompt hiện tại: Lead 34KB, Supervisor 31KB, reviewer 24KB. Mỗi luật thêm vào là thêm bước, thêm thứ để kiểm, thêm cớ để chặn. Rev 5.36 xử lý một phần nguyên nhân 2. Nguyên nhân 1 và 3 nằm ở kiến trúc, nên sửa prompt không chạm tới.
